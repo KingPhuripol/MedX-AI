@@ -1,0 +1,5269 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MedX Backend API",
+    "description": "Draft contract (Sem1 R53) between the Clinical Dashboard, Voice Agent and Backend. All times are ISO 8601 with timezone. Data items use the shared types from medx_contracts.",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Login",
+        "operationId": "login_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Me",
+        "operationId": "me_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/queue": {
+      "get": {
+        "tags": [
+          "patients"
+        ],
+        "summary": "Queue",
+        "operationId": "queue_queue_get",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StaffRole"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to the caller's role.",
+              "title": "Role"
+            },
+            "description": "Defaults to the caller's role."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/QueueEntry"
+                  },
+                  "title": "Response Queue Queue Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/patients": {
+      "post": {
+        "tags": [
+          "patients"
+        ],
+        "summary": "Create Patient",
+        "operationId": "create_patient_patients_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Patient"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/patients/{patient_id}": {
+      "get": {
+        "tags": [
+          "patients"
+        ],
+        "summary": "Get Patient",
+        "operationId": "get_patient_patients__patient_id__get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Patient"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/patients/{patient_id}/timeline": {
+      "get": {
+        "tags": [
+          "patients"
+        ],
+        "summary": "All data items, ordered by available_at",
+        "operationId": "timeline_patients__patient_id__timeline_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/ClinicalText"
+                      },
+                      {
+                        "$ref": "#/components/schemas/Vitals"
+                      },
+                      {
+                        "$ref": "#/components/schemas/LabSeries"
+                      },
+                      {
+                        "$ref": "#/components/schemas/CXRImage"
+                      },
+                      {
+                        "$ref": "#/components/schemas/CTVolume"
+                      },
+                      {
+                        "$ref": "#/components/schemas/MRIVolume"
+                      },
+                      {
+                        "$ref": "#/components/schemas/MedicationList"
+                      },
+                      {
+                        "$ref": "#/components/schemas/ConfirmedResult"
+                      }
+                    ],
+                    "discriminator": {
+                      "propertyName": "data_type",
+                      "mapping": {
+                        "ClinicalText": "#/components/schemas/ClinicalText",
+                        "Vitals": "#/components/schemas/Vitals",
+                        "LabSeries": "#/components/schemas/LabSeries",
+                        "CXRImage": "#/components/schemas/CXRImage",
+                        "CTVolume": "#/components/schemas/CTVolume",
+                        "MRIVolume": "#/components/schemas/MRIVolume",
+                        "MedicationList": "#/components/schemas/MedicationList",
+                        "ConfirmedResult": "#/components/schemas/ConfirmedResult"
+                      }
+                    }
+                  },
+                  "title": "Response Timeline Patients  Patient Id  Timeline Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/patients/{patient_id}/items": {
+      "post": {
+        "tags": [
+          "patients"
+        ],
+        "summary": "Add a data item; may trigger a new graph version",
+        "description": "ConfirmedResult cannot be posted here; it is only created by a checkpoint decision. For live entries the Backend sets available_at to its receipt time and records the caller as the author; source/data_policy are checked against the caller's permissions. item_id is client-generated: re-posting the same item is idempotent, a different item with an existing id is 409.",
+        "operationId": "add_item_patients__patient_id__items_post",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ClinicalText"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Vitals"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LabSeries"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CXRImage"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CTVolume"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MRIVolume"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MedicationList"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "data_type",
+                  "mapping": {
+                    "ClinicalText": "#/components/schemas/ClinicalText",
+                    "Vitals": "#/components/schemas/Vitals",
+                    "LabSeries": "#/components/schemas/LabSeries",
+                    "CXRImage": "#/components/schemas/CXRImage",
+                    "CTVolume": "#/components/schemas/CTVolume",
+                    "MRIVolume": "#/components/schemas/MRIVolume",
+                    "MedicationList": "#/components/schemas/MedicationList"
+                  }
+                },
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemCreated"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/patients/{patient_id}/files": {
+      "post": {
+        "tags": [
+          "patients"
+        ],
+        "summary": "Upload File",
+        "operationId": "upload_file_patients__patient_id__files_post",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_file_patients__patient_id__files_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileRef"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/patients/{patient_id}/graphs": {
+      "get": {
+        "tags": [
+          "graphs"
+        ],
+        "summary": "List Graphs",
+        "operationId": "list_graphs_patients__patient_id__graphs_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GraphSummary"
+                  },
+                  "title": "Response List Graphs Patients  Patient Id  Graphs Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graphs/{graph_id}": {
+      "get": {
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Get Graph",
+        "operationId": "get_graph_graphs__graph_id__get",
+        "parameters": [
+          {
+            "name": "graph_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Graph Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graphs/{graph_id}/snapshot": {
+      "get": {
+        "tags": [
+          "graphs"
+        ],
+        "summary": "The exact Snapshot the graph was compiled from (for Replay and audit)",
+        "operationId": "get_snapshot_graphs__graph_id__snapshot_get",
+        "parameters": [
+          {
+            "name": "graph_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Graph Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Snapshot"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/graphs/{graph_id}/regenerate": {
+      "post": {
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Build a new graph version with swapped Providers or removed Readers",
+        "operationId": "regenerate_graphs__graph_id__regenerate_post",
+        "parameters": [
+          {
+            "name": "graph_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Graph Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegenerateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/checkpoints": {
+      "get": {
+        "tags": [
+          "checkpoints"
+        ],
+        "summary": "List Checkpoints",
+        "operationId": "list_checkpoints_checkpoints_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Patient Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CheckpointStatus",
+              "default": "waiting"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Checkpoint"
+                  },
+                  "title": "Response List Checkpoints Checkpoints Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/checkpoints/{checkpoint_id}/decision": {
+      "post": {
+        "tags": [
+          "checkpoints"
+        ],
+        "summary": "Confirm, edit or reject; returns the saved ConfirmedResult",
+        "operationId": "decide_checkpoints__checkpoint_id__decision_post",
+        "parameters": [
+          {
+            "name": "checkpoint_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Checkpoint Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmedResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Checkpoint already decided by someone else.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/patients/{patient_id}/confirmations": {
+      "get": {
+        "tags": [
+          "checkpoints"
+        ],
+        "summary": "Confirmation log (ConfirmedResult items) with actor and time",
+        "operationId": "confirmations_patients__patient_id__confirmations_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConfirmedResult"
+                  },
+                  "title": "Response Confirmations Patients  Patient Id  Confirmations Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice/sessions": {
+      "post": {
+        "tags": [
+          "voice"
+        ],
+        "summary": "Voice Session",
+        "operationId": "voice_session_voice_sessions_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Patient already has an active session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "voice"
+        ],
+        "summary": "Find a patient's sessions again (e.g. after a browser reload), newest first",
+        "operationId": "list_voice_sessions_voice_sessions_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/VoiceSession"
+                  },
+                  "title": "Response List Voice Sessions Voice Sessions Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice/sessions/{session_id}": {
+      "get": {
+        "tags": [
+          "voice"
+        ],
+        "summary": "Get Voice Session",
+        "operationId": "get_voice_session_voice_sessions__session_id__get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/events": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Server-sent events for live dashboard updates",
+        "operationId": "events_events_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server-sent events. Each message is `event: <Event.type>` followed by `data: <Event as JSON>` and a blank line. Clients re-fetch the referenced resource on each event.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Abstention": {
+        "properties": {
+          "output_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Output Id"
+          },
+          "output_type": {
+            "type": "string",
+            "const": "Abstention",
+            "title": "Output Type",
+            "default": "Abstention"
+          },
+          "graph_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Graph Id"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Node Id"
+          },
+          "produced_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Produced At"
+          },
+          "cites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cites",
+            "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace)."
+          },
+          "data_policy": {
+            "$ref": "#/components/schemas/DataPolicy",
+            "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "missing_data": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Missing Data",
+            "description": "TypeNames or field names that were missing."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "output_type",
+          "output_id",
+          "graph_id",
+          "node_id",
+          "produced_at",
+          "data_policy",
+          "reason",
+          "missing_data"
+        ],
+        "title": "Abstention",
+        "description": "The node declined to conclude because required data was missing (rule-based, not a confidence score)."
+      },
+      "Alert": {
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id",
+            "examples": [
+              "vitals.spo2_lt_90"
+            ]
+          },
+          "severity": {
+            "$ref": "#/components/schemas/AlertSeverity"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "rule_id",
+          "severity",
+          "message"
+        ],
+        "title": "Alert"
+      },
+      "AlertSeverity": {
+        "type": "string",
+        "enum": [
+          "info",
+          "warning",
+          "critical"
+        ],
+        "title": "AlertSeverity"
+      },
+      "Alerts": {
+        "properties": {
+          "output_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Output Id"
+          },
+          "output_type": {
+            "type": "string",
+            "const": "Alerts",
+            "title": "Output Type",
+            "default": "Alerts"
+          },
+          "graph_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Graph Id"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Node Id"
+          },
+          "produced_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Produced At"
+          },
+          "cites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cites",
+            "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace)."
+          },
+          "data_policy": {
+            "$ref": "#/components/schemas/DataPolicy",
+            "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+          },
+          "rule_set_version": {
+            "type": "string",
+            "title": "Rule Set Version"
+          },
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            },
+            "type": "array",
+            "title": "Alerts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "output_type",
+          "output_id",
+          "graph_id",
+          "node_id",
+          "produced_at",
+          "data_policy",
+          "rule_set_version"
+        ],
+        "title": "Alerts",
+        "description": "Red-flag Node output. An empty list means 'no rule fired', which is still recorded."
+      },
+      "Body_upload_file_patients__patient_id__files_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_file_patients__patient_id__files_post"
+      },
+      "CTVolume": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Item Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Patient Id"
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          },
+          "data_type": {
+            "type": "string",
+            "const": "CTVolume",
+            "title": "Data Type",
+            "default": "CTVolume"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "When it happened (e.g. blood drawn). Unknown for some sources."
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Available At",
+            "description": "When it became available to the system (e.g. lab reported). Used for time control."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "data_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+          },
+          "file": {
+            "$ref": "#/components/schemas/FileRef"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ImageFormat"
+          },
+          "body_part": {
+            "type": "string",
+            "title": "Body Part",
+            "default": "chest",
+            "examples": [
+              "chest",
+              "abdomen",
+              "head"
+            ]
+          },
+          "n_slices": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Slices"
+          },
+          "spacing_mm": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 3,
+                "minItems": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spacing Mm"
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data_type",
+          "item_id",
+          "patient_id",
+          "available_at",
+          "source",
+          "file",
+          "format"
+        ],
+        "title": "CTVolume"
+      },
+      "CXRImage": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Item Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Patient Id"
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          },
+          "data_type": {
+            "type": "string",
+            "const": "CXRImage",
+            "title": "Data Type",
+            "default": "CXRImage"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "When it happened (e.g. blood drawn). Unknown for some sources."
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Available At",
+            "description": "When it became available to the system (e.g. lab reported). Used for time control."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "data_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+          },
+          "file": {
+            "$ref": "#/components/schemas/FileRef"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ImageFormat"
+          },
+          "view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CXRView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data_type",
+          "item_id",
+          "patient_id",
+          "available_at",
+          "source",
+          "file",
+          "format"
+        ],
+        "title": "CXRImage"
+      },
+      "CXRView": {
+        "type": "string",
+        "enum": [
+          "PA",
+          "AP",
+          "LATERAL",
+          "OTHER"
+        ],
+        "title": "CXRView"
+      },
+      "CareSuggestion": {
+        "properties": {
+          "output_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Output Id"
+          },
+          "output_type": {
+            "type": "string",
+            "const": "CareSuggestion",
+            "title": "Output Type",
+            "default": "CareSuggestion"
+          },
+          "graph_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Graph Id"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Node Id"
+          },
+          "produced_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Produced At"
+          },
+          "cites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cites",
+            "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace)."
+          },
+          "data_policy": {
+            "$ref": "#/components/schemas/DataPolicy",
+            "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+          },
+          "suggested_tests": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggested Tests"
+          },
+          "data_to_collect": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Data To Collect"
+          },
+          "initial_care": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Initial Care"
+          },
+          "rationale": {
+            "type": "string",
+            "title": "Rationale"
+          },
+          "missing_data": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Data"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "output_type",
+          "output_id",
+          "graph_id",
+          "node_id",
+          "produced_at",
+          "data_policy",
+          "rationale"
+        ],
+        "title": "CareSuggestion",
+        "description": "T2: suggestions for the doctor, with the data used and the data still missing."
+      },
+      "CaseGraph": {
+        "properties": {
+          "graph_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Graph Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "parent_graph_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Graph Id"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/GraphReason",
+            "default": "new_data"
+          },
+          "assessment_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Assessment Time"
+          },
+          "snapshot_hash": {
+            "type": "string",
+            "title": "Snapshot Hash"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/Edge"
+            },
+            "type": "array",
+            "title": "Edges"
+          },
+          "removed_node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removed Node Ids",
+            "description": "Ablation graphs: parent-graph Reader node_ids removed in this version. The Backend checks against the parent that each one was a Reader."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "graph_id",
+          "patient_id",
+          "version",
+          "assessment_time",
+          "snapshot_hash",
+          "created_at",
+          "nodes"
+        ],
+        "title": "CaseGraph",
+        "description": "One compiled graph version for one patient at one assessment time. Never edited after creation."
+      },
+      "CaseSummary": {
+        "properties": {
+          "output_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Output Id"
+          },
+          "output_type": {
+            "type": "string",
+            "const": "CaseSummary",
+            "title": "Output Type",
+            "default": "CaseSummary"
+          },
+          "graph_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Graph Id"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Node Id"
+          },
+          "produced_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Produced At"
+          },
+          "cites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cites",
+            "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace)."
+          },
+          "data_policy": {
+            "$ref": "#/components/schemas/DataPolicy",
+            "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "key_points": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Key Points"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "output_type",
+          "output_id",
+          "graph_id",
+          "node_id",
+          "produced_at",
+          "data_policy",
+          "summary"
+        ],
+        "title": "CaseSummary"
+      },
+      "Checkpoint": {
+        "properties": {
+          "checkpoint_id": {
+            "type": "string",
+            "title": "Checkpoint Id",
+            "description": "'{graph_id}:{node_id}'"
+          },
+          "graph_id": {
+            "type": "string",
+            "title": "Graph Id"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "reviewer_role": {
+            "$ref": "#/components/schemas/StaffRole"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CheckpointStatus"
+          },
+          "outputs": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Findings"
+                },
+                {
+                  "$ref": "#/components/schemas/ImageTokens"
+                },
+                {
+                  "$ref": "#/components/schemas/Alerts"
+                },
+                {
+                  "$ref": "#/components/schemas/MedicationIssues"
+                },
+                {
+                  "$ref": "#/components/schemas/CaseSummary"
+                },
+                {
+                  "$ref": "#/components/schemas/DepartmentSuggestion"
+                },
+                {
+                  "$ref": "#/components/schemas/CareSuggestion"
+                },
+                {
+                  "$ref": "#/components/schemas/Abstention"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "output_type",
+                "mapping": {
+                  "Abstention": "#/components/schemas/Abstention",
+                  "Alerts": "#/components/schemas/Alerts",
+                  "CareSuggestion": "#/components/schemas/CareSuggestion",
+                  "CaseSummary": "#/components/schemas/CaseSummary",
+                  "DepartmentSuggestion": "#/components/schemas/DepartmentSuggestion",
+                  "Findings": "#/components/schemas/Findings",
+                  "ImageTokens": "#/components/schemas/ImageTokens",
+                  "MedicationIssues": "#/components/schemas/MedicationIssues"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Outputs",
+            "description": "Results to review (Reasoning / Pharma Agent outputs)."
+          },
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            },
+            "type": "array",
+            "title": "Alerts",
+            "description": "Red-flag alerts, shown regardless of the model."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "checkpoint_id",
+          "graph_id",
+          "node_id",
+          "patient_id",
+          "reviewer_role",
+          "status",
+          "outputs",
+          "created_at"
+        ],
+        "title": "Checkpoint"
+      },
+      "CheckpointStatus": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "decided"
+        ],
+        "title": "CheckpointStatus"
+      },
+      "ClinicalText": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Item Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Patient Id"
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          },
+          "data_type": {
+            "type": "string",
+            "const": "ClinicalText",
+            "title": "Data Type",
+            "default": "ClinicalText"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "When it happened (e.g. blood drawn). Unknown for some sources."
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Available At",
+            "description": "When it became available to the system (e.g. lab reported). Used for time control."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "data_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TextKind"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language",
+            "default": "th",
+            "examples": [
+              "th",
+              "en"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "Full text. For conversations, the transcript joined as plain text."
+          },
+          "utterances": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Utterance"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utterances"
+          },
+          "extracted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IntakeFields"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data_type",
+          "item_id",
+          "patient_id",
+          "available_at",
+          "source",
+          "kind",
+          "text"
+        ],
+        "title": "ClinicalText"
+      },
+      "CodeSystem": {
+        "type": "string",
+        "enum": [
+          "rxnorm",
+          "tmt",
+          "ndc",
+          "gsn",
+          "loinc",
+          "mimic_itemid",
+          "local"
+        ],
+        "title": "CodeSystem"
+      },
+      "ConfirmedResult": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Item Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Patient Id"
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          },
+          "data_type": {
+            "type": "string",
+            "const": "ConfirmedResult",
+            "title": "Data Type",
+            "default": "ConfirmedResult"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "When it happened (e.g. blood drawn). Unknown for some sources."
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Available At",
+            "description": "When it became available to the system (e.g. lab reported). Used for time control."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "data_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+          },
+          "graph_id": {
+            "type": "string",
+            "title": "Graph Id"
+          },
+          "checkpoint_node_id": {
+            "type": "string",
+            "title": "Checkpoint Node Id"
+          },
+          "actor_id": {
+            "type": "string",
+            "title": "Actor Id"
+          },
+          "actor_role": {
+            "$ref": "#/components/schemas/StaffRole"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/OutputReview"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Reviews"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data_type",
+          "item_id",
+          "patient_id",
+          "available_at",
+          "source",
+          "graph_id",
+          "checkpoint_node_id",
+          "actor_id",
+          "actor_role",
+          "reviews"
+        ],
+        "title": "ConfirmedResult",
+        "description": "Everything one staff member decided at one Human Checkpoint, saved back as new patient data.\n\nOne review per output shown (summary, suggestion, medication issues...). The Backend\nonly accepts it when every output shown at the checkpoint has a review, and sets\nactor, time and data_policy itself (data_policy = most restrictive of the reviewed\noutputs, rejections included)."
+      },
+      "DataPolicy": {
+        "type": "string",
+        "enum": [
+          "local_only",
+          "external_allowed"
+        ],
+        "title": "DataPolicy",
+        "description": "Where data may be sent. Enforced by the Model Gateway (Sem1 R72).\n\nMIMIC data (PhysioNet DUA) and partner-hospital data never leave team machines,\nnot even to enterprise / zero-retention endpoints."
+      },
+      "Decision": {
+        "type": "string",
+        "enum": [
+          "confirm",
+          "edit",
+          "reject"
+        ],
+        "title": "Decision"
+      },
+      "DecisionRequest": {
+        "properties": {
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewRequest"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Reviews"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reviews"
+        ],
+        "title": "DecisionRequest",
+        "description": "One submission per checkpoint, with a review for every output shown.\n\nThe Backend rejects it (422) if any shown output has no review, and (409) if the\ncheckpoint was already decided: the first decision wins. Actor, role, time and\ndata_policy come from the server, not the client."
+      },
+      "DepartmentSuggestion": {
+        "properties": {
+          "output_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Output Id"
+          },
+          "output_type": {
+            "type": "string",
+            "const": "DepartmentSuggestion",
+            "title": "Output Type",
+            "default": "DepartmentSuggestion"
+          },
+          "graph_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Graph Id"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Node Id"
+          },
+          "produced_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Produced At"
+          },
+          "cites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cites",
+            "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace)."
+          },
+          "data_policy": {
+            "$ref": "#/components/schemas/DataPolicy",
+            "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+          },
+          "department": {
+            "type": "string",
+            "title": "Department",
+            "description": "Department code from the team's department table (proposal open question D9; contract decision C8)."
+          },
+          "rationale": {
+            "type": "string",
+            "title": "Rationale"
+          },
+          "alternatives": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Alternatives"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "output_type",
+          "output_id",
+          "graph_id",
+          "node_id",
+          "produced_at",
+          "data_policy",
+          "department",
+          "rationale"
+        ],
+        "title": "DepartmentSuggestion",
+        "description": "T1: suggested department, confirmed by the nurse."
+      },
+      "Edge": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "node_id producing the value"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target",
+            "description": "node_id consuming the value"
+          },
+          "type": {
+            "$ref": "#/components/schemas/TypeName"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "target",
+          "type"
+        ],
+        "title": "Edge"
+      },
+      "FileRef": {
+        "properties": {
+          "uri": {
+            "type": "string",
+            "title": "Uri",
+            "examples": [
+              "s3://medx-dev/patients/p001/cxr/s123.dcm"
+            ]
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "uri",
+          "sha256"
+        ],
+        "title": "FileRef",
+        "description": "Pointer to a file in object storage. Bytes never travel inside the contract.\n\nsha256 is required: it is the file's identity for caching and replay (if the bytes\nbehind a URI change, the hash changes). The upload endpoint always returns it."
+      },
+      "Finding": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "examples": [
+              "chest pain",
+              "pleural effusion",
+              "penicillin allergy"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/FindingStatus",
+            "default": "present"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code",
+            "description": "Optional standard code (e.g. SNOMED, RadLex)."
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidence",
+            "description": "item_ids supporting this finding."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "title": "Finding"
+      },
+      "FindingStatus": {
+        "type": "string",
+        "enum": [
+          "present",
+          "absent",
+          "uncertain"
+        ],
+        "title": "FindingStatus"
+      },
+      "Findings": {
+        "properties": {
+          "output_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Output Id"
+          },
+          "output_type": {
+            "type": "string",
+            "const": "Findings",
+            "title": "Output Type",
+            "default": "Findings"
+          },
+          "graph_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Graph Id"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Node Id"
+          },
+          "produced_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Produced At"
+          },
+          "cites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cites",
+            "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace)."
+          },
+          "data_policy": {
+            "$ref": "#/components/schemas/DataPolicy",
+            "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+          },
+          "read_types": {
+            "items": {
+              "$ref": "#/components/schemas/TypeName"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Read Types",
+            "description": "Data types the Reader read, e.g. [Vitals, LabSeries]. Used for abstention rules."
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "medications": {
+            "items": {
+              "$ref": "#/components/schemas/MedicationEntry"
+            },
+            "type": "array",
+            "title": "Medications",
+            "description": "Medications mentioned (Reader: Text), used by the Pharma Agent."
+          },
+          "allergies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allergies"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "output_type",
+          "output_id",
+          "graph_id",
+          "node_id",
+          "produced_at",
+          "data_policy",
+          "read_types",
+          "summary"
+        ],
+        "title": "Findings",
+        "description": "Structured text from a Reader. Any Provider can consume it."
+      },
+      "GraphDetail": {
+        "properties": {
+          "graph": {
+            "$ref": "#/components/schemas/CaseGraph"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GraphStatus"
+          },
+          "node_runs": {
+            "items": {
+              "$ref": "#/components/schemas/NodeRun"
+            },
+            "type": "array",
+            "title": "Node Runs"
+          },
+          "outputs": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Findings"
+                },
+                {
+                  "$ref": "#/components/schemas/ImageTokens"
+                },
+                {
+                  "$ref": "#/components/schemas/Alerts"
+                },
+                {
+                  "$ref": "#/components/schemas/MedicationIssues"
+                },
+                {
+                  "$ref": "#/components/schemas/CaseSummary"
+                },
+                {
+                  "$ref": "#/components/schemas/DepartmentSuggestion"
+                },
+                {
+                  "$ref": "#/components/schemas/CareSuggestion"
+                },
+                {
+                  "$ref": "#/components/schemas/Abstention"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "output_type",
+                "mapping": {
+                  "Abstention": "#/components/schemas/Abstention",
+                  "Alerts": "#/components/schemas/Alerts",
+                  "CareSuggestion": "#/components/schemas/CareSuggestion",
+                  "CaseSummary": "#/components/schemas/CaseSummary",
+                  "DepartmentSuggestion": "#/components/schemas/DepartmentSuggestion",
+                  "Findings": "#/components/schemas/Findings",
+                  "ImageTokens": "#/components/schemas/ImageTokens",
+                  "MedicationIssues": "#/components/schemas/MedicationIssues"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Outputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "graph",
+          "status",
+          "node_runs",
+          "outputs"
+        ],
+        "title": "GraphDetail"
+      },
+      "GraphNode": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Node Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NodeKind"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderRef"
+          },
+          "input_item_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Input Item Ids",
+            "description": "Snapshot items fed directly to this node."
+          },
+          "task": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasoningTask"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reasoning nodes only."
+          },
+          "reviewer_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffRole"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Human Checkpoints only."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id",
+          "kind",
+          "provider"
+        ],
+        "title": "GraphNode"
+      },
+      "GraphReason": {
+        "type": "string",
+        "enum": [
+          "new_data",
+          "regenerate",
+          "ablation"
+        ],
+        "title": "GraphReason"
+      },
+      "GraphStatus": {
+        "type": "string",
+        "enum": [
+          "compiled",
+          "running",
+          "waiting_confirmation",
+          "completed",
+          "failed"
+        ],
+        "title": "GraphStatus"
+      },
+      "GraphSummary": {
+        "properties": {
+          "graph_id": {
+            "type": "string",
+            "title": "Graph Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/GraphReason"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GraphStatus"
+          },
+          "assessment_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Assessment Time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "graph_id",
+          "version",
+          "reason",
+          "status",
+          "assessment_time",
+          "created_at"
+        ],
+        "title": "GraphSummary"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ImageFormat": {
+        "type": "string",
+        "enum": [
+          "dicom",
+          "nifti",
+          "png",
+          "jpeg"
+        ],
+        "title": "ImageFormat"
+      },
+      "ImageTokens": {
+        "properties": {
+          "output_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Output Id"
+          },
+          "output_type": {
+            "type": "string",
+            "const": "ImageTokens",
+            "title": "Output Type",
+            "default": "ImageTokens"
+          },
+          "graph_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Graph Id"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Node Id"
+          },
+          "produced_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Produced At"
+          },
+          "cites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cites",
+            "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace)."
+          },
+          "data_policy": {
+            "$ref": "#/components/schemas/DataPolicy",
+            "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+          },
+          "source_item_id": {
+            "type": "string",
+            "title": "Source Item Id"
+          },
+          "read_type": {
+            "type": "string",
+            "enum": [
+              "CXRImage",
+              "CTVolume",
+              "MRIVolume"
+            ],
+            "title": "Read Type",
+            "description": "Data type of source_item_id."
+          },
+          "encoder": {
+            "type": "string",
+            "title": "Encoder",
+            "examples": [
+              "medsiglip-448",
+              "ct-clip-connector-v0"
+            ]
+          },
+          "encoder_version": {
+            "type": "string",
+            "title": "Encoder Version"
+          },
+          "n_tokens": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "N Tokens"
+          },
+          "tensor_uri": {
+            "type": "string",
+            "title": "Tensor Uri"
+          },
+          "tensor_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Tensor Sha256",
+            "description": "Content identity of the stored tensor."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "output_type",
+          "output_id",
+          "graph_id",
+          "node_id",
+          "produced_at",
+          "data_policy",
+          "source_item_id",
+          "read_type",
+          "encoder",
+          "encoder_version",
+          "n_tokens",
+          "tensor_uri",
+          "tensor_sha256"
+        ],
+        "title": "ImageTokens",
+        "description": "Handle to image embeddings from the project's own Encoder.\n\nOnly a Reasoning Node running the project's own model may consume this.\nThe tensor itself stays in local storage; this object only points to it."
+      },
+      "IntakeFields": {
+        "properties": {
+          "chief_complaint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chief Complaint"
+          },
+          "onset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Onset",
+            "description": "Symptom onset / duration as stated."
+          },
+          "symptoms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symptoms"
+          },
+          "allergies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allergies"
+          },
+          "medications": {
+            "items": {
+              "$ref": "#/components/schemas/MedicationEntry"
+            },
+            "type": "array",
+            "title": "Medications"
+          },
+          "past_history": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Past History"
+          },
+          "missing_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Fields",
+            "description": "Fields the agent could not obtain by the end of the conversation."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "IntakeFields",
+        "description": "Key fields extracted from the intake conversation (Voice Agent output contract)."
+      },
+      "ItemCreated": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "graph_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Id",
+            "description": "New graph version compiled because of this item, if any."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "item_id"
+        ],
+        "title": "ItemCreated"
+      },
+      "JsonValue": {},
+      "LabFlag": {
+        "type": "string",
+        "enum": [
+          "normal",
+          "low",
+          "high",
+          "critical",
+          "abnormal"
+        ],
+        "title": "LabFlag"
+      },
+      "LabResult": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Creatinine"
+            ]
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "code_system": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CodeSystem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "value_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Text",
+            "description": "For non-numeric results."
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "ref_low": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref Low"
+          },
+          "ref_high": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref High"
+          },
+          "flag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LabFlag"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "measured_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured At"
+          },
+          "reported_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Reported At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "reported_at"
+        ],
+        "title": "LabResult"
+      },
+      "LabSeries": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Item Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Patient Id"
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          },
+          "data_type": {
+            "type": "string",
+            "const": "LabSeries",
+            "title": "Data Type",
+            "default": "LabSeries"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "When it happened (e.g. blood drawn). Unknown for some sources."
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Available At",
+            "description": "When it became available to the system (e.g. lab reported). Used for time control."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "data_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/LabResult"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Results"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data_type",
+          "item_id",
+          "patient_id",
+          "available_at",
+          "source",
+          "results"
+        ],
+        "title": "LabSeries"
+      },
+      "LoginRequest": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "password": {
+            "type": "string",
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "LoginRequest"
+      },
+      "MRIVolume": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Item Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Patient Id"
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          },
+          "data_type": {
+            "type": "string",
+            "const": "MRIVolume",
+            "title": "Data Type",
+            "default": "MRIVolume"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "When it happened (e.g. blood drawn). Unknown for some sources."
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Available At",
+            "description": "When it became available to the system (e.g. lab reported). Used for time control."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "data_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+          },
+          "file": {
+            "$ref": "#/components/schemas/FileRef"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ImageFormat"
+          },
+          "body_part": {
+            "type": "string",
+            "title": "Body Part",
+            "default": "brain"
+          },
+          "sequences": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sequences",
+            "examples": [
+              [
+                "T1",
+                "T1ce",
+                "T2",
+                "FLAIR"
+              ]
+            ]
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data_type",
+          "item_id",
+          "patient_id",
+          "available_at",
+          "source",
+          "file",
+          "format"
+        ],
+        "title": "MRIVolume"
+      },
+      "MedicationEntry": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name as written in the source (brand, generic, Thai or English)."
+          },
+          "generic_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generic Name"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code",
+            "description": "Normalised code, filled by the Pharma Agent normaliser."
+          },
+          "code_system": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CodeSystem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dose_value": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dose Value"
+          },
+          "dose_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dose Unit"
+          },
+          "route": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route"
+          },
+          "frequency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frequency",
+            "examples": [
+              "BID",
+              "q8h",
+              "วันละ 2 ครั้ง"
+            ]
+          },
+          "raw_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "MedicationEntry",
+        "description": "One drug line from any source (home list, conversation, new order)."
+      },
+      "MedicationIssue": {
+        "properties": {
+          "issue_type": {
+            "$ref": "#/components/schemas/MedicationIssueType"
+          },
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id"
+          },
+          "drugs": {
+            "items": {
+              "$ref": "#/components/schemas/MedicationEntry"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Drugs"
+          },
+          "conflicting_sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conflicting Sources",
+            "description": "item_ids of the lists that disagree."
+          },
+          "explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation",
+            "description": "Model-phrased explanation for the pharmacist."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "issue_type",
+          "rule_id",
+          "drugs"
+        ],
+        "title": "MedicationIssue"
+      },
+      "MedicationIssueType": {
+        "type": "string",
+        "enum": [
+          "duplicate_therapy",
+          "dose_mismatch",
+          "frequency_mismatch",
+          "omission",
+          "allergy_conflict"
+        ],
+        "title": "MedicationIssueType",
+        "description": "In scope per proposal 3.2.4. Drug-drug interactions are out of scope (no licensed KB)."
+      },
+      "MedicationIssues": {
+        "properties": {
+          "output_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Output Id"
+          },
+          "output_type": {
+            "type": "string",
+            "const": "MedicationIssues",
+            "title": "Output Type",
+            "default": "MedicationIssues"
+          },
+          "graph_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Graph Id"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Node Id"
+          },
+          "produced_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Produced At"
+          },
+          "cites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cites",
+            "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace)."
+          },
+          "data_policy": {
+            "$ref": "#/components/schemas/DataPolicy",
+            "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/MedicationIssue"
+            },
+            "type": "array",
+            "title": "Issues"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "output_type",
+          "output_id",
+          "graph_id",
+          "node_id",
+          "produced_at",
+          "data_policy"
+        ],
+        "title": "MedicationIssues"
+      },
+      "MedicationList": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Item Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Patient Id"
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          },
+          "data_type": {
+            "type": "string",
+            "const": "MedicationList",
+            "title": "Data Type",
+            "default": "MedicationList"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "When it happened (e.g. blood drawn). Unknown for some sources."
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Available At",
+            "description": "When it became available to the system (e.g. lab reported). Used for time control."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "data_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+          },
+          "list_kind": {
+            "$ref": "#/components/schemas/MedicationListKind"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/MedicationEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "ordered_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ordered By",
+            "description": "Staff id, for new_order lists."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data_type",
+          "item_id",
+          "patient_id",
+          "available_at",
+          "source",
+          "list_kind"
+        ],
+        "title": "MedicationList"
+      },
+      "MedicationListKind": {
+        "type": "string",
+        "enum": [
+          "prior",
+          "patient_reported",
+          "new_order",
+          "dispensed"
+        ],
+        "title": "MedicationListKind"
+      },
+      "NodeKind": {
+        "type": "string",
+        "enum": [
+          "reader_text",
+          "reader_vitals_labs",
+          "reader_cxr",
+          "reader_ct_mri",
+          "red_flag",
+          "pharma_agent",
+          "reasoning",
+          "human_checkpoint"
+        ],
+        "title": "NodeKind"
+      },
+      "NodeRun": {
+        "properties": {
+          "graph_id": {
+            "type": "string",
+            "title": "Graph Id"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/NodeStatus"
+          },
+          "cache_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Key",
+            "description": "CacheKey.digest()"
+          },
+          "output_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Output Ids"
+          },
+          "gateway_call_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Gateway Call Ids",
+            "description": "Model Gateway log entries."
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "graph_id",
+          "node_id",
+          "status"
+        ],
+        "title": "NodeRun"
+      },
+      "NodeStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "running",
+          "done",
+          "cached",
+          "waiting_confirmation",
+          "failed",
+          "skipped"
+        ],
+        "title": "NodeStatus"
+      },
+      "OutputReview": {
+        "properties": {
+          "output_id": {
+            "type": "string",
+            "title": "Output Id",
+            "description": "The output that was shown to staff."
+          },
+          "output_type": {
+            "$ref": "#/components/schemas/TypeName"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "final_output": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Findings"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ImageTokens"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Alerts"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MedicationIssues"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CaseSummary"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DepartmentSuggestion"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CareSuggestion"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Abstention"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "output_type",
+                  "mapping": {
+                    "Abstention": "#/components/schemas/Abstention",
+                    "Alerts": "#/components/schemas/Alerts",
+                    "CareSuggestion": "#/components/schemas/CareSuggestion",
+                    "CaseSummary": "#/components/schemas/CaseSummary",
+                    "DepartmentSuggestion": "#/components/schemas/DepartmentSuggestion",
+                    "Findings": "#/components/schemas/Findings",
+                    "ImageTokens": "#/components/schemas/ImageTokens",
+                    "MedicationIssues": "#/components/schemas/MedicationIssues"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Output",
+            "description": "confirm: the original output. edit: the edited copy (new output_id, same output_type). reject: None."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "output_id",
+          "output_type",
+          "decision"
+        ],
+        "title": "OutputReview",
+        "description": "Staff decision on ONE output shown at a checkpoint (e.g. the summary, or the department suggestion)."
+      },
+      "Patient": {
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "Synthetic / de-identified name only."
+          },
+          "sex": {
+            "$ref": "#/components/schemas/Sex",
+            "default": "unknown"
+          },
+          "age_years": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 120.0,
+                "minimum": 18.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Years",
+            "description": "Evaluation scope is 18+."
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "synthetic": {
+            "type": "boolean",
+            "title": "Synthetic",
+            "default": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "display_name",
+          "patient_id",
+          "created_at"
+        ],
+        "title": "Patient"
+      },
+      "PatientCreate": {
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "Synthetic / de-identified name only."
+          },
+          "sex": {
+            "$ref": "#/components/schemas/Sex",
+            "default": "unknown"
+          },
+          "age_years": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 120.0,
+                "minimum": 18.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Years",
+            "description": "Evaluation scope is 18+."
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "display_name"
+        ],
+        "title": "PatientCreate"
+      },
+      "Problem": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "Problem"
+      },
+      "ProviderKind": {
+        "type": "string",
+        "enum": [
+          "own_model",
+          "external_model",
+          "specialist_model",
+          "rules",
+          "human"
+        ],
+        "title": "ProviderKind"
+      },
+      "ProviderRef": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ProviderKind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "medgemma-27b-lora-pilot",
+              "external:gpt",
+              "rules:redflag",
+              "nurse"
+            ]
+          },
+          "model_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Version"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Params",
+            "description": "e.g. temperature, max_tokens, prompt id."
+          },
+          "deterministic": {
+            "type": "boolean",
+            "title": "Deterministic",
+            "description": "Greedy decoding / rules. External Providers may differ on rerun and should set False.",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "ProviderRef"
+      },
+      "QueueEntry": {
+        "properties": {
+          "patient": {
+            "$ref": "#/components/schemas/Patient"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/Stage"
+          },
+          "waiting_for": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaffRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_graph_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Graph Id"
+          },
+          "pending_checkpoints": {
+            "type": "integer",
+            "title": "Pending Checkpoints",
+            "default": 0
+          },
+          "critical_alerts": {
+            "type": "integer",
+            "title": "Critical Alerts",
+            "default": 0
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "patient",
+          "stage",
+          "updated_at"
+        ],
+        "title": "QueueEntry"
+      },
+      "ReasoningTask": {
+        "type": "string",
+        "enum": [
+          "department",
+          "care"
+        ],
+        "title": "ReasoningTask"
+      },
+      "RegenerateRequest": {
+        "properties": {
+          "provider_overrides": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ProviderRef"
+            },
+            "type": "object",
+            "title": "Provider Overrides",
+            "description": "node_id -> new Provider"
+          },
+          "remove_node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Remove Node Ids",
+            "description": "Ablation: Reader node_ids to drop."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RegenerateRequest",
+        "description": "Build a new graph version from an existing one.\n\nTargets are node_ids of the parent graph, so one of two CXR readers can be swapped alone.\nThe Backend rejects ids that don't exist and removals that aren't Reader nodes\n(mandatory nodes can never be removed), then runs check_graph on the result."
+      },
+      "ReviewRequest": {
+        "properties": {
+          "output_id": {
+            "type": "string",
+            "title": "Output Id"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "edited_output": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Findings"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ImageTokens"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Alerts"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MedicationIssues"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CaseSummary"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DepartmentSuggestion"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CareSuggestion"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Abstention"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "output_type",
+                  "mapping": {
+                    "Abstention": "#/components/schemas/Abstention",
+                    "Alerts": "#/components/schemas/Alerts",
+                    "CareSuggestion": "#/components/schemas/CareSuggestion",
+                    "CaseSummary": "#/components/schemas/CaseSummary",
+                    "DepartmentSuggestion": "#/components/schemas/DepartmentSuggestion",
+                    "Findings": "#/components/schemas/Findings",
+                    "ImageTokens": "#/components/schemas/ImageTokens",
+                    "MedicationIssues": "#/components/schemas/MedicationIssues"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edited Output",
+            "description": "Only for 'edit': the edited copy with a NEW output_id and the same output_type."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "output_id",
+          "decision"
+        ],
+        "title": "ReviewRequest"
+      },
+      "Sex": {
+        "type": "string",
+        "enum": [
+          "female",
+          "male",
+          "other",
+          "unknown"
+        ],
+        "title": "Sex"
+      },
+      "Snapshot": {
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Patient Id"
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id",
+            "description": "The visit being assessed. Items may come from earlier visits of the same patient."
+          },
+          "assessment_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Assessment Time"
+          },
+          "items": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ClinicalText"
+                },
+                {
+                  "$ref": "#/components/schemas/Vitals"
+                },
+                {
+                  "$ref": "#/components/schemas/LabSeries"
+                },
+                {
+                  "$ref": "#/components/schemas/CXRImage"
+                },
+                {
+                  "$ref": "#/components/schemas/CTVolume"
+                },
+                {
+                  "$ref": "#/components/schemas/MRIVolume"
+                },
+                {
+                  "$ref": "#/components/schemas/MedicationList"
+                },
+                {
+                  "$ref": "#/components/schemas/ConfirmedResult"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "data_type",
+                "mapping": {
+                  "CTVolume": "#/components/schemas/CTVolume",
+                  "CXRImage": "#/components/schemas/CXRImage",
+                  "ClinicalText": "#/components/schemas/ClinicalText",
+                  "ConfirmedResult": "#/components/schemas/ConfirmedResult",
+                  "LabSeries": "#/components/schemas/LabSeries",
+                  "MRIVolume": "#/components/schemas/MRIVolume",
+                  "MedicationList": "#/components/schemas/MedicationList",
+                  "Vitals": "#/components/schemas/Vitals"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "patient_id",
+          "assessment_time"
+        ],
+        "title": "Snapshot"
+      },
+      "Source": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SourceKind"
+          },
+          "dataset_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Version",
+            "examples": [
+              "2.2"
+            ]
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table",
+            "examples": [
+              "ed/triage",
+              "hosp/prescriptions"
+            ]
+          },
+          "record_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Id",
+            "description": "Row / study id in the original source."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "Source",
+        "description": "Where a data item came from (dataset + table, Voice Agent, staff entry, ...)."
+      },
+      "SourceKind": {
+        "type": "string",
+        "enum": [
+          "mimic_iv",
+          "mimic_iv_ed",
+          "mimic_iv_note",
+          "mimic_cxr",
+          "ct_rate",
+          "brats",
+          "hospital",
+          "synthetic",
+          "voice_agent",
+          "staff_entry",
+          "human_checkpoint"
+        ],
+        "title": "SourceKind"
+      },
+      "Speaker": {
+        "type": "string",
+        "enum": [
+          "patient",
+          "agent",
+          "nurse",
+          "relative"
+        ],
+        "title": "Speaker"
+      },
+      "StaffRole": {
+        "type": "string",
+        "enum": [
+          "nurse",
+          "doctor",
+          "pharmacist",
+          "admin"
+        ],
+        "title": "StaffRole"
+      },
+      "Stage": {
+        "type": "string",
+        "enum": [
+          "t1_nurse",
+          "t2_doctor",
+          "t3_pharmacist",
+          "done"
+        ],
+        "title": "Stage",
+        "description": "Front Door stage (proposal 3.5)."
+      },
+      "TextKind": {
+        "type": "string",
+        "enum": [
+          "intake_conversation",
+          "chief_complaint",
+          "clinical_note",
+          "external_report",
+          "other"
+        ],
+        "title": "TextKind"
+      },
+      "TokenResponse": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "token_type": {
+            "type": "string",
+            "title": "Token Type",
+            "default": "bearer"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "access_token",
+          "expires_at",
+          "user"
+        ],
+        "title": "TokenResponse"
+      },
+      "TypeName": {
+        "type": "string",
+        "enum": [
+          "ClinicalText",
+          "Vitals",
+          "LabSeries",
+          "CXRImage",
+          "CTVolume",
+          "MRIVolume",
+          "MedicationList",
+          "ConfirmedResult",
+          "Findings",
+          "ImageTokens",
+          "Alerts",
+          "MedicationIssues",
+          "CaseSummary",
+          "DepartmentSuggestion",
+          "CareSuggestion",
+          "Abstention"
+        ],
+        "title": "TypeName",
+        "description": "Every type that can flow along a Case Graph edge (Table 3.1)."
+      },
+      "User": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "role": {
+            "$ref": "#/components/schemas/StaffRole"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "user_id",
+          "display_name",
+          "role"
+        ],
+        "title": "User"
+      },
+      "Utterance": {
+        "properties": {
+          "speaker": {
+            "$ref": "#/components/schemas/Speaker"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "start_s": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start S"
+          },
+          "end_s": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End S"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "speaker",
+          "text"
+        ],
+        "title": "Utterance"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "Vitals": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Item Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Patient Id"
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          },
+          "data_type": {
+            "type": "string",
+            "const": "Vitals",
+            "title": "Data Type",
+            "default": "Vitals"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "When it happened (e.g. blood drawn). Unknown for some sources."
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Available At",
+            "description": "When it became available to the system (e.g. lab reported). Used for time control."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "data_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+          },
+          "heart_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 400.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heart Rate",
+            "description": "beats/min"
+          },
+          "sbp": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 400.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sbp",
+            "description": "mmHg"
+          },
+          "dbp": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 300.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dbp",
+            "description": "mmHg"
+          },
+          "resp_rate": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resp Rate",
+            "description": "breaths/min"
+          },
+          "temp_c": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 46.0,
+                "minimum": 20.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temp C"
+          },
+          "spo2": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spo2",
+            "description": "%"
+          },
+          "pain_score": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pain Score"
+          },
+          "weight_kg": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 500.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weight Kg"
+          },
+          "height_cm": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 260.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height Cm"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data_type",
+          "item_id",
+          "patient_id",
+          "available_at",
+          "source"
+        ],
+        "title": "Vitals"
+      },
+      "VoiceMode": {
+        "type": "string",
+        "enum": [
+          "cascade",
+          "realtime"
+        ],
+        "title": "VoiceMode"
+      },
+      "VoiceSession": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/VoiceMode"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VoiceSessionStatus"
+          },
+          "server_url": {
+            "type": "string",
+            "title": "Server Url",
+            "description": "e.g. LiveKit room URL"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token",
+            "description": "Short-lived join token; only returned while active. The browser never holds provider API keys."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "result_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Item Id",
+            "description": "The saved ClinicalText, once completed."
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "session_id",
+          "patient_id",
+          "mode",
+          "status",
+          "server_url",
+          "expires_at"
+        ],
+        "title": "VoiceSession",
+        "description": "One intake conversation. At most one active session per patient.\n\nAfter a browser reload the dashboard calls GET /voice/sessions?patient_id=... to find\nthe session again. Status changes are also pushed as `voice_session_updated` events."
+      },
+      "VoiceSessionRequest": {
+        "properties": {
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/VoiceMode",
+            "default": "cascade"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language",
+            "default": "th"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "patient_id"
+        ],
+        "title": "VoiceSessionRequest"
+      },
+      "VoiceSessionStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "extracting",
+          "completed",
+          "failed",
+          "expired"
+        ],
+        "title": "VoiceSessionStatus"
+      },
+      "EventType": {
+        "enum": [
+          "item_added",
+          "graph_compiled",
+          "node_updated",
+          "checkpoint_waiting",
+          "checkpoint_decided",
+          "voice_session_updated"
+        ],
+        "title": "EventType",
+        "type": "string"
+      },
+      "Event": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/EventType"
+          },
+          "patient_id": {
+            "title": "Patient Id",
+            "type": "string"
+          },
+          "graph_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Graph Id"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Node Id"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Item Id"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Session Id"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "patient_id",
+          "at"
+        ],
+        "title": "Event",
+        "type": "object"
+      }
+    }
+  }
+}

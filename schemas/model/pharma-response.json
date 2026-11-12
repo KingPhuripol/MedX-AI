@@ -1,0 +1,222 @@
+{
+  "$defs": {
+    "CodeSystem": {
+      "enum": [
+        "rxnorm",
+        "tmt",
+        "ndc",
+        "gsn",
+        "loinc",
+        "mimic_itemid",
+        "local"
+      ],
+      "title": "CodeSystem",
+      "type": "string"
+    },
+    "MedicationEntry": {
+      "additionalProperties": false,
+      "description": "One drug line from any source (home list, conversation, new order).",
+      "properties": {
+        "name": {
+          "description": "Name as written in the source (brand, generic, Thai or English).",
+          "title": "Name",
+          "type": "string"
+        },
+        "generic_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Generic Name"
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Normalised code, filled by the Pharma Agent normaliser.",
+          "title": "Code"
+        },
+        "code_system": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeSystem"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dose_value": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dose Value"
+        },
+        "dose_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dose Unit"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Route"
+        },
+        "frequency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "examples": [
+            "BID",
+            "q8h",
+            "วันละ 2 ครั้ง"
+          ],
+          "title": "Frequency"
+        },
+        "raw_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw Text"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "MedicationEntry",
+      "type": "object"
+    },
+    "MedicationIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "issue_type": {
+          "$ref": "#/$defs/MedicationIssueType"
+        },
+        "rule_id": {
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "drugs": {
+          "items": {
+            "$ref": "#/$defs/MedicationEntry"
+          },
+          "minItems": 1,
+          "title": "Drugs",
+          "type": "array"
+        },
+        "conflicting_sources": {
+          "description": "item_ids of the lists that disagree.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Conflicting Sources",
+          "type": "array"
+        },
+        "explanation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Model-phrased explanation for the pharmacist.",
+          "title": "Explanation"
+        }
+      },
+      "required": [
+        "issue_type",
+        "rule_id",
+        "drugs"
+      ],
+      "title": "MedicationIssue",
+      "type": "object"
+    },
+    "MedicationIssueType": {
+      "description": "In scope per proposal 3.2.4. Drug-drug interactions are out of scope (no licensed KB).",
+      "enum": [
+        "duplicate_therapy",
+        "dose_mismatch",
+        "frequency_mismatch",
+        "omission",
+        "allergy_conflict"
+      ],
+      "title": "MedicationIssueType",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Own-model Pharma Agent: issues with explanations for the pharmacist.",
+  "properties": {
+    "cites": {
+      "description": "Ids from the prompt that this answer is based on.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Cites",
+      "type": "array"
+    },
+    "status": {
+      "const": "ok",
+      "default": "ok",
+      "title": "Status",
+      "type": "string"
+    },
+    "issues": {
+      "items": {
+        "$ref": "#/$defs/MedicationIssue"
+      },
+      "title": "Issues",
+      "type": "array"
+    }
+  },
+  "title": "PharmaResponse",
+  "type": "object"
+}

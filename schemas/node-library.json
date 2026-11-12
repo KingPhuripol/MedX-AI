@@ -1,0 +1,147 @@
+{
+  "reader_text": {
+    "kind": "reader_text",
+    "description": "Reads clinical text (Voice Agent transcript, chief complaint, notes).",
+    "accepts": [
+      "ConfirmedResult",
+      "ClinicalText"
+    ],
+    "produces": [
+      "Findings"
+    ],
+    "providers": [
+      "own_model",
+      "external_model"
+    ],
+    "mandatory": false,
+    "is_reader": true
+  },
+  "reader_vitals_labs": {
+    "kind": "reader_vitals_labs",
+    "description": "Reads vital signs and lab series.",
+    "accepts": [
+      "LabSeries",
+      "Vitals"
+    ],
+    "produces": [
+      "Findings"
+    ],
+    "providers": [
+      "own_model",
+      "rules"
+    ],
+    "mandatory": false,
+    "is_reader": true
+  },
+  "reader_cxr": {
+    "kind": "reader_cxr",
+    "description": "Reads a chest X-ray.",
+    "accepts": [
+      "CXRImage"
+    ],
+    "produces": [
+      "ImageTokens",
+      "Findings"
+    ],
+    "providers": [
+      "own_model",
+      "external_model",
+      "specialist_model"
+    ],
+    "mandatory": false,
+    "is_reader": true
+  },
+  "reader_ct_mri": {
+    "kind": "reader_ct_mri",
+    "description": "Reads a CT or MRI volume.",
+    "accepts": [
+      "CTVolume",
+      "MRIVolume"
+    ],
+    "produces": [
+      "ImageTokens",
+      "Findings"
+    ],
+    "providers": [
+      "own_model",
+      "external_model",
+      "specialist_model"
+    ],
+    "mandatory": false,
+    "is_reader": true
+  },
+  "red_flag": {
+    "kind": "red_flag",
+    "description": "Checks danger signs with predefined rules. Mandatory in every graph.",
+    "accepts": [
+      "Findings",
+      "Vitals"
+    ],
+    "produces": [
+      "Alerts"
+    ],
+    "providers": [
+      "rules"
+    ],
+    "mandatory": true,
+    "is_reader": false
+  },
+  "pharma_agent": {
+    "kind": "pharma_agent",
+    "description": "Compares new orders with prior and reported medications. Added when new orders exist.",
+    "accepts": [
+      "MedicationList",
+      "Findings"
+    ],
+    "produces": [
+      "MedicationIssues"
+    ],
+    "providers": [
+      "own_model",
+      "rules"
+    ],
+    "mandatory": false,
+    "is_reader": false
+  },
+  "reasoning": {
+    "kind": "reasoning",
+    "description": "Summarises the patient and suggests a department (T1) or care (T2).",
+    "accepts": [
+      "ImageTokens",
+      "Alerts",
+      "Findings"
+    ],
+    "produces": [
+      "DepartmentSuggestion",
+      "Abstention",
+      "CaseSummary",
+      "CareSuggestion"
+    ],
+    "providers": [
+      "own_model",
+      "external_model"
+    ],
+    "mandatory": false,
+    "is_reader": false
+  },
+  "human_checkpoint": {
+    "kind": "human_checkpoint",
+    "description": "Staff confirm, edit or reject. Mandatory in every graph.",
+    "accepts": [
+      "MedicationIssues",
+      "CaseSummary",
+      "Alerts",
+      "CareSuggestion",
+      "DepartmentSuggestion",
+      "Abstention"
+    ],
+    "produces": [
+      "ConfirmedResult"
+    ],
+    "providers": [
+      "human"
+    ],
+    "mandatory": true,
+    "is_reader": false
+  }
+}

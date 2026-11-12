@@ -1,0 +1,303 @@
+{
+  "$defs": {
+    "Edge": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "description": "node_id producing the value",
+          "title": "Source",
+          "type": "string"
+        },
+        "target": {
+          "description": "node_id consuming the value",
+          "title": "Target",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/TypeName"
+        }
+      },
+      "required": [
+        "source",
+        "target",
+        "type"
+      ],
+      "title": "Edge",
+      "type": "object"
+    },
+    "GraphNode": {
+      "additionalProperties": false,
+      "properties": {
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/NodeKind"
+        },
+        "provider": {
+          "$ref": "#/$defs/ProviderRef"
+        },
+        "input_item_ids": {
+          "description": "Snapshot items fed directly to this node.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Input Item Ids",
+          "type": "array"
+        },
+        "task": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningTask"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Reasoning nodes only."
+        },
+        "reviewer_role": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StaffRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Human Checkpoints only."
+        }
+      },
+      "required": [
+        "node_id",
+        "kind",
+        "provider"
+      ],
+      "title": "GraphNode",
+      "type": "object"
+    },
+    "GraphReason": {
+      "enum": [
+        "new_data",
+        "regenerate",
+        "ablation"
+      ],
+      "title": "GraphReason",
+      "type": "string"
+    },
+    "JsonValue": {},
+    "NodeKind": {
+      "enum": [
+        "reader_text",
+        "reader_vitals_labs",
+        "reader_cxr",
+        "reader_ct_mri",
+        "red_flag",
+        "pharma_agent",
+        "reasoning",
+        "human_checkpoint"
+      ],
+      "title": "NodeKind",
+      "type": "string"
+    },
+    "ProviderKind": {
+      "enum": [
+        "own_model",
+        "external_model",
+        "specialist_model",
+        "rules",
+        "human"
+      ],
+      "title": "ProviderKind",
+      "type": "string"
+    },
+    "ProviderRef": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ProviderKind"
+        },
+        "name": {
+          "examples": [
+            "medgemma-27b-lora-pilot",
+            "external:gpt",
+            "rules:redflag",
+            "nurse"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
+        "model_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model Version"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "description": "e.g. temperature, max_tokens, prompt id.",
+          "title": "Params",
+          "type": "object"
+        },
+        "deterministic": {
+          "default": true,
+          "description": "Greedy decoding / rules. External Providers may differ on rerun and should set False.",
+          "title": "Deterministic",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "title": "ProviderRef",
+      "type": "object"
+    },
+    "ReasoningTask": {
+      "enum": [
+        "department",
+        "care"
+      ],
+      "title": "ReasoningTask",
+      "type": "string"
+    },
+    "StaffRole": {
+      "enum": [
+        "nurse",
+        "doctor",
+        "pharmacist",
+        "admin"
+      ],
+      "title": "StaffRole",
+      "type": "string"
+    },
+    "TypeName": {
+      "description": "Every type that can flow along a Case Graph edge (Table 3.1).",
+      "enum": [
+        "ClinicalText",
+        "Vitals",
+        "LabSeries",
+        "CXRImage",
+        "CTVolume",
+        "MRIVolume",
+        "MedicationList",
+        "ConfirmedResult",
+        "Findings",
+        "ImageTokens",
+        "Alerts",
+        "MedicationIssues",
+        "CaseSummary",
+        "DepartmentSuggestion",
+        "CareSuggestion",
+        "Abstention"
+      ],
+      "title": "TypeName",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "One compiled graph version for one patient at one assessment time. Never edited after creation.",
+  "properties": {
+    "graph_id": {
+      "minLength": 1,
+      "title": "Graph Id",
+      "type": "string"
+    },
+    "patient_id": {
+      "title": "Patient Id",
+      "type": "string"
+    },
+    "encounter_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Encounter Id"
+    },
+    "version": {
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "parent_graph_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Graph Id"
+    },
+    "reason": {
+      "$ref": "#/$defs/GraphReason",
+      "default": "new_data"
+    },
+    "assessment_time": {
+      "format": "date-time",
+      "title": "Assessment Time",
+      "type": "string"
+    },
+    "snapshot_hash": {
+      "title": "Snapshot Hash",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/GraphNode"
+      },
+      "title": "Nodes",
+      "type": "array"
+    },
+    "edges": {
+      "items": {
+        "$ref": "#/$defs/Edge"
+      },
+      "title": "Edges",
+      "type": "array"
+    },
+    "removed_node_ids": {
+      "description": "Ablation graphs: parent-graph Reader node_ids removed in this version. The Backend checks against the parent that each one was a Reader.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Removed Node Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "graph_id",
+    "patient_id",
+    "version",
+    "assessment_time",
+    "snapshot_hash",
+    "created_at",
+    "nodes"
+  ],
+  "title": "CaseGraph",
+  "type": "object"
+}

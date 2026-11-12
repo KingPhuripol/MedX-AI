@@ -1,0 +1,160 @@
+{
+  "graph_id": "g-demo-t2",
+  "patient_id": "p-demo-001",
+  "encounter_id": "e-demo-001",
+  "version": 1,
+  "parent_graph_id": null,
+  "reason": "new_data",
+  "assessment_time": "2026-11-12T10:40:00+07:00",
+  "snapshot_hash": "8635f7f08097222202cbbd5d31ff0ae77b383304759b5f4908fb6c2dbf944e04",
+  "created_at": "2026-11-12T10:40:00+07:00",
+  "nodes": [
+    {
+      "node_id": "read_text",
+      "kind": "reader_text",
+      "provider": {
+        "kind": "own_model",
+        "name": "base-model-dev",
+        "model_version": "0",
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [
+        "it-intake",
+        "it-t1-confirm"
+      ],
+      "task": null,
+      "reviewer_role": null
+    },
+    {
+      "node_id": "read_vitals_labs",
+      "kind": "reader_vitals_labs",
+      "provider": {
+        "kind": "rules",
+        "name": "rules:vitals",
+        "model_version": null,
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [
+        "it-vitals",
+        "it-cbc"
+      ],
+      "task": null,
+      "reviewer_role": null
+    },
+    {
+      "node_id": "read_cxr",
+      "kind": "reader_cxr",
+      "provider": {
+        "kind": "own_model",
+        "name": "base-model-dev",
+        "model_version": "0",
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [
+        "it-cxr"
+      ],
+      "task": null,
+      "reviewer_role": null
+    },
+    {
+      "node_id": "red_flag",
+      "kind": "red_flag",
+      "provider": {
+        "kind": "rules",
+        "name": "rules:redflag",
+        "model_version": "0.1",
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [
+        "it-vitals"
+      ],
+      "task": null,
+      "reviewer_role": null
+    },
+    {
+      "node_id": "reasoning",
+      "kind": "reasoning",
+      "provider": {
+        "kind": "own_model",
+        "name": "base-model-dev",
+        "model_version": "0",
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [],
+      "task": "care",
+      "reviewer_role": null
+    },
+    {
+      "node_id": "doctor_check",
+      "kind": "human_checkpoint",
+      "provider": {
+        "kind": "human",
+        "name": "doctor",
+        "model_version": null,
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [],
+      "task": null,
+      "reviewer_role": "doctor"
+    }
+  ],
+  "edges": [
+    {
+      "source": "read_text",
+      "target": "red_flag",
+      "type": "Findings"
+    },
+    {
+      "source": "read_vitals_labs",
+      "target": "red_flag",
+      "type": "Findings"
+    },
+    {
+      "source": "read_text",
+      "target": "reasoning",
+      "type": "Findings"
+    },
+    {
+      "source": "read_vitals_labs",
+      "target": "reasoning",
+      "type": "Findings"
+    },
+    {
+      "source": "read_cxr",
+      "target": "reasoning",
+      "type": "ImageTokens"
+    },
+    {
+      "source": "red_flag",
+      "target": "reasoning",
+      "type": "Alerts"
+    },
+    {
+      "source": "red_flag",
+      "target": "doctor_check",
+      "type": "Alerts"
+    },
+    {
+      "source": "reasoning",
+      "target": "doctor_check",
+      "type": "CaseSummary"
+    },
+    {
+      "source": "reasoning",
+      "target": "doctor_check",
+      "type": "CareSuggestion"
+    },
+    {
+      "source": "reasoning",
+      "target": "doctor_check",
+      "type": "Abstention"
+    }
+  ],
+  "removed_node_ids": []
+}

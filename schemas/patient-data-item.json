@@ -1,0 +1,2514 @@
+{
+  "$defs": {
+    "Abstention": {
+      "additionalProperties": false,
+      "description": "The node declined to conclude because required data was missing (rule-based, not a confidence score).",
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "Abstention",
+          "default": "Abstention",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "missing_data": {
+          "description": "TypeNames or field names that were missing.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Missing Data",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "reason",
+        "missing_data"
+      ],
+      "title": "Abstention",
+      "type": "object"
+    },
+    "Alert": {
+      "additionalProperties": false,
+      "properties": {
+        "rule_id": {
+          "examples": [
+            "vitals.spo2_lt_90"
+          ],
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/AlertSeverity"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "rule_id",
+        "severity",
+        "message"
+      ],
+      "title": "Alert",
+      "type": "object"
+    },
+    "AlertSeverity": {
+      "enum": [
+        "info",
+        "warning",
+        "critical"
+      ],
+      "title": "AlertSeverity",
+      "type": "string"
+    },
+    "Alerts": {
+      "additionalProperties": false,
+      "description": "Red-flag Node output. An empty list means 'no rule fired', which is still recorded.",
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "Alerts",
+          "default": "Alerts",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "rule_set_version": {
+          "title": "Rule Set Version",
+          "type": "string"
+        },
+        "alerts": {
+          "items": {
+            "$ref": "#/$defs/Alert"
+          },
+          "title": "Alerts",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "rule_set_version"
+      ],
+      "title": "Alerts",
+      "type": "object"
+    },
+    "CTVolume": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "patient_id": {
+          "minLength": 1,
+          "title": "Patient Id",
+          "type": "string"
+        },
+        "encounter_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Encounter Id"
+        },
+        "data_type": {
+          "const": "CTVolume",
+          "default": "CTVolume",
+          "title": "Data Type",
+          "type": "string"
+        },
+        "event_time": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When it happened (e.g. blood drawn). Unknown for some sources.",
+          "title": "Event Time"
+        },
+        "available_at": {
+          "description": "When it became available to the system (e.g. lab reported). Used for time control.",
+          "format": "date-time",
+          "title": "Available At",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "data_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+        },
+        "file": {
+          "$ref": "#/$defs/FileRef"
+        },
+        "format": {
+          "$ref": "#/$defs/ImageFormat"
+        },
+        "body_part": {
+          "default": "chest",
+          "examples": [
+            "chest",
+            "abdomen",
+            "head"
+          ],
+          "title": "Body Part",
+          "type": "string"
+        },
+        "n_slices": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "N Slices"
+        },
+        "spacing_mm": {
+          "anyOf": [
+            {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spacing Mm"
+        },
+        "study_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Study Id"
+        }
+      },
+      "required": [
+        "data_type",
+        "item_id",
+        "patient_id",
+        "available_at",
+        "source",
+        "file",
+        "format"
+      ],
+      "title": "CTVolume",
+      "type": "object"
+    },
+    "CXRImage": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "patient_id": {
+          "minLength": 1,
+          "title": "Patient Id",
+          "type": "string"
+        },
+        "encounter_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Encounter Id"
+        },
+        "data_type": {
+          "const": "CXRImage",
+          "default": "CXRImage",
+          "title": "Data Type",
+          "type": "string"
+        },
+        "event_time": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When it happened (e.g. blood drawn). Unknown for some sources.",
+          "title": "Event Time"
+        },
+        "available_at": {
+          "description": "When it became available to the system (e.g. lab reported). Used for time control.",
+          "format": "date-time",
+          "title": "Available At",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "data_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+        },
+        "file": {
+          "$ref": "#/$defs/FileRef"
+        },
+        "format": {
+          "$ref": "#/$defs/ImageFormat"
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CXRView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "study_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Study Id"
+        }
+      },
+      "required": [
+        "data_type",
+        "item_id",
+        "patient_id",
+        "available_at",
+        "source",
+        "file",
+        "format"
+      ],
+      "title": "CXRImage",
+      "type": "object"
+    },
+    "CXRView": {
+      "enum": [
+        "PA",
+        "AP",
+        "LATERAL",
+        "OTHER"
+      ],
+      "title": "CXRView",
+      "type": "string"
+    },
+    "CareSuggestion": {
+      "additionalProperties": false,
+      "description": "T2: suggestions for the doctor, with the data used and the data still missing.",
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "CareSuggestion",
+          "default": "CareSuggestion",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "suggested_tests": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Suggested Tests",
+          "type": "array"
+        },
+        "data_to_collect": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Data To Collect",
+          "type": "array"
+        },
+        "initial_care": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Initial Care",
+          "type": "array"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "missing_data": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Data",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "rationale"
+      ],
+      "title": "CareSuggestion",
+      "type": "object"
+    },
+    "CaseSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "CaseSummary",
+          "default": "CaseSummary",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "key_points": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Key Points",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "summary"
+      ],
+      "title": "CaseSummary",
+      "type": "object"
+    },
+    "ClinicalText": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "patient_id": {
+          "minLength": 1,
+          "title": "Patient Id",
+          "type": "string"
+        },
+        "encounter_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Encounter Id"
+        },
+        "data_type": {
+          "const": "ClinicalText",
+          "default": "ClinicalText",
+          "title": "Data Type",
+          "type": "string"
+        },
+        "event_time": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When it happened (e.g. blood drawn). Unknown for some sources.",
+          "title": "Event Time"
+        },
+        "available_at": {
+          "description": "When it became available to the system (e.g. lab reported). Used for time control.",
+          "format": "date-time",
+          "title": "Available At",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "data_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+        },
+        "kind": {
+          "$ref": "#/$defs/TextKind"
+        },
+        "language": {
+          "default": "th",
+          "examples": [
+            "th",
+            "en"
+          ],
+          "title": "Language",
+          "type": "string"
+        },
+        "text": {
+          "description": "Full text. For conversations, the transcript joined as plain text.",
+          "title": "Text",
+          "type": "string"
+        },
+        "utterances": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Utterance"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Utterances"
+        },
+        "extracted": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntakeFields"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "data_type",
+        "item_id",
+        "patient_id",
+        "available_at",
+        "source",
+        "kind",
+        "text"
+      ],
+      "title": "ClinicalText",
+      "type": "object"
+    },
+    "CodeSystem": {
+      "enum": [
+        "rxnorm",
+        "tmt",
+        "ndc",
+        "gsn",
+        "loinc",
+        "mimic_itemid",
+        "local"
+      ],
+      "title": "CodeSystem",
+      "type": "string"
+    },
+    "ConfirmedResult": {
+      "additionalProperties": false,
+      "description": "Everything one staff member decided at one Human Checkpoint, saved back as new patient data.\n\nOne review per output shown (summary, suggestion, medication issues...). The Backend\nonly accepts it when every output shown at the checkpoint has a review, and sets\nactor, time and data_policy itself (data_policy = most restrictive of the reviewed\noutputs, rejections included).",
+      "properties": {
+        "item_id": {
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "patient_id": {
+          "minLength": 1,
+          "title": "Patient Id",
+          "type": "string"
+        },
+        "encounter_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Encounter Id"
+        },
+        "data_type": {
+          "const": "ConfirmedResult",
+          "default": "ConfirmedResult",
+          "title": "Data Type",
+          "type": "string"
+        },
+        "event_time": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When it happened (e.g. blood drawn). Unknown for some sources.",
+          "title": "Event Time"
+        },
+        "available_at": {
+          "description": "When it became available to the system (e.g. lab reported). Used for time control.",
+          "format": "date-time",
+          "title": "Available At",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "data_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+        },
+        "graph_id": {
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "checkpoint_node_id": {
+          "title": "Checkpoint Node Id",
+          "type": "string"
+        },
+        "actor_id": {
+          "title": "Actor Id",
+          "type": "string"
+        },
+        "actor_role": {
+          "$ref": "#/$defs/StaffRole"
+        },
+        "reviews": {
+          "items": {
+            "$ref": "#/$defs/OutputReview"
+          },
+          "minItems": 1,
+          "title": "Reviews",
+          "type": "array"
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Comment"
+        }
+      },
+      "required": [
+        "data_type",
+        "item_id",
+        "patient_id",
+        "available_at",
+        "source",
+        "graph_id",
+        "checkpoint_node_id",
+        "actor_id",
+        "actor_role",
+        "reviews"
+      ],
+      "title": "ConfirmedResult",
+      "type": "object"
+    },
+    "DataPolicy": {
+      "description": "Where data may be sent. Enforced by the Model Gateway (Sem1 R72).\n\nMIMIC data (PhysioNet DUA) and partner-hospital data never leave team machines,\nnot even to enterprise / zero-retention endpoints.",
+      "enum": [
+        "local_only",
+        "external_allowed"
+      ],
+      "title": "DataPolicy",
+      "type": "string"
+    },
+    "Decision": {
+      "enum": [
+        "confirm",
+        "edit",
+        "reject"
+      ],
+      "title": "Decision",
+      "type": "string"
+    },
+    "DepartmentSuggestion": {
+      "additionalProperties": false,
+      "description": "T1: suggested department, confirmed by the nurse.",
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "DepartmentSuggestion",
+          "default": "DepartmentSuggestion",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "department": {
+          "description": "Department code from the team's department table (proposal open question D9; contract decision C8).",
+          "title": "Department",
+          "type": "string"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "alternatives": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Alternatives",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "department",
+        "rationale"
+      ],
+      "title": "DepartmentSuggestion",
+      "type": "object"
+    },
+    "FileRef": {
+      "additionalProperties": false,
+      "description": "Pointer to a file in object storage. Bytes never travel inside the contract.\n\nsha256 is required: it is the file's identity for caching and replay (if the bytes\nbehind a URI change, the hash changes). The upload endpoint always returns it.",
+      "properties": {
+        "uri": {
+          "examples": [
+            "s3://medx-dev/patients/p001/cxr/s123.dcm"
+          ],
+          "title": "Uri",
+          "type": "string"
+        },
+        "content_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Content Type"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Size Bytes"
+        }
+      },
+      "required": [
+        "uri",
+        "sha256"
+      ],
+      "title": "FileRef",
+      "type": "object"
+    },
+    "Finding": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "examples": [
+            "chest pain",
+            "pleural effusion",
+            "penicillin allergy"
+          ],
+          "title": "Label",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/FindingStatus",
+          "default": "present"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional standard code (e.g. SNOMED, RadLex).",
+          "title": "Code"
+        },
+        "evidence": {
+          "description": "item_ids supporting this finding.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
+    "FindingStatus": {
+      "enum": [
+        "present",
+        "absent",
+        "uncertain"
+      ],
+      "title": "FindingStatus",
+      "type": "string"
+    },
+    "Findings": {
+      "additionalProperties": false,
+      "description": "Structured text from a Reader. Any Provider can consume it.",
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "Findings",
+          "default": "Findings",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "read_types": {
+          "description": "Data types the Reader read, e.g. [Vitals, LabSeries]. Used for abstention rules.",
+          "items": {
+            "$ref": "#/$defs/TypeName"
+          },
+          "minItems": 1,
+          "title": "Read Types",
+          "type": "array"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/Finding"
+          },
+          "title": "Findings",
+          "type": "array"
+        },
+        "medications": {
+          "description": "Medications mentioned (Reader: Text), used by the Pharma Agent.",
+          "items": {
+            "$ref": "#/$defs/MedicationEntry"
+          },
+          "title": "Medications",
+          "type": "array"
+        },
+        "allergies": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allergies",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "read_types",
+        "summary"
+      ],
+      "title": "Findings",
+      "type": "object"
+    },
+    "ImageFormat": {
+      "enum": [
+        "dicom",
+        "nifti",
+        "png",
+        "jpeg"
+      ],
+      "title": "ImageFormat",
+      "type": "string"
+    },
+    "ImageTokens": {
+      "additionalProperties": false,
+      "description": "Handle to image embeddings from the project's own Encoder.\n\nOnly a Reasoning Node running the project's own model may consume this.\nThe tensor itself stays in local storage; this object only points to it.",
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "ImageTokens",
+          "default": "ImageTokens",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "source_item_id": {
+          "title": "Source Item Id",
+          "type": "string"
+        },
+        "read_type": {
+          "description": "Data type of source_item_id.",
+          "enum": [
+            "CXRImage",
+            "CTVolume",
+            "MRIVolume"
+          ],
+          "title": "Read Type",
+          "type": "string"
+        },
+        "encoder": {
+          "examples": [
+            "medsiglip-448",
+            "ct-clip-connector-v0"
+          ],
+          "title": "Encoder",
+          "type": "string"
+        },
+        "encoder_version": {
+          "title": "Encoder Version",
+          "type": "string"
+        },
+        "n_tokens": {
+          "exclusiveMinimum": 0,
+          "title": "N Tokens",
+          "type": "integer"
+        },
+        "tensor_uri": {
+          "title": "Tensor Uri",
+          "type": "string"
+        },
+        "tensor_sha256": {
+          "description": "Content identity of the stored tensor.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Tensor Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "source_item_id",
+        "read_type",
+        "encoder",
+        "encoder_version",
+        "n_tokens",
+        "tensor_uri",
+        "tensor_sha256"
+      ],
+      "title": "ImageTokens",
+      "type": "object"
+    },
+    "IntakeFields": {
+      "additionalProperties": false,
+      "description": "Key fields extracted from the intake conversation (Voice Agent output contract).",
+      "properties": {
+        "chief_complaint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chief Complaint"
+        },
+        "onset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Symptom onset / duration as stated.",
+          "title": "Onset"
+        },
+        "symptoms": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Symptoms",
+          "type": "array"
+        },
+        "allergies": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allergies",
+          "type": "array"
+        },
+        "medications": {
+          "items": {
+            "$ref": "#/$defs/MedicationEntry"
+          },
+          "title": "Medications",
+          "type": "array"
+        },
+        "past_history": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Past History",
+          "type": "array"
+        },
+        "missing_fields": {
+          "description": "Fields the agent could not obtain by the end of the conversation.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Fields",
+          "type": "array"
+        }
+      },
+      "title": "IntakeFields",
+      "type": "object"
+    },
+    "LabFlag": {
+      "enum": [
+        "normal",
+        "low",
+        "high",
+        "critical",
+        "abnormal"
+      ],
+      "title": "LabFlag",
+      "type": "string"
+    },
+    "LabResult": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "examples": [
+            "Creatinine"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code"
+        },
+        "code_system": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeSystem"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "value_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For non-numeric results.",
+          "title": "Value Text"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "ref_low": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref Low"
+        },
+        "ref_high": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref High"
+        },
+        "flag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LabFlag"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "measured_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Measured At"
+        },
+        "reported_at": {
+          "format": "date-time",
+          "title": "Reported At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "reported_at"
+      ],
+      "title": "LabResult",
+      "type": "object"
+    },
+    "LabSeries": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "patient_id": {
+          "minLength": 1,
+          "title": "Patient Id",
+          "type": "string"
+        },
+        "encounter_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Encounter Id"
+        },
+        "data_type": {
+          "const": "LabSeries",
+          "default": "LabSeries",
+          "title": "Data Type",
+          "type": "string"
+        },
+        "event_time": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When it happened (e.g. blood drawn). Unknown for some sources.",
+          "title": "Event Time"
+        },
+        "available_at": {
+          "description": "When it became available to the system (e.g. lab reported). Used for time control.",
+          "format": "date-time",
+          "title": "Available At",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "data_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/LabResult"
+          },
+          "minItems": 1,
+          "title": "Results",
+          "type": "array"
+        }
+      },
+      "required": [
+        "data_type",
+        "item_id",
+        "patient_id",
+        "available_at",
+        "source",
+        "results"
+      ],
+      "title": "LabSeries",
+      "type": "object"
+    },
+    "MRIVolume": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "patient_id": {
+          "minLength": 1,
+          "title": "Patient Id",
+          "type": "string"
+        },
+        "encounter_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Encounter Id"
+        },
+        "data_type": {
+          "const": "MRIVolume",
+          "default": "MRIVolume",
+          "title": "Data Type",
+          "type": "string"
+        },
+        "event_time": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When it happened (e.g. blood drawn). Unknown for some sources.",
+          "title": "Event Time"
+        },
+        "available_at": {
+          "description": "When it became available to the system (e.g. lab reported). Used for time control.",
+          "format": "date-time",
+          "title": "Available At",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "data_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+        },
+        "file": {
+          "$ref": "#/$defs/FileRef"
+        },
+        "format": {
+          "$ref": "#/$defs/ImageFormat"
+        },
+        "body_part": {
+          "default": "brain",
+          "title": "Body Part",
+          "type": "string"
+        },
+        "sequences": {
+          "examples": [
+            [
+              "T1",
+              "T1ce",
+              "T2",
+              "FLAIR"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Sequences",
+          "type": "array"
+        },
+        "study_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Study Id"
+        }
+      },
+      "required": [
+        "data_type",
+        "item_id",
+        "patient_id",
+        "available_at",
+        "source",
+        "file",
+        "format"
+      ],
+      "title": "MRIVolume",
+      "type": "object"
+    },
+    "MedicationEntry": {
+      "additionalProperties": false,
+      "description": "One drug line from any source (home list, conversation, new order).",
+      "properties": {
+        "name": {
+          "description": "Name as written in the source (brand, generic, Thai or English).",
+          "title": "Name",
+          "type": "string"
+        },
+        "generic_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Generic Name"
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Normalised code, filled by the Pharma Agent normaliser.",
+          "title": "Code"
+        },
+        "code_system": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeSystem"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dose_value": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dose Value"
+        },
+        "dose_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dose Unit"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Route"
+        },
+        "frequency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "examples": [
+            "BID",
+            "q8h",
+            "วันละ 2 ครั้ง"
+          ],
+          "title": "Frequency"
+        },
+        "raw_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw Text"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "MedicationEntry",
+      "type": "object"
+    },
+    "MedicationIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "issue_type": {
+          "$ref": "#/$defs/MedicationIssueType"
+        },
+        "rule_id": {
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "drugs": {
+          "items": {
+            "$ref": "#/$defs/MedicationEntry"
+          },
+          "minItems": 1,
+          "title": "Drugs",
+          "type": "array"
+        },
+        "conflicting_sources": {
+          "description": "item_ids of the lists that disagree.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Conflicting Sources",
+          "type": "array"
+        },
+        "explanation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Model-phrased explanation for the pharmacist.",
+          "title": "Explanation"
+        }
+      },
+      "required": [
+        "issue_type",
+        "rule_id",
+        "drugs"
+      ],
+      "title": "MedicationIssue",
+      "type": "object"
+    },
+    "MedicationIssueType": {
+      "description": "In scope per proposal 3.2.4. Drug-drug interactions are out of scope (no licensed KB).",
+      "enum": [
+        "duplicate_therapy",
+        "dose_mismatch",
+        "frequency_mismatch",
+        "omission",
+        "allergy_conflict"
+      ],
+      "title": "MedicationIssueType",
+      "type": "string"
+    },
+    "MedicationIssues": {
+      "additionalProperties": false,
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "MedicationIssues",
+          "default": "MedicationIssues",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "issues": {
+          "items": {
+            "$ref": "#/$defs/MedicationIssue"
+          },
+          "title": "Issues",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy"
+      ],
+      "title": "MedicationIssues",
+      "type": "object"
+    },
+    "MedicationList": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "patient_id": {
+          "minLength": 1,
+          "title": "Patient Id",
+          "type": "string"
+        },
+        "encounter_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Encounter Id"
+        },
+        "data_type": {
+          "const": "MedicationList",
+          "default": "MedicationList",
+          "title": "Data Type",
+          "type": "string"
+        },
+        "event_time": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When it happened (e.g. blood drawn). Unknown for some sources.",
+          "title": "Event Time"
+        },
+        "available_at": {
+          "description": "When it became available to the system (e.g. lab reported). Used for time control.",
+          "format": "date-time",
+          "title": "Available At",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "data_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+        },
+        "list_kind": {
+          "$ref": "#/$defs/MedicationListKind"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/MedicationEntry"
+          },
+          "title": "Entries",
+          "type": "array"
+        },
+        "ordered_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Staff id, for new_order lists.",
+          "title": "Ordered By"
+        }
+      },
+      "required": [
+        "data_type",
+        "item_id",
+        "patient_id",
+        "available_at",
+        "source",
+        "list_kind"
+      ],
+      "title": "MedicationList",
+      "type": "object"
+    },
+    "MedicationListKind": {
+      "enum": [
+        "prior",
+        "patient_reported",
+        "new_order",
+        "dispensed"
+      ],
+      "title": "MedicationListKind",
+      "type": "string"
+    },
+    "OutputReview": {
+      "additionalProperties": false,
+      "description": "Staff decision on ONE output shown at a checkpoint (e.g. the summary, or the department suggestion).",
+      "properties": {
+        "output_id": {
+          "description": "The output that was shown to staff.",
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "$ref": "#/$defs/TypeName"
+        },
+        "decision": {
+          "$ref": "#/$defs/Decision"
+        },
+        "final_output": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "Abstention": "#/$defs/Abstention",
+                  "Alerts": "#/$defs/Alerts",
+                  "CareSuggestion": "#/$defs/CareSuggestion",
+                  "CaseSummary": "#/$defs/CaseSummary",
+                  "DepartmentSuggestion": "#/$defs/DepartmentSuggestion",
+                  "Findings": "#/$defs/Findings",
+                  "ImageTokens": "#/$defs/ImageTokens",
+                  "MedicationIssues": "#/$defs/MedicationIssues"
+                },
+                "propertyName": "output_type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/Findings"
+                },
+                {
+                  "$ref": "#/$defs/ImageTokens"
+                },
+                {
+                  "$ref": "#/$defs/Alerts"
+                },
+                {
+                  "$ref": "#/$defs/MedicationIssues"
+                },
+                {
+                  "$ref": "#/$defs/CaseSummary"
+                },
+                {
+                  "$ref": "#/$defs/DepartmentSuggestion"
+                },
+                {
+                  "$ref": "#/$defs/CareSuggestion"
+                },
+                {
+                  "$ref": "#/$defs/Abstention"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "confirm: the original output. edit: the edited copy (new output_id, same output_type). reject: None.",
+          "title": "Final Output"
+        }
+      },
+      "required": [
+        "output_id",
+        "output_type",
+        "decision"
+      ],
+      "title": "OutputReview",
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "description": "Where a data item came from (dataset + table, Voice Agent, staff entry, ...).",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/SourceKind"
+        },
+        "dataset_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "examples": [
+            "2.2"
+          ],
+          "title": "Dataset Version"
+        },
+        "table": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "examples": [
+            "ed/triage",
+            "hosp/prescriptions"
+          ],
+          "title": "Table"
+        },
+        "record_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Row / study id in the original source.",
+          "title": "Record Id"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Source",
+      "type": "object"
+    },
+    "SourceKind": {
+      "enum": [
+        "mimic_iv",
+        "mimic_iv_ed",
+        "mimic_iv_note",
+        "mimic_cxr",
+        "ct_rate",
+        "brats",
+        "hospital",
+        "synthetic",
+        "voice_agent",
+        "staff_entry",
+        "human_checkpoint"
+      ],
+      "title": "SourceKind",
+      "type": "string"
+    },
+    "Speaker": {
+      "enum": [
+        "patient",
+        "agent",
+        "nurse",
+        "relative"
+      ],
+      "title": "Speaker",
+      "type": "string"
+    },
+    "StaffRole": {
+      "enum": [
+        "nurse",
+        "doctor",
+        "pharmacist",
+        "admin"
+      ],
+      "title": "StaffRole",
+      "type": "string"
+    },
+    "TextKind": {
+      "enum": [
+        "intake_conversation",
+        "chief_complaint",
+        "clinical_note",
+        "external_report",
+        "other"
+      ],
+      "title": "TextKind",
+      "type": "string"
+    },
+    "TypeName": {
+      "description": "Every type that can flow along a Case Graph edge (Table 3.1).",
+      "enum": [
+        "ClinicalText",
+        "Vitals",
+        "LabSeries",
+        "CXRImage",
+        "CTVolume",
+        "MRIVolume",
+        "MedicationList",
+        "ConfirmedResult",
+        "Findings",
+        "ImageTokens",
+        "Alerts",
+        "MedicationIssues",
+        "CaseSummary",
+        "DepartmentSuggestion",
+        "CareSuggestion",
+        "Abstention"
+      ],
+      "title": "TypeName",
+      "type": "string"
+    },
+    "Utterance": {
+      "additionalProperties": false,
+      "properties": {
+        "speaker": {
+          "$ref": "#/$defs/Speaker"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "start_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start S"
+        },
+        "end_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End S"
+        }
+      },
+      "required": [
+        "speaker",
+        "text"
+      ],
+      "title": "Utterance",
+      "type": "object"
+    },
+    "Vitals": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "patient_id": {
+          "minLength": 1,
+          "title": "Patient Id",
+          "type": "string"
+        },
+        "encounter_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Encounter Id"
+        },
+        "data_type": {
+          "const": "Vitals",
+          "default": "Vitals",
+          "title": "Data Type",
+          "type": "string"
+        },
+        "event_time": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When it happened (e.g. blood drawn). Unknown for some sources.",
+          "title": "Event Time"
+        },
+        "available_at": {
+          "description": "When it became available to the system (e.g. lab reported). Used for time control.",
+          "format": "date-time",
+          "title": "Available At",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "data_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+        },
+        "heart_rate": {
+          "anyOf": [
+            {
+              "maximum": 400,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "beats/min",
+          "title": "Heart Rate"
+        },
+        "sbp": {
+          "anyOf": [
+            {
+              "maximum": 400,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "mmHg",
+          "title": "Sbp"
+        },
+        "dbp": {
+          "anyOf": [
+            {
+              "maximum": 300,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "mmHg",
+          "title": "Dbp"
+        },
+        "resp_rate": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "breaths/min",
+          "title": "Resp Rate"
+        },
+        "temp_c": {
+          "anyOf": [
+            {
+              "maximum": 46,
+              "minimum": 20,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Temp C"
+        },
+        "spo2": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "%",
+          "title": "Spo2"
+        },
+        "pain_score": {
+          "anyOf": [
+            {
+              "maximum": 10,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pain Score"
+        },
+        "weight_kg": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 500,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Weight Kg"
+        },
+        "height_cm": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 260,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height Cm"
+        }
+      },
+      "required": [
+        "data_type",
+        "item_id",
+        "patient_id",
+        "available_at",
+        "source"
+      ],
+      "title": "Vitals",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "CTVolume": "#/$defs/CTVolume",
+      "CXRImage": "#/$defs/CXRImage",
+      "ClinicalText": "#/$defs/ClinicalText",
+      "ConfirmedResult": "#/$defs/ConfirmedResult",
+      "LabSeries": "#/$defs/LabSeries",
+      "MRIVolume": "#/$defs/MRIVolume",
+      "MedicationList": "#/$defs/MedicationList",
+      "Vitals": "#/$defs/Vitals"
+    },
+    "propertyName": "data_type"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ClinicalText"
+    },
+    {
+      "$ref": "#/$defs/Vitals"
+    },
+    {
+      "$ref": "#/$defs/LabSeries"
+    },
+    {
+      "$ref": "#/$defs/CXRImage"
+    },
+    {
+      "$ref": "#/$defs/CTVolume"
+    },
+    {
+      "$ref": "#/$defs/MRIVolume"
+    },
+    {
+      "$ref": "#/$defs/MedicationList"
+    },
+    {
+      "$ref": "#/$defs/ConfirmedResult"
+    }
+  ]
+}

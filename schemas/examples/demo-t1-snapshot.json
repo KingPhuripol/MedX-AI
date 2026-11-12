@@ -1,0 +1,142 @@
+{
+  "patient_id": "p-demo-001",
+  "encounter_id": "e-demo-001",
+  "assessment_time": "2026-11-12T09:10:00+07:00",
+  "items": [
+    {
+      "item_id": "it-home-meds",
+      "patient_id": "p-demo-001",
+      "encounter_id": null,
+      "data_type": "MedicationList",
+      "event_time": null,
+      "available_at": "2026-10-13T09:00:00+07:00",
+      "source": {
+        "kind": "synthetic",
+        "dataset_version": null,
+        "table": null,
+        "record_id": null
+      },
+      "data_policy": "external_allowed",
+      "list_kind": "prior",
+      "entries": [
+        {
+          "name": "Amlodipine",
+          "generic_name": null,
+          "code": null,
+          "code_system": null,
+          "dose_value": 5.0,
+          "dose_unit": "mg",
+          "route": "PO",
+          "frequency": "OD",
+          "raw_text": null
+        },
+        {
+          "name": "Metformin",
+          "generic_name": null,
+          "code": null,
+          "code_system": null,
+          "dose_value": 500.0,
+          "dose_unit": "mg",
+          "route": "PO",
+          "frequency": "BID",
+          "raw_text": null
+        }
+      ],
+      "ordered_by": null
+    },
+    {
+      "item_id": "it-intake",
+      "patient_id": "p-demo-001",
+      "encounter_id": "e-demo-001",
+      "data_type": "ClinicalText",
+      "event_time": "2026-11-12T09:00:00+07:00",
+      "available_at": "2026-11-12T09:08:00+07:00",
+      "source": {
+        "kind": "voice_agent",
+        "dataset_version": null,
+        "table": null,
+        "record_id": null
+      },
+      "data_policy": "external_allowed",
+      "kind": "intake_conversation",
+      "language": "th",
+      "text": "ผู้ป่วย: เหนื่อยหอบมา 2 วัน ไอมีเสมหะ มีไข้ แพ้ยาเพนิซิลลิน กินยาความดันกับยาเบาหวานอยู่",
+      "utterances": [
+        {
+          "speaker": "agent",
+          "text": "วันนี้มีอาการอะไรมาคะ",
+          "start_s": 0.0,
+          "end_s": 2.1
+        },
+        {
+          "speaker": "patient",
+          "text": "เหนื่อยหอบมา 2 วัน ไอมีเสมหะ มีไข้",
+          "start_s": 2.5,
+          "end_s": 6.0
+        }
+      ],
+      "extracted": {
+        "chief_complaint": "เหนื่อยหอบ",
+        "onset": "2 วัน",
+        "symptoms": [
+          "dyspnea",
+          "productive cough",
+          "fever"
+        ],
+        "allergies": [
+          "penicillin"
+        ],
+        "medications": [
+          {
+            "name": "ยาความดัน",
+            "generic_name": null,
+            "code": null,
+            "code_system": null,
+            "dose_value": null,
+            "dose_unit": null,
+            "route": null,
+            "frequency": null,
+            "raw_text": "ยาความดัน"
+          },
+          {
+            "name": "ยาเบาหวาน",
+            "generic_name": null,
+            "code": null,
+            "code_system": null,
+            "dose_value": null,
+            "dose_unit": null,
+            "route": null,
+            "frequency": null,
+            "raw_text": "ยาเบาหวาน"
+          }
+        ],
+        "past_history": [],
+        "missing_fields": []
+      }
+    },
+    {
+      "item_id": "it-vitals",
+      "patient_id": "p-demo-001",
+      "encounter_id": "e-demo-001",
+      "data_type": "Vitals",
+      "event_time": "2026-11-12T09:03:00+07:00",
+      "available_at": "2026-11-12T09:04:00+07:00",
+      "source": {
+        "kind": "staff_entry",
+        "dataset_version": null,
+        "table": null,
+        "record_id": null
+      },
+      "data_policy": "external_allowed",
+      "heart_rate": 108.0,
+      "sbp": 132.0,
+      "dbp": 84.0,
+      "resp_rate": 26.0,
+      "temp_c": 38.6,
+      "spo2": 91.0,
+      "pain_score": null,
+      "weight_kg": null,
+      "height_cm": null
+    }
+  ]
+}

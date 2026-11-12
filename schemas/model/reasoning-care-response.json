@@ -1,0 +1,109 @@
+{
+  "$defs": {
+    "AbstainResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "const": "abstain",
+          "default": "abstain",
+          "title": "Status",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "missing_data": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Missing Data",
+          "type": "array"
+        }
+      },
+      "required": [
+        "reason",
+        "missing_data"
+      ],
+      "title": "AbstainResponse",
+      "type": "object"
+    },
+    "CareResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "cites": {
+          "description": "Ids from the prompt that this answer is based on.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "status": {
+          "const": "ok",
+          "default": "ok",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "key_points": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Key Points",
+          "type": "array"
+        },
+        "suggested_tests": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Suggested Tests",
+          "type": "array"
+        },
+        "data_to_collect": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Data To Collect",
+          "type": "array"
+        },
+        "initial_care": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Initial Care",
+          "type": "array"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "missing_data": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Data",
+          "type": "array"
+        }
+      },
+      "required": [
+        "summary",
+        "rationale"
+      ],
+      "title": "CareResponse",
+      "type": "object"
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/CareResponse"
+    },
+    {
+      "$ref": "#/$defs/AbstainResponse"
+    }
+  ]
+}

@@ -1,0 +1,248 @@
+{
+  "$defs": {
+    "CodeSystem": {
+      "enum": [
+        "rxnorm",
+        "tmt",
+        "ndc",
+        "gsn",
+        "loinc",
+        "mimic_itemid",
+        "local"
+      ],
+      "title": "CodeSystem",
+      "type": "string"
+    },
+    "Finding": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "examples": [
+            "chest pain",
+            "pleural effusion",
+            "penicillin allergy"
+          ],
+          "title": "Label",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/FindingStatus",
+          "default": "present"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional standard code (e.g. SNOMED, RadLex).",
+          "title": "Code"
+        },
+        "evidence": {
+          "description": "item_ids supporting this finding.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
+    "FindingStatus": {
+      "enum": [
+        "present",
+        "absent",
+        "uncertain"
+      ],
+      "title": "FindingStatus",
+      "type": "string"
+    },
+    "MedicationEntry": {
+      "additionalProperties": false,
+      "description": "One drug line from any source (home list, conversation, new order).",
+      "properties": {
+        "name": {
+          "description": "Name as written in the source (brand, generic, Thai or English).",
+          "title": "Name",
+          "type": "string"
+        },
+        "generic_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Generic Name"
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Normalised code, filled by the Pharma Agent normaliser.",
+          "title": "Code"
+        },
+        "code_system": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeSystem"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dose_value": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dose Value"
+        },
+        "dose_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dose Unit"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Route"
+        },
+        "frequency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "examples": [
+            "BID",
+            "q8h",
+            "วันละ 2 ครั้ง"
+          ],
+          "title": "Frequency"
+        },
+        "raw_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw Text"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "MedicationEntry",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Reader: Text, Reader: Vitals & Labs, and image Readers that answer in text.",
+  "properties": {
+    "cites": {
+      "description": "Ids from the prompt that this answer is based on.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Cites",
+      "type": "array"
+    },
+    "status": {
+      "const": "ok",
+      "default": "ok",
+      "title": "Status",
+      "type": "string"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "medications": {
+      "items": {
+        "$ref": "#/$defs/MedicationEntry"
+      },
+      "title": "Medications",
+      "type": "array"
+    },
+    "allergies": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Allergies",
+      "type": "array"
+    }
+  },
+  "required": [
+    "summary"
+  ],
+  "title": "ReaderResponse",
+  "type": "object"
+}

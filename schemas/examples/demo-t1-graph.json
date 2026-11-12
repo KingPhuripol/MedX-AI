@@ -1,0 +1,137 @@
+{
+  "graph_id": "g-demo-t1",
+  "patient_id": "p-demo-001",
+  "encounter_id": "e-demo-001",
+  "version": 1,
+  "parent_graph_id": null,
+  "reason": "new_data",
+  "assessment_time": "2026-11-12T09:10:00+07:00",
+  "snapshot_hash": "c12fbe8b72d7b3e39214db57fc7ed5133f2ad9da7ba8f74852f970478c2d67df",
+  "created_at": "2026-11-12T09:10:00+07:00",
+  "nodes": [
+    {
+      "node_id": "read_text",
+      "kind": "reader_text",
+      "provider": {
+        "kind": "own_model",
+        "name": "base-model-dev",
+        "model_version": "0",
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [
+        "it-intake"
+      ],
+      "task": null,
+      "reviewer_role": null
+    },
+    {
+      "node_id": "read_vitals",
+      "kind": "reader_vitals_labs",
+      "provider": {
+        "kind": "rules",
+        "name": "rules:vitals",
+        "model_version": null,
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [
+        "it-vitals"
+      ],
+      "task": null,
+      "reviewer_role": null
+    },
+    {
+      "node_id": "red_flag",
+      "kind": "red_flag",
+      "provider": {
+        "kind": "rules",
+        "name": "rules:redflag",
+        "model_version": "0.1",
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [
+        "it-vitals"
+      ],
+      "task": null,
+      "reviewer_role": null
+    },
+    {
+      "node_id": "reasoning",
+      "kind": "reasoning",
+      "provider": {
+        "kind": "own_model",
+        "name": "base-model-dev",
+        "model_version": "0",
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [],
+      "task": "department",
+      "reviewer_role": null
+    },
+    {
+      "node_id": "nurse_check",
+      "kind": "human_checkpoint",
+      "provider": {
+        "kind": "human",
+        "name": "nurse",
+        "model_version": null,
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [],
+      "task": null,
+      "reviewer_role": "nurse"
+    }
+  ],
+  "edges": [
+    {
+      "source": "read_text",
+      "target": "red_flag",
+      "type": "Findings"
+    },
+    {
+      "source": "read_vitals",
+      "target": "red_flag",
+      "type": "Findings"
+    },
+    {
+      "source": "read_text",
+      "target": "reasoning",
+      "type": "Findings"
+    },
+    {
+      "source": "read_vitals",
+      "target": "reasoning",
+      "type": "Findings"
+    },
+    {
+      "source": "red_flag",
+      "target": "reasoning",
+      "type": "Alerts"
+    },
+    {
+      "source": "red_flag",
+      "target": "nurse_check",
+      "type": "Alerts"
+    },
+    {
+      "source": "reasoning",
+      "target": "nurse_check",
+      "type": "DepartmentSuggestion"
+    },
+    {
+      "source": "reasoning",
+      "target": "nurse_check",
+      "type": "Abstention"
+    },
+    {
+      "source": "reasoning",
+      "target": "nurse_check",
+      "type": "CaseSummary"
+    }
+  ],
+  "removed_node_ids": []
+}

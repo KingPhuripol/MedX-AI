@@ -1,0 +1,985 @@
+{
+  "$defs": {
+    "Abstention": {
+      "additionalProperties": false,
+      "description": "The node declined to conclude because required data was missing (rule-based, not a confidence score).",
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "Abstention",
+          "default": "Abstention",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "missing_data": {
+          "description": "TypeNames or field names that were missing.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Missing Data",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "reason",
+        "missing_data"
+      ],
+      "title": "Abstention",
+      "type": "object"
+    },
+    "Alert": {
+      "additionalProperties": false,
+      "properties": {
+        "rule_id": {
+          "examples": [
+            "vitals.spo2_lt_90"
+          ],
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/AlertSeverity"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "rule_id",
+        "severity",
+        "message"
+      ],
+      "title": "Alert",
+      "type": "object"
+    },
+    "AlertSeverity": {
+      "enum": [
+        "info",
+        "warning",
+        "critical"
+      ],
+      "title": "AlertSeverity",
+      "type": "string"
+    },
+    "Alerts": {
+      "additionalProperties": false,
+      "description": "Red-flag Node output. An empty list means 'no rule fired', which is still recorded.",
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "Alerts",
+          "default": "Alerts",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "rule_set_version": {
+          "title": "Rule Set Version",
+          "type": "string"
+        },
+        "alerts": {
+          "items": {
+            "$ref": "#/$defs/Alert"
+          },
+          "title": "Alerts",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "rule_set_version"
+      ],
+      "title": "Alerts",
+      "type": "object"
+    },
+    "CareSuggestion": {
+      "additionalProperties": false,
+      "description": "T2: suggestions for the doctor, with the data used and the data still missing.",
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "CareSuggestion",
+          "default": "CareSuggestion",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "suggested_tests": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Suggested Tests",
+          "type": "array"
+        },
+        "data_to_collect": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Data To Collect",
+          "type": "array"
+        },
+        "initial_care": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Initial Care",
+          "type": "array"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "missing_data": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Data",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "rationale"
+      ],
+      "title": "CareSuggestion",
+      "type": "object"
+    },
+    "CaseSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "CaseSummary",
+          "default": "CaseSummary",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "key_points": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Key Points",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "summary"
+      ],
+      "title": "CaseSummary",
+      "type": "object"
+    },
+    "CodeSystem": {
+      "enum": [
+        "rxnorm",
+        "tmt",
+        "ndc",
+        "gsn",
+        "loinc",
+        "mimic_itemid",
+        "local"
+      ],
+      "title": "CodeSystem",
+      "type": "string"
+    },
+    "DataPolicy": {
+      "description": "Where data may be sent. Enforced by the Model Gateway (Sem1 R72).\n\nMIMIC data (PhysioNet DUA) and partner-hospital data never leave team machines,\nnot even to enterprise / zero-retention endpoints.",
+      "enum": [
+        "local_only",
+        "external_allowed"
+      ],
+      "title": "DataPolicy",
+      "type": "string"
+    },
+    "DepartmentSuggestion": {
+      "additionalProperties": false,
+      "description": "T1: suggested department, confirmed by the nurse.",
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "DepartmentSuggestion",
+          "default": "DepartmentSuggestion",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "department": {
+          "description": "Department code from the team's department table (proposal open question D9; contract decision C8).",
+          "title": "Department",
+          "type": "string"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "alternatives": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Alternatives",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "department",
+        "rationale"
+      ],
+      "title": "DepartmentSuggestion",
+      "type": "object"
+    },
+    "Finding": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "examples": [
+            "chest pain",
+            "pleural effusion",
+            "penicillin allergy"
+          ],
+          "title": "Label",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/FindingStatus",
+          "default": "present"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional standard code (e.g. SNOMED, RadLex).",
+          "title": "Code"
+        },
+        "evidence": {
+          "description": "item_ids supporting this finding.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
+    "FindingStatus": {
+      "enum": [
+        "present",
+        "absent",
+        "uncertain"
+      ],
+      "title": "FindingStatus",
+      "type": "string"
+    },
+    "Findings": {
+      "additionalProperties": false,
+      "description": "Structured text from a Reader. Any Provider can consume it.",
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "Findings",
+          "default": "Findings",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "read_types": {
+          "description": "Data types the Reader read, e.g. [Vitals, LabSeries]. Used for abstention rules.",
+          "items": {
+            "$ref": "#/$defs/TypeName"
+          },
+          "minItems": 1,
+          "title": "Read Types",
+          "type": "array"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/Finding"
+          },
+          "title": "Findings",
+          "type": "array"
+        },
+        "medications": {
+          "description": "Medications mentioned (Reader: Text), used by the Pharma Agent.",
+          "items": {
+            "$ref": "#/$defs/MedicationEntry"
+          },
+          "title": "Medications",
+          "type": "array"
+        },
+        "allergies": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allergies",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "read_types",
+        "summary"
+      ],
+      "title": "Findings",
+      "type": "object"
+    },
+    "ImageTokens": {
+      "additionalProperties": false,
+      "description": "Handle to image embeddings from the project's own Encoder.\n\nOnly a Reasoning Node running the project's own model may consume this.\nThe tensor itself stays in local storage; this object only points to it.",
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "ImageTokens",
+          "default": "ImageTokens",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "source_item_id": {
+          "title": "Source Item Id",
+          "type": "string"
+        },
+        "read_type": {
+          "description": "Data type of source_item_id.",
+          "enum": [
+            "CXRImage",
+            "CTVolume",
+            "MRIVolume"
+          ],
+          "title": "Read Type",
+          "type": "string"
+        },
+        "encoder": {
+          "examples": [
+            "medsiglip-448",
+            "ct-clip-connector-v0"
+          ],
+          "title": "Encoder",
+          "type": "string"
+        },
+        "encoder_version": {
+          "title": "Encoder Version",
+          "type": "string"
+        },
+        "n_tokens": {
+          "exclusiveMinimum": 0,
+          "title": "N Tokens",
+          "type": "integer"
+        },
+        "tensor_uri": {
+          "title": "Tensor Uri",
+          "type": "string"
+        },
+        "tensor_sha256": {
+          "description": "Content identity of the stored tensor.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Tensor Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy",
+        "source_item_id",
+        "read_type",
+        "encoder",
+        "encoder_version",
+        "n_tokens",
+        "tensor_uri",
+        "tensor_sha256"
+      ],
+      "title": "ImageTokens",
+      "type": "object"
+    },
+    "MedicationEntry": {
+      "additionalProperties": false,
+      "description": "One drug line from any source (home list, conversation, new order).",
+      "properties": {
+        "name": {
+          "description": "Name as written in the source (brand, generic, Thai or English).",
+          "title": "Name",
+          "type": "string"
+        },
+        "generic_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Generic Name"
+        },
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Normalised code, filled by the Pharma Agent normaliser.",
+          "title": "Code"
+        },
+        "code_system": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodeSystem"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dose_value": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dose Value"
+        },
+        "dose_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dose Unit"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Route"
+        },
+        "frequency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "examples": [
+            "BID",
+            "q8h",
+            "วันละ 2 ครั้ง"
+          ],
+          "title": "Frequency"
+        },
+        "raw_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw Text"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "MedicationEntry",
+      "type": "object"
+    },
+    "MedicationIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "issue_type": {
+          "$ref": "#/$defs/MedicationIssueType"
+        },
+        "rule_id": {
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "drugs": {
+          "items": {
+            "$ref": "#/$defs/MedicationEntry"
+          },
+          "minItems": 1,
+          "title": "Drugs",
+          "type": "array"
+        },
+        "conflicting_sources": {
+          "description": "item_ids of the lists that disagree.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Conflicting Sources",
+          "type": "array"
+        },
+        "explanation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Model-phrased explanation for the pharmacist.",
+          "title": "Explanation"
+        }
+      },
+      "required": [
+        "issue_type",
+        "rule_id",
+        "drugs"
+      ],
+      "title": "MedicationIssue",
+      "type": "object"
+    },
+    "MedicationIssueType": {
+      "description": "In scope per proposal 3.2.4. Drug-drug interactions are out of scope (no licensed KB).",
+      "enum": [
+        "duplicate_therapy",
+        "dose_mismatch",
+        "frequency_mismatch",
+        "omission",
+        "allergy_conflict"
+      ],
+      "title": "MedicationIssueType",
+      "type": "string"
+    },
+    "MedicationIssues": {
+      "additionalProperties": false,
+      "properties": {
+        "output_id": {
+          "minLength": 1,
+          "title": "Output Id",
+          "type": "string"
+        },
+        "output_type": {
+          "const": "MedicationIssues",
+          "default": "MedicationIssues",
+          "title": "Output Type",
+          "type": "string"
+        },
+        "graph_id": {
+          "minLength": 1,
+          "title": "Graph Id",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "produced_at": {
+          "format": "date-time",
+          "title": "Produced At",
+          "type": "string"
+        },
+        "cites": {
+          "description": "item_ids and/or output_ids the model says it used (shown to staff as the trace).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "data_policy": {
+          "$ref": "#/$defs/DataPolicy",
+          "description": "Set by the Executor to most_restrictive() of the node's ACTUAL inputs (every item and upstream output it received), never from `cites`, which is model-chosen and may be incomplete."
+        },
+        "issues": {
+          "items": {
+            "$ref": "#/$defs/MedicationIssue"
+          },
+          "title": "Issues",
+          "type": "array"
+        }
+      },
+      "required": [
+        "output_type",
+        "output_id",
+        "graph_id",
+        "node_id",
+        "produced_at",
+        "data_policy"
+      ],
+      "title": "MedicationIssues",
+      "type": "object"
+    },
+    "TypeName": {
+      "description": "Every type that can flow along a Case Graph edge (Table 3.1).",
+      "enum": [
+        "ClinicalText",
+        "Vitals",
+        "LabSeries",
+        "CXRImage",
+        "CTVolume",
+        "MRIVolume",
+        "MedicationList",
+        "ConfirmedResult",
+        "Findings",
+        "ImageTokens",
+        "Alerts",
+        "MedicationIssues",
+        "CaseSummary",
+        "DepartmentSuggestion",
+        "CareSuggestion",
+        "Abstention"
+      ],
+      "title": "TypeName",
+      "type": "string"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "Abstention": "#/$defs/Abstention",
+      "Alerts": "#/$defs/Alerts",
+      "CareSuggestion": "#/$defs/CareSuggestion",
+      "CaseSummary": "#/$defs/CaseSummary",
+      "DepartmentSuggestion": "#/$defs/DepartmentSuggestion",
+      "Findings": "#/$defs/Findings",
+      "ImageTokens": "#/$defs/ImageTokens",
+      "MedicationIssues": "#/$defs/MedicationIssues"
+    },
+    "propertyName": "output_type"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Findings"
+    },
+    {
+      "$ref": "#/$defs/ImageTokens"
+    },
+    {
+      "$ref": "#/$defs/Alerts"
+    },
+    {
+      "$ref": "#/$defs/MedicationIssues"
+    },
+    {
+      "$ref": "#/$defs/CaseSummary"
+    },
+    {
+      "$ref": "#/$defs/DepartmentSuggestion"
+    },
+    {
+      "$ref": "#/$defs/CareSuggestion"
+    },
+    {
+      "$ref": "#/$defs/Abstention"
+    }
+  ]
+}

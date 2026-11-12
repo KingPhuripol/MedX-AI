@@ -1,0 +1,94 @@
+{
+  "item_id": "it-t1-confirm",
+  "patient_id": "p-demo-001",
+  "encounter_id": "e-demo-001",
+  "data_type": "ConfirmedResult",
+  "event_time": "2026-11-12T09:15:00+07:00",
+  "available_at": "2026-11-12T09:15:00+07:00",
+  "source": {
+    "kind": "human_checkpoint",
+    "dataset_version": null,
+    "table": null,
+    "record_id": null
+  },
+  "data_policy": "external_allowed",
+  "graph_id": "g-demo-t1",
+  "checkpoint_node_id": "nurse_check",
+  "actor_id": "nurse-demo",
+  "actor_role": "nurse",
+  "reviews": [
+    {
+      "output_id": "o-t1-alerts",
+      "output_type": "Alerts",
+      "decision": "confirm",
+      "final_output": {
+        "output_id": "o-t1-alerts",
+        "output_type": "Alerts",
+        "graph_id": "g-demo-t1",
+        "node_id": "red_flag",
+        "produced_at": "2026-11-12T09:11:00+07:00",
+        "cites": [
+          "it-vitals",
+          "o-t1-text",
+          "o-t1-vitals"
+        ],
+        "data_policy": "external_allowed",
+        "rule_set_version": "0.1",
+        "alerts": [
+          {
+            "rule_id": "vitals.spo2_lt_92",
+            "severity": "warning",
+            "message": "SpO2 91%",
+            "evidence": [
+              "it-vitals"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "output_id": "o-t1-summary",
+      "output_type": "CaseSummary",
+      "decision": "confirm",
+      "final_output": {
+        "output_id": "o-t1-summary",
+        "output_type": "CaseSummary",
+        "graph_id": "g-demo-t1",
+        "node_id": "reasoning",
+        "produced_at": "2026-11-12T09:11:00+07:00",
+        "cites": [
+          "o-t1-text",
+          "o-t1-vitals",
+          "o-t1-alerts"
+        ],
+        "data_policy": "external_allowed",
+        "summary": "Adult with 2-day dyspnea, cough and fever; hypoxic and tachycardic.",
+        "key_points": []
+      }
+    },
+    {
+      "output_id": "o-t1-dept",
+      "output_type": "DepartmentSuggestion",
+      "decision": "edit",
+      "final_output": {
+        "output_id": "o-t1-dept-edit",
+        "output_type": "DepartmentSuggestion",
+        "graph_id": "g-demo-t1",
+        "node_id": "reasoning",
+        "produced_at": "2026-11-12T09:11:00+07:00",
+        "cites": [
+          "o-t1-text",
+          "o-t1-vitals",
+          "o-t1-alerts"
+        ],
+        "data_policy": "external_allowed",
+        "department": "emergency",
+        "rationale": "Likely lower respiratory infection; no trauma.",
+        "alternatives": [
+          "internal_medicine"
+        ]
+      }
+    }
+  ],
+  "comment": "SpO2 91%: send to ER, not OPD."
+}

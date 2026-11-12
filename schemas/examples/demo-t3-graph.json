@@ -1,0 +1,99 @@
+{
+  "graph_id": "g-demo-t3",
+  "patient_id": "p-demo-001",
+  "encounter_id": "e-demo-001",
+  "version": 1,
+  "parent_graph_id": null,
+  "reason": "new_data",
+  "assessment_time": "2026-11-12T11:15:00+07:00",
+  "snapshot_hash": "f372f4af6a8fa71dd51bf9d8b717ee8f922e83442ed3ea994936f07b0816ea50",
+  "created_at": "2026-11-12T11:15:00+07:00",
+  "nodes": [
+    {
+      "node_id": "read_text",
+      "kind": "reader_text",
+      "provider": {
+        "kind": "own_model",
+        "name": "base-model-dev",
+        "model_version": "0",
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [
+        "it-intake"
+      ],
+      "task": null,
+      "reviewer_role": null
+    },
+    {
+      "node_id": "red_flag",
+      "kind": "red_flag",
+      "provider": {
+        "kind": "rules",
+        "name": "rules:redflag",
+        "model_version": "0.1",
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [
+        "it-vitals"
+      ],
+      "task": null,
+      "reviewer_role": null
+    },
+    {
+      "node_id": "pharma",
+      "kind": "pharma_agent",
+      "provider": {
+        "kind": "rules",
+        "name": "rules:pharma",
+        "model_version": "0.1",
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [
+        "it-new-orders",
+        "it-home-meds"
+      ],
+      "task": null,
+      "reviewer_role": null
+    },
+    {
+      "node_id": "pharmacist_check",
+      "kind": "human_checkpoint",
+      "provider": {
+        "kind": "human",
+        "name": "pharmacist",
+        "model_version": null,
+        "params": {},
+        "deterministic": true
+      },
+      "input_item_ids": [],
+      "task": null,
+      "reviewer_role": "pharmacist"
+    }
+  ],
+  "edges": [
+    {
+      "source": "read_text",
+      "target": "red_flag",
+      "type": "Findings"
+    },
+    {
+      "source": "read_text",
+      "target": "pharma",
+      "type": "Findings"
+    },
+    {
+      "source": "pharma",
+      "target": "pharmacist_check",
+      "type": "MedicationIssues"
+    },
+    {
+      "source": "red_flag",
+      "target": "pharmacist_check",
+      "type": "Alerts"
+    }
+  ],
+  "removed_node_ids": []
+}

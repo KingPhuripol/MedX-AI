@@ -1,0 +1,331 @@
+{
+  "patient_id": "p-demo-001",
+  "encounter_id": "e-demo-001",
+  "assessment_time": "2026-11-12T11:15:00+07:00",
+  "items": [
+    {
+      "item_id": "it-home-meds",
+      "patient_id": "p-demo-001",
+      "encounter_id": null,
+      "data_type": "MedicationList",
+      "event_time": null,
+      "available_at": "2026-10-13T09:00:00+07:00",
+      "source": {
+        "kind": "synthetic",
+        "dataset_version": null,
+        "table": null,
+        "record_id": null
+      },
+      "data_policy": "external_allowed",
+      "list_kind": "prior",
+      "entries": [
+        {
+          "name": "Amlodipine",
+          "generic_name": null,
+          "code": null,
+          "code_system": null,
+          "dose_value": 5.0,
+          "dose_unit": "mg",
+          "route": "PO",
+          "frequency": "OD",
+          "raw_text": null
+        },
+        {
+          "name": "Metformin",
+          "generic_name": null,
+          "code": null,
+          "code_system": null,
+          "dose_value": 500.0,
+          "dose_unit": "mg",
+          "route": "PO",
+          "frequency": "BID",
+          "raw_text": null
+        }
+      ],
+      "ordered_by": null
+    },
+    {
+      "item_id": "it-intake",
+      "patient_id": "p-demo-001",
+      "encounter_id": "e-demo-001",
+      "data_type": "ClinicalText",
+      "event_time": "2026-11-12T09:00:00+07:00",
+      "available_at": "2026-11-12T09:08:00+07:00",
+      "source": {
+        "kind": "voice_agent",
+        "dataset_version": null,
+        "table": null,
+        "record_id": null
+      },
+      "data_policy": "external_allowed",
+      "kind": "intake_conversation",
+      "language": "th",
+      "text": "ผู้ป่วย: เหนื่อยหอบมา 2 วัน ไอมีเสมหะ มีไข้ แพ้ยาเพนิซิลลิน กินยาความดันกับยาเบาหวานอยู่",
+      "utterances": [
+        {
+          "speaker": "agent",
+          "text": "วันนี้มีอาการอะไรมาคะ",
+          "start_s": 0.0,
+          "end_s": 2.1
+        },
+        {
+          "speaker": "patient",
+          "text": "เหนื่อยหอบมา 2 วัน ไอมีเสมหะ มีไข้",
+          "start_s": 2.5,
+          "end_s": 6.0
+        }
+      ],
+      "extracted": {
+        "chief_complaint": "เหนื่อยหอบ",
+        "onset": "2 วัน",
+        "symptoms": [
+          "dyspnea",
+          "productive cough",
+          "fever"
+        ],
+        "allergies": [
+          "penicillin"
+        ],
+        "medications": [
+          {
+            "name": "ยาความดัน",
+            "generic_name": null,
+            "code": null,
+            "code_system": null,
+            "dose_value": null,
+            "dose_unit": null,
+            "route": null,
+            "frequency": null,
+            "raw_text": "ยาความดัน"
+          },
+          {
+            "name": "ยาเบาหวาน",
+            "generic_name": null,
+            "code": null,
+            "code_system": null,
+            "dose_value": null,
+            "dose_unit": null,
+            "route": null,
+            "frequency": null,
+            "raw_text": "ยาเบาหวาน"
+          }
+        ],
+        "past_history": [],
+        "missing_fields": []
+      }
+    },
+    {
+      "item_id": "it-vitals",
+      "patient_id": "p-demo-001",
+      "encounter_id": "e-demo-001",
+      "data_type": "Vitals",
+      "event_time": "2026-11-12T09:03:00+07:00",
+      "available_at": "2026-11-12T09:04:00+07:00",
+      "source": {
+        "kind": "staff_entry",
+        "dataset_version": null,
+        "table": null,
+        "record_id": null
+      },
+      "data_policy": "external_allowed",
+      "heart_rate": 108.0,
+      "sbp": 132.0,
+      "dbp": 84.0,
+      "resp_rate": 26.0,
+      "temp_c": 38.6,
+      "spo2": 91.0,
+      "pain_score": null,
+      "weight_kg": null,
+      "height_cm": null
+    },
+    {
+      "item_id": "it-cbc",
+      "patient_id": "p-demo-001",
+      "encounter_id": "e-demo-001",
+      "data_type": "LabSeries",
+      "event_time": "2026-11-12T09:40:00+07:00",
+      "available_at": "2026-11-12T10:35:00+07:00",
+      "source": {
+        "kind": "synthetic",
+        "dataset_version": null,
+        "table": null,
+        "record_id": null
+      },
+      "data_policy": "external_allowed",
+      "results": [
+        {
+          "name": "WBC",
+          "code": null,
+          "code_system": null,
+          "value": 15.2,
+          "value_text": null,
+          "unit": "10^3/uL",
+          "ref_low": 4.0,
+          "ref_high": 11.0,
+          "flag": "high",
+          "measured_at": null,
+          "reported_at": "2026-11-12T10:35:00+07:00"
+        }
+      ]
+    },
+    {
+      "item_id": "it-cxr",
+      "patient_id": "p-demo-001",
+      "encounter_id": "e-demo-001",
+      "data_type": "CXRImage",
+      "event_time": "2026-11-12T09:50:00+07:00",
+      "available_at": "2026-11-12T10:10:00+07:00",
+      "source": {
+        "kind": "synthetic",
+        "dataset_version": null,
+        "table": null,
+        "record_id": null
+      },
+      "data_policy": "external_allowed",
+      "file": {
+        "uri": "s3://medx-dev/p-demo-001/cxr-1.png",
+        "content_type": "image/png",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size_bytes": null
+      },
+      "format": "png",
+      "view": "PA",
+      "study_id": null
+    },
+    {
+      "item_id": "it-new-orders",
+      "patient_id": "p-demo-001",
+      "encounter_id": "e-demo-001",
+      "data_type": "MedicationList",
+      "event_time": null,
+      "available_at": "2026-11-12T11:10:00+07:00",
+      "source": {
+        "kind": "staff_entry",
+        "dataset_version": null,
+        "table": null,
+        "record_id": null
+      },
+      "data_policy": "external_allowed",
+      "list_kind": "new_order",
+      "entries": [
+        {
+          "name": "Amoxicillin/Clavulanate",
+          "generic_name": null,
+          "code": null,
+          "code_system": null,
+          "dose_value": 1.0,
+          "dose_unit": "g",
+          "route": null,
+          "frequency": "BID",
+          "raw_text": null
+        },
+        {
+          "name": "Amlodipine",
+          "generic_name": null,
+          "code": null,
+          "code_system": null,
+          "dose_value": 10.0,
+          "dose_unit": "mg",
+          "route": null,
+          "frequency": "OD",
+          "raw_text": null
+        }
+      ],
+      "ordered_by": "dr-demo"
+    },
+    {
+      "item_id": "it-t1-confirm",
+      "patient_id": "p-demo-001",
+      "encounter_id": "e-demo-001",
+      "data_type": "ConfirmedResult",
+      "event_time": "2026-11-12T09:15:00+07:00",
+      "available_at": "2026-11-12T09:15:00+07:00",
+      "source": {
+        "kind": "human_checkpoint",
+        "dataset_version": null,
+        "table": null,
+        "record_id": null
+      },
+      "data_policy": "external_allowed",
+      "graph_id": "g-demo-t1",
+      "checkpoint_node_id": "nurse_check",
+      "actor_id": "nurse-demo",
+      "actor_role": "nurse",
+      "reviews": [
+        {
+          "output_id": "o-t1-alerts",
+          "output_type": "Alerts",
+          "decision": "confirm",
+          "final_output": {
+            "output_id": "o-t1-alerts",
+            "output_type": "Alerts",
+            "graph_id": "g-demo-t1",
+            "node_id": "red_flag",
+            "produced_at": "2026-11-12T09:11:00+07:00",
+            "cites": [
+              "it-vitals",
+              "o-t1-text",
+              "o-t1-vitals"
+            ],
+            "data_policy": "external_allowed",
+            "rule_set_version": "0.1",
+            "alerts": [
+              {
+                "rule_id": "vitals.spo2_lt_92",
+                "severity": "warning",
+                "message": "SpO2 91%",
+                "evidence": [
+                  "it-vitals"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "output_id": "o-t1-summary",
+          "output_type": "CaseSummary",
+          "decision": "confirm",
+          "final_output": {
+            "output_id": "o-t1-summary",
+            "output_type": "CaseSummary",
+            "graph_id": "g-demo-t1",
+            "node_id": "reasoning",
+            "produced_at": "2026-11-12T09:11:00+07:00",
+            "cites": [
+              "o-t1-text",
+              "o-t1-vitals",
+              "o-t1-alerts"
+            ],
+            "data_policy": "external_allowed",
+            "summary": "Adult with 2-day dyspnea, cough and fever; hypoxic and tachycardic.",
+            "key_points": []
+          }
+        },
+        {
+          "output_id": "o-t1-dept",
+          "output_type": "DepartmentSuggestion",
+          "decision": "edit",
+          "final_output": {
+            "output_id": "o-t1-dept-edit",
+            "output_type": "DepartmentSuggestion",
+            "graph_id": "g-demo-t1",
+            "node_id": "reasoning",
+            "produced_at": "2026-11-12T09:11:00+07:00",
+            "cites": [
+              "o-t1-text",
+              "o-t1-vitals",
+              "o-t1-alerts"
+            ],
+            "data_policy": "external_allowed",
+            "department": "emergency",
+            "rationale": "Likely lower respiratory infection; no trauma.",
+            "alternatives": [
+              "internal_medicine"
+            ]
+          }
+        }
+      ],
+      "comment": "SpO2 91%: send to ER, not OPD."
+    }
+  ]
+}

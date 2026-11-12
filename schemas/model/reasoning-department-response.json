@@ -1,0 +1,93 @@
+{
+  "$defs": {
+    "AbstainResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "const": "abstain",
+          "default": "abstain",
+          "title": "Status",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "missing_data": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Missing Data",
+          "type": "array"
+        }
+      },
+      "required": [
+        "reason",
+        "missing_data"
+      ],
+      "title": "AbstainResponse",
+      "type": "object"
+    },
+    "DepartmentResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "cites": {
+          "description": "Ids from the prompt that this answer is based on.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Cites",
+          "type": "array"
+        },
+        "status": {
+          "const": "ok",
+          "default": "ok",
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "key_points": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Key Points",
+          "type": "array"
+        },
+        "department": {
+          "title": "Department",
+          "type": "string"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "alternatives": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Alternatives",
+          "type": "array"
+        }
+      },
+      "required": [
+        "summary",
+        "department",
+        "rationale"
+      ],
+      "title": "DepartmentResponse",
+      "type": "object"
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/DepartmentResponse"
+    },
+    {
+      "$ref": "#/$defs/AbstainResponse"
+    }
+  ]
+}

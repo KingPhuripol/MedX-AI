@@ -1,0 +1,126 @@
+[
+  {
+    "output_id": "o-t1-text",
+    "output_type": "Findings",
+    "graph_id": "g-demo-t1",
+    "node_id": "read_text",
+    "produced_at": "2026-11-12T09:11:00+07:00",
+    "cites": [
+      "it-intake"
+    ],
+    "data_policy": "external_allowed",
+    "read_types": [
+      "ClinicalText"
+    ],
+    "summary": "Dyspnea 2 days with productive cough and fever. Penicillin allergy.",
+    "findings": [
+      {
+        "label": "dyspnea",
+        "status": "present",
+        "detail": null,
+        "code": null,
+        "evidence": [
+          "it-intake"
+        ]
+      },
+      {
+        "label": "fever",
+        "status": "present",
+        "detail": null,
+        "code": null,
+        "evidence": [
+          "it-intake"
+        ]
+      }
+    ],
+    "medications": [],
+    "allergies": [
+      "penicillin"
+    ]
+  },
+  {
+    "output_id": "o-t1-vitals",
+    "output_type": "Findings",
+    "graph_id": "g-demo-t1",
+    "node_id": "read_vitals",
+    "produced_at": "2026-11-12T09:11:00+07:00",
+    "cites": [
+      "it-vitals"
+    ],
+    "data_policy": "external_allowed",
+    "read_types": [
+      "Vitals"
+    ],
+    "summary": "Tachycardic, tachypneic, febrile, SpO2 91%.",
+    "findings": [
+      {
+        "label": "low SpO2",
+        "status": "present",
+        "detail": "91%",
+        "code": null,
+        "evidence": [
+          "it-vitals"
+        ]
+      }
+    ],
+    "medications": [],
+    "allergies": []
+  },
+  {
+    "output_id": "o-t1-alerts",
+    "output_type": "Alerts",
+    "graph_id": "g-demo-t1",
+    "node_id": "red_flag",
+    "produced_at": "2026-11-12T09:11:00+07:00",
+    "cites": [
+      "it-vitals",
+      "o-t1-text",
+      "o-t1-vitals"
+    ],
+    "data_policy": "external_allowed",
+    "rule_set_version": "0.1",
+    "alerts": [
+      {
+        "rule_id": "vitals.spo2_lt_92",
+        "severity": "warning",
+        "message": "SpO2 91%",
+        "evidence": [
+          "it-vitals"
+        ]
+      }
+    ]
+  },
+  {
+    "output_id": "o-t1-summary",
+    "output_type": "CaseSummary",
+    "graph_id": "g-demo-t1",
+    "node_id": "reasoning",
+    "produced_at": "2026-11-12T09:11:00+07:00",
+    "cites": [
+      "o-t1-text",
+      "o-t1-vitals",
+      "o-t1-alerts"
+    ],
+    "data_policy": "external_allowed",
+    "summary": "Adult with 2-day dyspnea, cough and fever; hypoxic and tachycardic.",
+    "key_points": []
+  },
+  {
+    "output_id": "o-t1-dept",
+    "output_type": "DepartmentSuggestion",
+    "graph_id": "g-demo-t1",
+    "node_id": "reasoning",
+    "produced_at": "2026-11-12T09:11:00+07:00",
+    "cites": [
+      "o-t1-text",
+      "o-t1-vitals",
+      "o-t1-alerts"
+    ],
+    "data_policy": "external_allowed",
+    "department": "internal_medicine",
+    "rationale": "Likely lower respiratory infection; no trauma.",
+    "alternatives": [
+      "emergency"
+    ]
+  }
+]
