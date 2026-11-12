@@ -15,6 +15,8 @@ The decisions in DESIGN.md have a "Check with" owner. Each owner should still lo
 
 The source of truth is `ReportProposal/docs/03`–`07` (proposal v9.6, Table 3.1). **[DESIGN.md](DESIGN.md)** explains how the pieces fit and lists the decisions (C1–C12) made where the proposal leaves a gap. Start there.
 
+The libraries for the backend, frontend and Case Graph runtime, and the repo layout, are in **[docs/decisions/stack.md](docs/decisions/stack.md)**.
+
 ## Use it
 
 ```bash
