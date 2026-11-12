@@ -3,15 +3,15 @@
     "kind": "reader_text",
     "description": "Reads clinical text (Voice Agent transcript, chief complaint, notes).",
     "accepts": [
-      "ConfirmedResult",
-      "ClinicalText"
+      "ClinicalText",
+      "ConfirmedResult"
     ],
     "produces": [
       "Findings"
     ],
     "providers": [
-      "own_model",
-      "external_model"
+      "external_model",
+      "own_model"
     ],
     "mandatory": false,
     "is_reader": true
@@ -40,12 +40,12 @@
       "CXRImage"
     ],
     "produces": [
-      "ImageTokens",
-      "Findings"
+      "Findings",
+      "ImageTokens"
     ],
     "providers": [
-      "own_model",
       "external_model",
+      "own_model",
       "specialist_model"
     ],
     "mandatory": false,
@@ -59,12 +59,12 @@
       "MRIVolume"
     ],
     "produces": [
-      "ImageTokens",
-      "Findings"
+      "Findings",
+      "ImageTokens"
     ],
     "providers": [
-      "own_model",
       "external_model",
+      "own_model",
       "specialist_model"
     ],
     "mandatory": false,
@@ -90,8 +90,8 @@
     "kind": "pharma_agent",
     "description": "Compares new orders with prior and reported medications. Added when new orders exist.",
     "accepts": [
-      "MedicationList",
-      "Findings"
+      "Findings",
+      "MedicationList"
     ],
     "produces": [
       "MedicationIssues"
@@ -107,19 +107,19 @@
     "kind": "reasoning",
     "description": "Summarises the patient and suggests a department (T1) or care (T2).",
     "accepts": [
-      "ImageTokens",
       "Alerts",
-      "Findings"
+      "Findings",
+      "ImageTokens"
     ],
     "produces": [
-      "DepartmentSuggestion",
       "Abstention",
+      "CareSuggestion",
       "CaseSummary",
-      "CareSuggestion"
+      "DepartmentSuggestion"
     ],
     "providers": [
-      "own_model",
-      "external_model"
+      "external_model",
+      "own_model"
     ],
     "mandatory": false,
     "is_reader": false
@@ -128,12 +128,12 @@
     "kind": "human_checkpoint",
     "description": "Staff confirm, edit or reject. Mandatory in every graph.",
     "accepts": [
-      "MedicationIssues",
-      "CaseSummary",
+      "Abstention",
       "Alerts",
       "CareSuggestion",
+      "CaseSummary",
       "DepartmentSuggestion",
-      "Abstention"
+      "MedicationIssues"
     ],
     "produces": [
       "ConfirmedResult"

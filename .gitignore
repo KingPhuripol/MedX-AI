@@ -3,3 +3,19 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
+
+# Never commit patient data (PhysioNet DUA: MIMIC must not leave approved storage)
+data/
+datasets/
+*.dcm
+*.nii
+*.nii.gz
+*.npz
+*.parquet
+*.csv.gz
+*mimic*/
+*MIMIC*/
+# Secrets
+.env
+.env.*
+*.pem

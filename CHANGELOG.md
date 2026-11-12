@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+No contract change.
+
+- CI on GitHub Actions: ruff, pytest, and a check that `schemas/` matches the code.
+- `schemas/node-library.json` now lists `accepts` / `produces` / `providers` in sorted order, so the export is the same on every run.
+- `.gitignore` blocks data and secret files.
+
 ## 1.0.0 (12 Nov 2026)
 
 First frozen version.

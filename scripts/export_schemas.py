@@ -34,6 +34,16 @@ from medx_contracts.nodes import NodeKind, ReasoningTask
 OUT = Path(__file__).resolve().parent.parent / "schemas"
 
 
+def _sorted_sets(obj):
+    """NodeSpec fields are frozensets, whose order changes between runs. Sort them so the export is stable."""
+    if isinstance(obj, dict):
+        return {k: _sorted_sets(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        items = [_sorted_sets(v) for v in obj]
+        return sorted(items) if all(isinstance(v, str) for v in items) else items
+    return obj
+
+
 def write(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -47,7 +57,7 @@ def main() -> None:
     write(OUT / "case-graph.json", CaseGraph.model_json_schema())
     write(
         OUT / "node-library.json",
-        {k.value: json.loads(v.model_dump_json()) for k, v in NODE_LIBRARY.items()},
+        {k.value: _sorted_sets(json.loads(v.model_dump_json())) for k, v in NODE_LIBRARY.items()},
     )
     for name, kind, task in (
         ("reader", NodeKind.READER_TEXT, None),
