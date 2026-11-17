@@ -1,0 +1,120 @@
+# How we work on MedX (for agents and people)
+
+Read this before changing anything. It describes how the team works **now** (13 Nov 2026, Sem1 week 5). If you change how we work, update this file in the same commit.
+
+## What this repo is
+
+MedX is the KMUTT senior project: the **Case Graph** framework (a typed, per-patient graph of nodes with swappable Providers) and the **AI Clinical Front Door** demo (Voice Agent, care suggestion, Pharma Agent, Clinical Dashboard).
+
+Right now the repo holds:
+- the **shared contract** (`src/medx_contracts`, v1.0.0, frozen 12 Nov 2026);
+- the **backend skeleton** (`backend/`, FastAPI + Postgres + S3 storage, no tables yet);
+- `docker-compose.yml`, which runs the backend and its dependencies.
+
+The other parts arrive in the folders listed in [docs/decisions/stack.md](docs/decisions/stack.md) section 3: `graph/`, `gateway/`, `frontend/`, `voice/` and `training/`.
+
+## Where the truth lives
+
+| What | Where |
+|---|---|
+| What we build and why | The proposal v9.6, in `ReportProposal/docs/00`–`21`. That folder is in the shared project folder next to this repo, not in git. Docs 03–07 cover the Case Graph |
+| Data and node types, API, model I/O | This repo: `src/medx_contracts/` and the exported `schemas/` |
+| Gaps the proposal leaves | [DESIGN.md](DESIGN.md), decisions C1–C12 |
+| Libraries and runtime | [docs/decisions/stack.md](docs/decisions/stack.md) |
+| Other decisions | `docs/decisions/` (R19 base model, R32 ASR/TTS) |
+| Tasks, owners, dates | The Notion "Tasks" database (see below), not `MedX_AI_Sched/*.csv` |
+
+If the code and the proposal disagree, ask before picking one. Don't silently follow either.
+
+## Hard rules
+
+1. **MIMIC and hospital data never leave machines we control.** That rules out external model APIs, hosted trackers (W&B cloud, LangSmith), chat assistants and pastebins. The contract marks this data `local_only`, and the Gateway must refuse to send it out. Use synthetic data with external Providers.
+2. **Never commit data or secrets.** `.gitignore` blocks `data/`, `datasets/`, DICOM/NIfTI/parquet files, MIMIC folders, `.env` and `*.pem`. Don't work around it.
+3. **Red-flag and the Human Checkpoint are mandatory** in every graph, and no model output can clear a red flag. `check_graph()` enforces this; don't weaken it.
+4. **The system supports staff; it doesn't decide.** Outputs are suggestions that a nurse, doctor or pharmacist confirms, edits or rejects. Results without expert review are called "System Evaluation".
+5. **On the GPU server, GPU 3 is off-limits.** Use only GPUs 0–2, and read `modelharbor-server/AGENTS.md` (in the shared project folder) before running anything there.
+6. **R&D work stays with its owners.** Wan and Nano own the model; Nui owns the Case Graph core (Compiler, Executor, Output Store, Replay). Don't assign R&D tasks to anyone else.
+
+## The contract
+
+- It is frozen at **v1.0.0**:
+  - Adding an optional field, type or endpoint is a minor version (1.1.0).
+  - Renaming or removing anything, or making a field required, is a major version (2.0.0) and needs the team to agree first.
+- Every change does all of these:
+  - bumps `version` in `pyproject.toml`;
+  - adds a `CHANGELOG.md` entry;
+  - re-exports `schemas/`;
+  - adds a test in `tests/`.
+- Services use the contract types directly. The backend stores them as JSONB, and the frontend generates its TypeScript types from `schemas/openapi.json`. Don't redefine them by hand.
+
+## Commands
+
+```bash
+uv sync                                   # Python 3.12, uv only (no pip/conda here)
+uv run pytest -q                          # all tests must pass
+uvx ruff check src tests scripts          # lint, line length 120
+uv run python scripts/export_schemas.py   # regenerate schemas/ after any contract change
+```
+
+Backend and dev environment:
+
+```bash
+docker compose up --build                    # Postgres, SeaweedFS, backend on http://localhost:8000
+cd backend && uv run pytest -q               # backend tests, no Docker needed
+cd backend && uv run alembic revision --autogenerate -m "..."   # new migration, with compose running
+```
+
+Every service reads its settings from `MEDX_*` environment variables (`backend/src/medx_backend/config.py`). Copy `.env.example` to `.env` to change them.
+
+CI (`.github/workflows/ci.yml`) runs on every push to `main` and every PR:
+- the contract checks above, failing if `schemas/` doesn't match the code;
+- backend lint and tests;
+- a backend Docker image build.
+
+## Git
+
+- Remote: `git@github.com:Saltywan/MedX.git` (private). Push over SSH.
+- Until now one person has committed straight to `main`. Once a second person writes code:
+  - use a branch per task and open a PR;
+  - CI must be green before merging;
+  - branch protection and collaborators are Nui's to review under S1-R54.
+- Commit subjects are short and imperative. Put task IDs in brackets when there are any, e.g. `MedX shared contract v1.0.0 (R52, R53, R24)`.
+- Agents commit or push only when a person asks.
+
+## Task tracker (Notion)
+
+The tracker is the "Tasks" database under the [MedX Senior Project](https://app.notion.com/p/4168befbcb22814a96bfefb84279207b) page. It is still a private draft in Wan's workspace until it moves to a teamspace.
+
+**Properties**
+- **ID:** e.g. `S1-R24` or `S2-R10`. Always look tasks up by ID.
+- **Status:** Not started / Blocked / In progress / In review / Done.
+- **Owner:** Wan, Nano, Nui, Faii, Phu, Team or All.
+- **Others:** Area, Semester, Schedule, Milestone, Blocker (GPU / Data access / Other task / Team decision), Output (where the result lives) and Notes.
+
+**When work lands**
+- Set **Status**, and set **Output** to the repo path or link.
+- Add a dated line to **Notes**, e.g. `2026-11-12: …`. Notes is replaced on every update, so keep the old lines.
+- If you finished someone else's task, use **In review**, not Done; the owner checks it.
+- Don't change **Schedule** dates. Lateness is computed from them.
+
+**Page body:** every task page uses the same layout:
+1. A callout, only if the task is late (⚠️), blocked on the GPU (⏸️), waiting on a team decision (❓) or has no dates (📅).
+2. A one-line goal.
+3. `- [ ]` steps, ticked as work lands.
+4. `**Done when:**` …
+5. `**Needs:**` with task IDs.
+
+Don't put plans in comments, and don't use labels like "Approach:".
+
+## Reviews
+
+We ask other models (e.g. Codex) to review contract and design changes. They are thorough and often too strict.
+- Triage each finding yourself and fix only the real problems.
+- Write down what you skipped and why. The README lists the findings we skipped on purpose.
+
+## Writing
+
+- Plain English, short sentences. Say what something does, not how impressive it is.
+- Use the proposal's terms exactly: Case Graph, Snapshot, Provider, Reader / Red-flag / Reasoning Node, Human Checkpoint, Abstention, Replay / Regenerate. The glossary is `ReportProposal/docs/19-glossary-and-writing-rules.md`.
+- In Thai text, keep technical terms in English (โมเดล, Fine-tune, Provider), following the same doc.
+- Dates are absolute (`12 Nov 2026` or `2026-11-12`), never "yesterday" or "next week".
