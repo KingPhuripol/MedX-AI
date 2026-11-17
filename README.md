@@ -25,6 +25,18 @@ uv run pytest -q                          # 81 tests
 uv run python scripts/export_schemas.py   # regenerate schemas/
 ```
 
+## Dev environment
+
+```bash
+docker compose up --build    # Postgres 16, SeaweedFS (S3), backend
+```
+
+- Backend: http://localhost:8000/docs. `GET /health/ready` says whether Postgres and storage answer.
+- S3 storage: http://localhost:8333 (access key `medx`, secret `medx-dev-secret`, dev only). Browse it with any S3 client, e.g. `aws --endpoint-url http://localhost:8333 s3 ls s3://medx-files`.
+- Ports, users and passwords can be changed in `.env` (copy `.env.example`).
+- Edits under `backend/src` reload on their own.
+- Backend tests run without Docker: `cd backend && uv run pytest -q`.
+
 For a Python service (Backend, Case Graph, Gateway), install it from this folder with `uv add ../medx` or `pip install -e ../medx[api]`.
 
 For the Next.js frontend, generate TypeScript types from the spec:

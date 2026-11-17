@@ -19,3 +19,4 @@ datasets/
 .env
 .env.*
 *.pem
+!.env.example

@@ -14,7 +14,7 @@ The proposal (Table 2.1, `ReportProposal/docs/16-tech-stack.md`) fixes the layer
 | DB access | **SQLAlchemy 2 (async) + asyncpg** | Standard, well documented, works inside the asyncio Executor without blocking |
 | Migrations | **Alembic** | Same schema on every machine with one command |
 | Stored records | Contract JSON in **JSONB** columns, plus a few indexed columns (patient id, type, `available_at`, status) | The contract stays the single source of truth. Pydantic validates on write and read |
-| Files (images, CT, audio) | **MinIO** (S3 API) | Runs in Docker; the same code works on real S3 later. The DB keeps only the object key |
+| Files (images, CT, audio) | **SeaweedFS** (S3 API), changed from MinIO on 17 Nov 2026 | One container in Docker, Apache 2.0, actively maintained, mature (since 2015). We self-host because hospital data stays local. The backend only uses the S3 API through boto3, so any S3-compatible server can replace it. The DB keeps only the object key |
 | Live updates to the UI | **SSE** (server-sent events) | The browser only listens, so SSE is enough and simpler than WebSocket |
 | Auth | Seeded demo users, password login, **PyJWT** token with the role | The demo needs roles, not an identity system. Role is checked per endpoint (`REVIEWER_FOR`) |
 | Case Graph | Plain Python + asyncio (see section 2) | Proposal doc 06; LangGraph is not the core |
@@ -25,7 +25,7 @@ The proposal (Table 2.1, `ReportProposal/docs/16-tech-stack.md`) fixes the layer
 | Frontend UI | **Tailwind CSS + shadcn/ui** | Fast to build, components live in our code, easy to match Figma tokens |
 | Frontend data | **TanStack Query**, types from **openapi-typescript**, **MSW** mocks until the backend is ready | Types always match `schemas/openapi.json` |
 | Voice UI | **LiveKit React components** | Ready-made room, mic and transcript parts |
-| Dev environment | **docker compose**: postgres, minio, livekit-server, backend, frontend | One command on any laptop. vLLM / GPU stays outside |
+| Dev environment | **docker compose**: postgres, s3 (SeaweedFS), livekit-server, backend, frontend | One command on any laptop. vLLM / GPU stays outside |
 | Tests and lint | pytest + ruff (Python), ESLint (frontend), GitHub Actions CI | CI already runs for the contract |
 | Logs | Structured JSON logs to stdout; model-call log as a Postgres table (R70) | Nothing with patient text leaves our machines |
 | Training tracking | **MLflow**, self-hosted | Hosted trackers would receive MIMIC-derived text |
@@ -43,7 +43,7 @@ Dashboard / Voice Agent
         │ HTTP (FastAPI)               SSE events ▲
         ▼                                         │
    Backend API ── Postgres (items, outputs, runs, confirmations, model-call log)
-        │     └── MinIO (images, audio)
+        │     └── SeaweedFS, S3 API (images, audio)
         │ new data item
         ▼
   medx_graph: Compiler → Executor (asyncio, same process)
@@ -75,6 +75,7 @@ Each Python folder is its own uv package that depends on `medx_contracts`. Movin
 - **LangGraph** as the Executor: allows cycles, its replay can't drop a node or swap a provider, and it invites "so the contribution is LangGraph?" (proposal doc 06).
 - **Celery / Redis / RQ:** an extra service with nothing to do until load needs it.
 - **SQLModel:** less code for simple tables, but our records are JSONB holding contract types, which it doesn't help with.
+- **MinIO:** the original pick. Upstream stopped publishing images in Oct 2025 and archived the project in 2026, so security fixes stop. Garage (AGPL, narrower S3 support) was the runner-up; RustFS was too new.
 - **WebSocket:** the dashboard only receives, so SSE is enough.
 - **A hosted auth provider (Auth0, Clerk, Supabase):** sends user data out and is more than a demo needs.
 - **Hosted tracing / tracking (W&B cloud, LangSmith):** would receive MIMIC-derived text.

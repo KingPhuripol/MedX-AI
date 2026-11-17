@@ -1,0 +1,21 @@
+.git
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/node_modules
+
+# Never ship data or secrets in an image (same rules as .gitignore)
+data/
+datasets/
+**/*.dcm
+**/*.nii
+**/*.nii.gz
+**/*.npz
+**/*.parquet
+**/*.csv.gz
+**/*mimic*/
+**/*MIMIC*/
+.env
+.env.*
+**/*.pem
