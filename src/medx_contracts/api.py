@@ -275,7 +275,7 @@ class Problem(Contract):
 
 def build_app():
     """Stub app used only to generate the OpenAPI document. Requires the `api` extra."""
-    from fastapi import FastAPI, File, HTTPException, Path, Query, Response, UploadFile
+    from fastapi import FastAPI, File, Header, HTTPException, Path, Query, Response, UploadFile
     from fastapi.openapi.utils import get_openapi
 
     app = FastAPI(
@@ -292,7 +292,18 @@ def build_app():
 
     errors = {401: {"model": Problem}, 403: {"model": Problem}, 404: {"model": Problem}}
 
-    @app.post("/auth/login", response_model=TokenResponse, tags=["auth"])
+    @app.post(
+        "/auth/login",
+        response_model=TokenResponse,
+        tags=["auth"],
+        responses={
+            401: {"model": Problem, "description": "Wrong username or password, or the account is inactive."},
+            429: {
+                "model": Problem,
+                "description": "Too many failed logins for this username from this address; see `Retry-After`.",
+            },
+        },
+    )
     def login(body: LoginRequest):
         todo()
 
@@ -331,7 +342,8 @@ def build_app():
         description=(
             "ConfirmedResult cannot be posted here; it is only created by a checkpoint decision. "
             "For live entries the Backend sets available_at to its receipt time and records the caller as "
-            "the author; source/data_policy are checked against the caller's permissions. "
+            "the author. The source kind is checked against the caller's role or scope; data_policy follows the "
+            "type's rules (DESIGN.md C9). "
             "item_id is client-generated: re-posting the same item is idempotent, a different item with an "
             "existing id is 409."
         ),
@@ -340,8 +352,47 @@ def build_app():
     def add_item(patient_id: str, body: NewDataItem):
         todo()
 
-    @app.post("/patients/{patient_id}/files", response_model=FileRef, status_code=201, tags=["patients"], responses=errors)
+    @app.post(
+        "/patients/{patient_id}/files",
+        response_model=FileRef,
+        status_code=201,
+        tags=["patients"],
+        description=(
+            "Allowed types: PNG and JPEG images, DICOM (`application/dicom`), NIfTI `.nii.gz` "
+            "(`application/gzip`), audio (WAV, MPEG, Ogg, WebM) and `application/octet-stream`. "
+            "Other types get 415. Uploading the same bytes again returns the same FileRef."
+        ),
+        responses={
+            **errors,
+            413: {"model": Problem, "description": "File is larger than the server's limit."},
+            415: {"model": Problem, "description": "Content type is not allowed."},
+        },
+    )
     def upload_file(patient_id: str, file: UploadFile = File()):
+        todo()
+
+    @app.get(
+        "/patients/{patient_id}/files/{sha256}",
+        tags=["patients"],
+        response_class=Response,
+        summary="Download an uploaded file (added in 1.1.0)",
+        description=(
+            "Streams the bytes through the Backend; there are no presigned storage URLs. `sha256` is the "
+            "FileRef's sha256. The response has the stored content type, `ETag: \"<sha256>\"`, "
+            "`Content-Disposition: inline` and a private `Cache-Control`. Send `If-None-Match` to get 304. "
+            "404 if the patient has no file with this hash."
+        ),
+        responses={
+            200: {
+                "description": "The file's bytes.",
+                "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+            },
+            304: {"description": "Not modified (If-None-Match matched the ETag)."},
+            **errors,
+            502: {"model": Problem, "description": "The file is recorded but storage didn't return it."},
+        },
+    )
+    def download_file(patient_id: str, sha256: str = Path(pattern=r"^[0-9a-f]{64}$")):
         todo()
 
     @app.get("/patients/{patient_id}/graphs", response_model=list[GraphSummary], tags=["graphs"], responses=errors)
@@ -367,7 +418,7 @@ def build_app():
         response_model=GraphSummary,
         status_code=201,
         tags=["graphs"],
-        responses=errors,
+        responses={**errors, 501: {"model": Problem, "description": "Not built yet (S1-R68)."}},
         summary="Build a new graph version with swapped Providers or removed Readers",
     )
     def regenerate(graph_id: str, body: RegenerateRequest):
@@ -385,7 +436,16 @@ def build_app():
         response_model=ConfirmedResult,
         status_code=201,
         tags=["checkpoints"],
-        responses={**errors, 409: {"model": Problem, "description": "Checkpoint already decided by someone else."}},
+        responses={
+            **errors,
+            409: {
+                "model": Problem,
+                "description": (
+                    "`already_decided`: someone decided first. `not_waiting`: the checkpoint isn't waiting yet. "
+                    "`id_conflict`: an edited output reuses an existing id."
+                ),
+            },
+        },
         summary="Confirm, edit or reject; returns the saved ConfirmedResult",
     )
     def decide(checkpoint_id: str, body: DecisionRequest):
@@ -433,14 +493,25 @@ def build_app():
             200: {
                 "description": (
                     "Server-sent events. Each message is `event: <Event.type>` followed by `data: <Event as JSON>` "
-                    "and a blank line. Clients re-fetch the referenced resource on each event."
+                    "and a blank line. Clients re-fetch the referenced resource on each event. "
+                    "Since 1.1.0 each message also has `id: <event id>` (an increasing integer), and lines starting "
+                    "with `:` are heartbeats to ignore."
                 ),
                 "content": {"text/event-stream": {"schema": {"$ref": "#/components/schemas/Event"}}},
-            }
+            },
+            **errors,
         },
         summary="Server-sent events for live dashboard updates",
+        description=(
+            "Needs the staff bearer token in the `Authorization` header, like every other endpoint. Browser "
+            "`EventSource` can't send headers, so use a fetch-based SSE client. To resume after a disconnect, send "
+            "the last `id` you received as `Last-Event-ID`; newer events are sent first, then live ones."
+        ),
     )
-    def events(patient_id: str | None = Query(default=None)):
+    def events(
+        patient_id: str | None = Query(default=None),
+        last_event_id: int | None = Header(default=None, alias="Last-Event-ID", ge=0),
+    ):
         todo()
 
     def openapi():

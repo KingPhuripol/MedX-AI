@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-No contract change.
+Contract changes are listed under 1.1.0 below.
 
 - CI on GitHub Actions: ruff, pytest, and a check that `schemas/` matches the code.
 - `schemas/node-library.json` now lists `accepts` / `produces` / `providers` in sorted order, so the export is the same on every run.
@@ -11,9 +11,43 @@ No contract change.
 - `backend/` (medx-backend 0.1.0):
   - FastAPI app with settings, async SQLAlchemy, Alembic and an S3 client;
   - `/health` and `/health/ready`;
-  - no tables yet (S1-R58).
+  - tables and the first migration; data items, outputs, checkpoint decisions and the audit log are append-only in Postgres (S1-R58);
+  - demo seed: four staff users, the synthetic demo patient and the T1 graph (S1-R59);
+  - login with seeded users and role checks (S1-R61);
+  - auth hardening (S1-R61):
+    - one permission table (`permissions.py`) for every role and scope rule;
+    - a test that every route except `/health*` and `/auth/login` answers 401 without a token;
+    - login tokens carry and check `iss` (`medx-backend`) and `aud` (`medx-dashboard`), with 30 s leeway;
+    - service accounts for the Voice Agent and the Case Graph Compiler/Executor: `mxs_` tokens stored as sha256, scopes, a second migration (`service_accounts`, `data_items.author_service_id`);
+    - a Voice Agent service with scope `items:voice` can post `voice_agent` ClinicalText items; staff can't;
+    - admin CLI `python -m medx_backend.admin` for users and service accounts;
+    - rule changes: admins can no longer post `voice_agent` items, enter new orders as staff entries, or decide checkpoints;
+  - patients, timeline, data items, file upload and the work queue (S1-R62);
+  - graphs, Snapshots, checkpoint decisions and the confirmation log (S1-R64);
+  - Regenerate and voice sessions return 501 for now;
+  - file download and upload types (S1-R60):
+    - `GET /patients/{id}/files/{sha256}` streams the bytes from S3 through the backend, with `ETag` (the sha256), `If-None-Match` → 304, `Content-Disposition: inline`, a private `Cache-Control` and `nosniff`;
+    - uploads accept PNG, JPEG, DICOM, NIfTI, WAV/MPEG/Ogg/WebM audio and `application/octet-stream`; anything else is 415;
+  - live events (S1-R63):
+    - an append-only `events` table (third migration) written in the same transaction as the change: `item_added` for new items and for the ConfirmedResult of a decision, and `checkpoint_decided`;
+    - `events.py` has one function per event type, for the Case Graph Executor and voice sessions to call later;
+    - an insert trigger sends `NOTIFY medx_events`; one LISTEN connection per process wakes every stream;
+    - `GET /events` streams Server-Sent Events with `id`, a heartbeat every 15 s, `Last-Event-ID` replay and an optional `patient_id` filter;
+  - a compile trigger hook (`compile_trigger.py`, default does nothing) that `add_item` calls after commit, for the Compiler (S1-R65) to plug in;
+  - CI runs the backend tests against Postgres and SeaweedFS.
+- `gateway/` (medx-gateway 0.1.0, PoC for S1-R70 to R72): provider registry for the team's vLLM endpoints, data-policy guard, JSONL call log, model nodes run with the `model_io` schemas and checked with `check_output`. CI runs its tests.
 - `docker-compose.yml` with Postgres 16, SeaweedFS (S3 storage) and the backend (S1-R55); CI also builds the backend image.
 - `AGENTS.md`: how the team works, for agents and people.
+
+## 1.1.0 (17 Nov 2026)
+
+Additions only; nothing is renamed or removed.
+
+- New endpoint `GET /patients/{patient_id}/files/{sha256}`: download an uploaded file (S1-R60).
+- `POST /patients/{patient_id}/files` documents its allowed content types, 413 and 415.
+- `GET /events` documents the `id:` line, heartbeat comments, the optional `Last-Event-ID` header and bearer-header auth (S1-R63).
+- Documents error responses the Backend already returns: login 401 and 429 (with `Retry-After`), file download 502, Regenerate 501 until S1-R68, and the three 409 codes of a checkpoint decision.
+- `POST /patients/{patient_id}/items` now says the source kind is checked against the caller's role or scope, and `data_policy` follows the type's rules (C9). It used to say both were checked against permissions, which the Backend never did for `data_policy`.
 
 ## 1.0.0 (12 Nov 2026)
 

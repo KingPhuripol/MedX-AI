@@ -1,0 +1,151 @@
+"""Who may do what (S1-R61). Every role and scope rule lives in this file.
+
+There are two kinds of caller:
+- **Staff** log in with a password and carry a role (nurse, doctor, pharmacist, admin).
+- **Services** (the Voice Agent, the Case Graph Compiler/Executor) use a long-lived token and carry scopes.
+
+An action lists the staff roles that may do it, and the scope a service needs for it, if any.
+A staff token never counts as a service, and a service token never counts as staff.
+"""
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+from medx_contracts import MedicationListKind, SourceKind, StaffRole, TypeName
+
+from . import models
+from .errors import ApiError
+
+Principal = models.User | models.ServiceAccount
+"""Whoever made the request: a staff user or a service account."""
+
+
+class ServiceKind(StrEnum):
+    VOICE_AGENT = "voice_agent"
+    CASE_GRAPH = "case_graph"
+
+
+class Scope(StrEnum):
+    ITEMS_VOICE = "items:voice"
+    """Post voice_agent ClinicalText items (the intake conversation)."""
+    VOICE_SESSIONS = "voice_sessions:write"
+    """Move voice sessions through their lifecycle and report usage (POST /internal/voice/sessions/{id}/status)."""
+    GRAPHS_WRITE = "graphs:write"
+    """Write graphs, node runs and outputs. No endpoint yet (S1-R65)."""
+
+
+KIND_SCOPES: dict[ServiceKind, frozenset[Scope]] = {
+    ServiceKind.VOICE_AGENT: frozenset({Scope.ITEMS_VOICE, Scope.VOICE_SESSIONS}),
+    ServiceKind.CASE_GRAPH: frozenset({Scope.GRAPHS_WRITE}),
+}
+"""The scopes each kind of service may be given. The admin CLI refuses others."""
+
+
+class Action(StrEnum):
+    READ_PATIENT = "read_patient"
+    """Patients, timelines, graphs, Snapshots, checkpoints, confirmations and the queue."""
+    CREATE_PATIENT = "create_patient"
+    ADD_STAFF_ENTRY = "add_item:staff_entry"
+    IMPORT_ITEM = "add_item:import"
+    """Dataset and synthetic items, which keep their own available_at."""
+    ADD_VOICE_ITEM = "add_item:voice_agent"
+    ENTER_NEW_ORDER = "enter_new_order"
+    """A staff_entry MedicationList with list_kind new_order."""
+    UPLOAD_FILE = "upload_file"
+    DECIDE_CHECKPOINT = "decide_checkpoint"
+    """Also needs the caller's role to be the checkpoint's reviewer_role (see check_reviewer)."""
+    REGENERATE = "regenerate"
+    USE_VOICE_SESSION = "use_voice_session"
+    """Start a voice session, find it again and get its join token."""
+    READ_EVENTS = "read_events"
+    READ_AUDIT = "read_audit"
+    """The audit log (GET /internal/audit)."""
+    READ_VOICE_USAGE = "read_voice_usage"
+    """The voice usage log and its totals (GET /internal/voice/usage)."""
+
+
+@dataclass(frozen=True)
+class Rule:
+    roles: frozenset[StaffRole]
+    scope: Scope | None = None
+
+
+ALL_STAFF = frozenset(StaffRole)
+CLINICAL = frozenset({StaffRole.NURSE, StaffRole.DOCTOR, StaffRole.PHARMACIST})
+
+RULES: dict[Action, Rule] = {
+    Action.READ_PATIENT: Rule(ALL_STAFF),
+    Action.CREATE_PATIENT: Rule(frozenset({StaffRole.NURSE, StaffRole.DOCTOR, StaffRole.ADMIN})),
+    Action.ADD_STAFF_ENTRY: Rule(ALL_STAFF),
+    Action.IMPORT_ITEM: Rule(frozenset({StaffRole.ADMIN})),
+    Action.ADD_VOICE_ITEM: Rule(frozenset(), Scope.ITEMS_VOICE),
+    Action.ENTER_NEW_ORDER: Rule(frozenset({StaffRole.DOCTOR})),
+    Action.UPLOAD_FILE: Rule(ALL_STAFF),
+    # Admins run the system; clinical decisions are for clinical staff (AGENTS.md rule 4).
+    Action.DECIDE_CHECKPOINT: Rule(CLINICAL),
+    Action.REGENERATE: Rule(ALL_STAFF),
+    Action.USE_VOICE_SESSION: Rule(ALL_STAFF),
+    Action.READ_EVENTS: Rule(ALL_STAFF),
+    Action.READ_AUDIT: Rule(frozenset({StaffRole.ADMIN})),
+    Action.READ_VOICE_USAGE: Rule(frozenset({StaffRole.ADMIN})),
+}
+
+VOICE_ITEM_TYPES = frozenset({TypeName.CLINICAL_TEXT})
+"""What the Voice Agent may post: the intake conversation as ClinicalText."""
+
+
+def allowed(principal: Principal, action: Action) -> bool:
+    rule = RULES[action]
+    if isinstance(principal, models.ServiceAccount):
+        return rule.scope is not None and rule.scope in (principal.scopes or [])
+    return principal.role in rule.roles
+
+
+def check(principal: Principal, action: Action, detail: str | None = None) -> None:
+    """Raise 403 unless the principal may do the action."""
+    if allowed(principal, action):
+        return
+    rule = RULES[action]
+    if detail is None:
+        if isinstance(principal, models.ServiceAccount):
+            detail = f"service {principal.name!r} can't do {action}"
+            detail += f" (needs scope {rule.scope})" if rule.scope else " (staff only)"
+        else:
+            who = ", ".join(sorted(rule.roles)) or "a service account"
+            detail = f"role {principal.role!r} can't do {action} (needs {who})"
+    raise ApiError(403, detail, "forbidden")
+
+
+def item_action(item: Any) -> Action:
+    """The action that posting this data item needs, decided by its source."""
+    kind = item.source.kind
+    if kind is SourceKind.HUMAN_CHECKPOINT:
+        raise ApiError(422, "human_checkpoint items are only created by a checkpoint decision", "bad_source")
+    if kind is SourceKind.STAFF_ENTRY:
+        return Action.ADD_STAFF_ENTRY
+    if kind is SourceKind.VOICE_AGENT:
+        return Action.ADD_VOICE_ITEM
+    return Action.IMPORT_ITEM
+
+
+def check_item(principal: Principal, item: Any) -> None:
+    """Whether the principal may post this item (the "caller's permissions" in the contract)."""
+    action = item_action(item)
+    if action is Action.ADD_STAFF_ENTRY:
+        check(principal, action)
+        if item.data_type == TypeName.MEDICATION_LIST and item.list_kind is MedicationListKind.NEW_ORDER:
+            check(principal, Action.ENTER_NEW_ORDER, "only a doctor can enter new orders")
+    elif action is Action.ADD_VOICE_ITEM:
+        check(principal, action, "only the Voice Agent service can add voice_agent items")
+        if item.data_type not in VOICE_ITEM_TYPES:
+            raise ApiError(403, f"the Voice Agent can only add {', '.join(sorted(VOICE_ITEM_TYPES))} items", "forbidden")
+    else:
+        check(principal, action, f"only an admin can add {item.source.kind} items; staff add staff_entry items")
+
+
+def check_reviewer(user: models.User, reviewer_role: StaffRole) -> None:
+    """A checkpoint is decided by clinical staff in its reviewer role, and no one else."""
+    check(user, Action.DECIDE_CHECKPOINT)
+    if user.role != reviewer_role:
+        raise ApiError(403, f"this checkpoint is for the {reviewer_role}, not the {user.role}", "wrong_reviewer")

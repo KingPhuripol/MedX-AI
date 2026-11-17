@@ -6,7 +6,7 @@ The shared contract for the MedX Case Graph project. It covers three schedule ta
 - **Sem1 R53**: the API contract between the Dashboard, the Voice Agent and the Backend (OpenAPI).
 - **Sem1 R24**: what the project's model sees and must reply with ([docs/R24-target-behaviours.md](docs/R24-target-behaviours.md)).
 
-Status: **v1.0.0, frozen 12 Nov 2026.**
+Status: **v1.1.0** (v1.0.0 frozen 12 Nov 2026; 1.1.0 on 17 Nov 2026 adds file download and documents upload types and /events, additions only).
 - Adding an optional field, type or endpoint is a minor version (1.1.0).
 - Renaming or removing anything, or making a field required, is a major version (2.0.0) and needs the team to agree first.
 - Every change goes in [CHANGELOG.md](CHANGELOG.md).
@@ -32,10 +32,40 @@ docker compose up --build    # Postgres 16, SeaweedFS (S3), backend
 ```
 
 - Backend: http://localhost:8000/docs. `GET /health/ready` says whether Postgres and storage answer.
+- How to call the API, and what maps to what (endpoints, roles, tables, tasks): [docs/api/](docs/api/README.md).
+- On startup the backend migrates the database and adds the demo data if it's missing (`python -m medx_backend.seed`, dev only):
+  - users `nurse-demo`, `doctor-demo`, `pharmacist-demo` and `admin-demo`, password `medx-demo`;
+  - the synthetic patient `p-demo-001` with its items, and the T1 graph waiting at the nurse checkpoint.
+- What works: login, patients, data items, file upload and download, the queue, reading graphs and Snapshots, checkpoint decisions, live events and voice sessions (join tokens and the C7 lifecycle). Regenerate answers 501 until the Compiler (S1-R65) exists.
+- Voice sessions (S1-R33, S2-R46): without `MEDX_LIVEKIT_URL`, `MEDX_LIVEKIT_API_KEY` and `MEDX_LIVEKIT_API_SECRET` the backend hands out fake dev tokens (dev only). The Voice Agent worker moves a session along with `POST /internal/voice/sessions/{id}/status`, and admins read the usage log at `GET /internal/voice/usage`. Both are left out of the contract on purpose; see `backend/src/medx_backend/api/voice.py`.
+- Files (S1-R60): `GET /patients/{id}/files/{sha256}` streams the bytes through the backend (no presigned URLs), with an ETag for caching. Uploads accept PNG, JPEG, DICOM, NIfTI (`.nii.gz`), audio and `application/octet-stream`; other types get 415.
+- Live events (S1-R63): `GET /events` is a Server-Sent Events stream. It needs the staff token in the `Authorization` header (browser `EventSource` can't send it, so the dashboard uses a fetch-based SSE client). Resume with `Last-Event-ID`. Try it:
+  ```bash
+  TOKEN=$(curl -s localhost:8000/auth/login -H 'content-type: application/json' \
+    -d '{"username":"nurse-demo","password":"medx-demo"}' | jq -r .access_token)
+  curl -N localhost:8000/events -H "Authorization: Bearer $TOKEN"   # then post an item from another shell
+  ```
+- The Compiler plugs in through `app.state.compile_trigger` (`backend/src/medx_backend/compile_trigger.py`); the Executor writes its events with `backend/src/medx_backend/events.py`.
+- Auth (S1-R61):
+  - every endpoint except `/health*` and `/auth/login` needs a bearer token;
+  - who may do what is one table, `backend/src/medx_backend/permissions.py`;
+  - staff log in for a JWT (issuer `medx-backend`, audience `medx-dashboard`);
+  - the Voice Agent and the Case Graph Compiler/Executor use service tokens (`mxs_...`) with scopes, not staff logins. A service token never works on a staff endpoint, and a staff token never works as a service.
+- Users and service accounts are managed with a CLI, not over HTTP. The token is printed once; only its sha256 is stored:
+  ```bash
+  docker compose exec backend python -m medx_backend.admin create-service --name voice-1 --kind voice_agent
+  docker compose exec backend python -m medx_backend.admin list   # also create-user, set-password, deactivate-user, deactivate-service
+  ```
 - S3 storage: http://localhost:8333 (access key `medx`, secret `medx-dev-secret`, dev only). Browse it with any S3 client, e.g. `aws --endpoint-url http://localhost:8333 s3 ls s3://medx-files`.
 - Ports, users and passwords can be changed in `.env` (copy `.env.example`).
 - Edits under `backend/src` reload on their own.
-- Backend tests run without Docker: `cd backend && uv run pytest -q`.
+- Logs (S1-R57): one access line per request on stdout (route template, status, time, caller; never bodies, query strings or tokens), plain text in dev and JSON elsewhere. Every response has an `X-Request-ID`; a valid incoming one is kept. Read them with `docker compose logs backend`.
+- Audit log (S2-R45): admins read it at `GET /internal/audit` (filters `patient_id`, `actor`, `action`, `since`, `until`; newest first, pages via `before`). Internal, like the voice worker endpoints. Replay is part of the Case Graph core (S1-R68).
+- Security (S2-R48): security headers on every response, 429 after 5 failed logins per username and IP in 5 minutes, and `/docs` off outside dev. What is and isn't done for PDPA, and the checklist before any real hospital data, is in [docs/security.md](docs/security.md).
+- Staging (S1-R57): `docker-compose.staging.yml` runs the same stack with real secrets, JSON logs and no demo data; see [docs/staging.md](docs/staging.md).
+- Backend tests: `cd backend && uv run pytest -q`. Tests that need Postgres and S3 use their own database (`medx_test`) and bucket, and are skipped when the services aren't running (`docker compose up -d --wait postgres s3`).
+
+Model Gateway PoC (`gateway/`): `cd gateway && uv run python -m medx_gateway.demo` sends the demo patient's T1 department task to both team vLLM models and validates the replies with the contract. It needs the `MEDX_GATEWAY_*` settings in `.env` (see `.env.example` and `gateway/README.md`).
 
 For a Python service (Backend, Case Graph, Gateway), install it from this folder with `uv add ../medx` or `pip install -e ../medx[api]`.
 
@@ -114,3 +144,9 @@ A recheck reported 7 more. Five are fixed: reused cached outputs can be confirme
 The six items it left for a team decision (decision granularity, server-owned fields, immutability, required inputs, resolving `cites`, voice lifecycle) are now decided in [DESIGN.md](DESIGN.md) as C1, C5, C12, C2, C6 and C7.
 
 A third round (after the decisions) reported 4 more. Two are fixed: a Reader's `read_types` must match what it actually read (`check_output`), and `CaseSummary` must reach staff. The other two were raised before and are still left as too strict: the Red-flag → Reasoning edge, and ablations that leave Red-flag with no input.
+
+### Backend reviews (17 Nov 2026)
+
+Codex (gpt-6.1-sol) reviewed the backend in chunks: data and API (S1-R58 to R64), auth and service accounts, file download plus live events (R60, R63), and voice sessions with their usage log (R33, S2-R46). The real findings are fixed, with regression tests in `backend/tests/`. Skipped on purpose:
+- Closing the S3 response body when a download request is cancelled while the backend is still fetching the object from S3. The body is closed once streaming starts, and an unclosed one is only freed later by garbage collection, so the cost is one pooled S3 connection for a short time.
+- Ending a LiveKit call when its voice session expires. LiveKit checks a token only when someone joins, so this is the Voice Agent worker's job (S1-R33): it must close the room at `expires_at`. The backend only marks the session expired. This is written down in `backend/src/medx_backend/api/voice.py`.

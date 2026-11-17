@@ -3,7 +3,7 @@
   "info": {
     "title": "MedX Backend API",
     "description": "Draft contract (Sem1 R53) between the Clinical Dashboard, Voice Agent and Backend. All times are ISO 8601 with timezone. Data items use the shared types from medx_contracts.",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "paths": {
     "/auth/login": {
@@ -30,6 +30,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Wrong username or password, or the account is inactive.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed logins for this username from this address; see `Retry-After`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -463,7 +483,7 @@
           "patients"
         ],
         "summary": "Add a data item; may trigger a new graph version",
-        "description": "ConfirmedResult cannot be posted here; it is only created by a checkpoint decision. For live entries the Backend sets available_at to its receipt time and records the caller as the author; source/data_policy are checked against the caller's permissions. item_id is client-generated: re-posting the same item is idempotent, a different item with an existing id is 409.",
+        "description": "ConfirmedResult cannot be posted here; it is only created by a checkpoint decision. For live entries the Backend sets available_at to its receipt time and records the caller as the author. The source kind is checked against the caller's role or scope; data_policy follows the type's rules (DESIGN.md C9). item_id is client-generated: re-posting the same item is idempotent, a different item with an existing id is 409.",
         "operationId": "add_item_patients__patient_id__items_post",
         "parameters": [
           {
@@ -591,6 +611,7 @@
           "patients"
         ],
         "summary": "Upload File",
+        "description": "Allowed types: PNG and JPEG images, DICOM (`application/dicom`), NIfTI `.nii.gz` (`application/gzip`), audio (WAV, MPEG, Ogg, WebM) and `application/octet-stream`. Other types get 415. Uploading the same bytes again returns the same FileRef.",
         "operationId": "upload_file_patients__patient_id__files_post",
         "parameters": [
           {
@@ -653,6 +674,123 @@
               }
             },
             "description": "Not Found"
+          },
+          "413": {
+            "description": "File is larger than the server's limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Content type is not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/patients/{patient_id}/files/{sha256}": {
+      "get": {
+        "tags": [
+          "patients"
+        ],
+        "summary": "Download an uploaded file (added in 1.1.0)",
+        "description": "Streams the bytes through the Backend; there are no presigned storage URLs. `sha256` is the FileRef's sha256. The response has the stored content type, `ETag: \"<sha256>\"`, `Content-Disposition: inline` and a private `Cache-Control`. Send `If-None-Match` to get 304. 404 if the patient has no file with this hash.",
+        "operationId": "download_file_patients__patient_id__files__sha256__get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Sha256"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file's bytes.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (If-None-Match matched the ETag)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "502": {
+            "description": "The file is recorded but storage didn't return it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -956,6 +1094,16 @@
             },
             "description": "Not Found"
           },
+          "501": {
+            "description": "Not built yet (S1-R68).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1131,7 +1279,7 @@
             "description": "Not Found"
           },
           "409": {
-            "description": "Checkpoint already decided by someone else.",
+            "description": "`already_decided`: someone decided first. `not_waiting`: the checkpoint isn't waiting yet. `id_conflict`: an edited output reuses an existing id.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1462,6 +1610,7 @@
           "events"
         ],
         "summary": "Server-sent events for live dashboard updates",
+        "description": "Needs the staff bearer token in the `Authorization` header, like every other endpoint. Browser `EventSource` can't send headers, so use a fetch-based SSE client. To resume after a disconnect, send the last `id` you received as `Last-Event-ID`; newer events are sent first, then live ones.",
         "operationId": "events_events_get",
         "parameters": [
           {
@@ -1479,11 +1628,28 @@
               ],
               "title": "Patient Id"
             }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Server-sent events. Each message is `event: <Event.type>` followed by `data: <Event as JSON>` and a blank line. Clients re-fetch the referenced resource on each event.",
+            "description": "Server-sent events. Each message is `event: <Event.type>` followed by `data: <Event as JSON>` and a blank line. Clients re-fetch the referenced resource on each event. Since 1.1.0 each message also has `id: <event id>` (an increasing integer), and lines starting with `:` are heartbeats to ignore.",
             "content": {
               "text/event-stream": {
                 "schema": {
@@ -1491,6 +1657,36 @@
                 }
               }
             }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
           },
           "422": {
             "description": "Validation Error",

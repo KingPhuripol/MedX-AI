@@ -53,8 +53,12 @@ services:
       MEDX_S3_ACCESS_KEY: ${MEDX_S3_ACCESS_KEY:-medx}
       MEDX_S3_SECRET_KEY: ${MEDX_S3_SECRET_KEY:-medx-dev-secret}
       MEDX_S3_BUCKET: ${MEDX_S3_BUCKET:-medx-files}
+      MEDX_ENVIRONMENT: dev
+      MEDX_JWT_SECRET: ${MEDX_JWT_SECRET:-dev-only-insecure-jwt-secret-do-not-use-outside-dev}
+      MEDX_DEMO_PASSWORD: ${MEDX_DEMO_PASSWORD:-medx-demo}
+    # Migrate, add the demo users and patient if missing, then serve.
     # Reload on code changes; the bind mount below makes edits visible without a rebuild.
-    command: ["sh", "-c", "alembic upgrade head && exec uvicorn medx_backend.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir src"]
+    command: ["sh", "-c", "alembic upgrade head && python -m medx_backend.seed && exec uvicorn medx_backend.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir src"]
     volumes:
       - ./backend/src:/app/backend/src
       - ./backend/migrations:/app/backend/migrations

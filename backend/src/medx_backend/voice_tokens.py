@@ -1,0 +1,61 @@
+"""Join tokens for voice sessions (DESIGN.md C7, S1-R33).
+
+The browser gets a short-lived token for one room and nothing else; the LiveKit API key and
+secret stay on the server. `app.state.token_minter` holds the minter (set in main.create_app),
+so tests can swap it, the same way as `app.state.compile_trigger`.
+
+- `LiveKitMinter` signs a LiveKit access token (a JWT, HS256) with PyJWT. Used when
+  MEDX_LIVEKIT_URL, MEDX_LIVEKIT_API_KEY and MEDX_LIVEKIT_API_SECRET are all set.
+- `DevMinter` returns an obviously fake token, for working without LiveKit. config.py refuses to
+  start outside dev without the LiveKit settings, so it never runs there.
+"""
+
+from datetime import datetime
+from typing import Protocol
+
+import jwt
+
+from .config import Settings
+
+DEV_SERVER_URL = "ws://localhost:7880"
+
+
+class TokenMinter(Protocol):
+    server_url: str
+    """Where the browser connects, e.g. wss://medx.livekit.cloud."""
+
+    def mint(self, *, room: str, identity: str, now: datetime, expires_at: datetime) -> str:
+        """A token that lets `identity` join `room` from `now` until `expires_at`."""
+        ...
+
+
+class LiveKitMinter:
+    def __init__(self, server_url: str, api_key: str, api_secret: str):
+        self.server_url = server_url
+        self._api_key = api_key
+        self._api_secret = api_secret
+
+    def mint(self, *, room: str, identity: str, now: datetime, expires_at: datetime) -> str:
+        claims = {
+            "iss": self._api_key,
+            "sub": identity,
+            "nbf": int(now.timestamp()),
+            "exp": int(expires_at.timestamp()),
+            "video": {"roomJoin": True, "room": room},
+        }
+        return jwt.encode(claims, self._api_secret, algorithm="HS256")
+
+
+class DevMinter:
+    server_url = DEV_SERVER_URL
+
+    def mint(self, *, room: str, identity: str, now: datetime, expires_at: datetime) -> str:
+        return f"dev-fake-token.{room}.{identity}"
+
+
+def make_minter(settings: Settings) -> TokenMinter:
+    if settings.livekit_url and settings.livekit_api_key and settings.livekit_api_secret:
+        return LiveKitMinter(settings.livekit_url, settings.livekit_api_key, settings.livekit_api_secret)
+    if settings.environment != "dev":  # config.py already refuses this; keep the guard next to the fake tokens
+        raise ValueError("the dev voice token minter is only for MEDX_ENVIRONMENT=dev")
+    return DevMinter()

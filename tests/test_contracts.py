@@ -862,3 +862,29 @@ def test_gateway_refuses_local_data_for_external_provider():
     )
     assert gateway_refusal(ProviderKind.OWN_MODEL, [local]) is None
     assert gateway_refusal(ProviderKind.EXTERNAL_MODEL, [items["it-vitals"]]) is None
+
+
+def test_contract_1_1_0_additions():
+    """1.1.0 adds file download and documents the SSE id / Last-Event-ID details. Nothing is removed."""
+    pytest.importorskip("fastapi")
+    from medx_contracts.api import build_app
+    from medx_contracts.common import CONTRACT_VERSION
+
+    assert CONTRACT_VERSION == "1.1.0"
+    spec = build_app().openapi()
+    assert spec["info"]["version"] == "1.1.0"
+    download = spec["paths"]["/patients/{patient_id}/files/{sha256}"]["get"]
+    assert {"200", "304", "404"} <= set(download["responses"])
+    assert list(download["responses"]["200"]["content"]) == ["application/octet-stream"]
+    sha = next(p for p in download["parameters"] if p["name"] == "sha256")
+    assert sha["schema"]["pattern"] == "^[0-9a-f]{64}$"
+    upload = spec["paths"]["/patients/{patient_id}/files"]["post"]["responses"]
+    assert {"201", "413", "415"} <= set(upload)
+    assert {"401", "429"} <= set(spec["paths"]["/auth/login"]["post"]["responses"])
+    assert "502" in download["responses"]
+    assert "501" in spec["paths"]["/graphs/{graph_id}/regenerate"]["post"]["responses"]
+    decision = spec["paths"]["/checkpoints/{checkpoint_id}/decision"]["post"]["responses"]["409"]["description"]
+    assert all(code in decision for code in ("already_decided", "not_waiting", "id_conflict"))
+    events = spec["paths"]["/events"]["get"]
+    names = {p["name"]: p["in"] for p in events["parameters"]}
+    assert names == {"patient_id": "query", "Last-Event-ID": "header"}

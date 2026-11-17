@@ -12,6 +12,7 @@ dependencies = [
     "asyncpg>=0.30",
     "alembic>=1.14",
     "boto3>=1.35",
+    "pyjwt>=2.10",
 ]
 
 [dependency-groups]
@@ -37,5 +38,9 @@ testpaths = ["tests"]
 line-length = 120
 extend-exclude = ["migrations"]
 
-[tool.ruff.lint.per-file-ignores]
-"src/medx_backend/api/*.py" = ["B008"]  # FastAPI Depends() defaults
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI declares dependencies (including our permission checks) and parameters as argument defaults.
+extend-immutable-calls = [
+    "fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.File",
+    "medx_backend.deps.require", "medx_backend.deps.require_scope",
+]

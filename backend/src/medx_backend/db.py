@@ -24,10 +24,23 @@ class Base(DeclarativeBase):
 
 
 def make_engine(settings: Settings) -> AsyncEngine:
+    """The app's engine. Statements on its connections time out after MEDX_DB_STATEMENT_TIMEOUT_MS.
+
+    Alembic and the /events LISTEN connection (medx_backend.live) make their own connections, so the
+    timeout doesn't cut a long migration or the listener. SQL parameters are left out of error
+    messages, because they can hold patient data and error messages can reach the logs.
+    """
     return create_async_engine(
         settings.database_url,
         pool_pre_ping=True,
-        connect_args={"timeout": settings.dependency_timeout},
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout=settings.db_pool_timeout,
+        hide_parameters=True,
+        connect_args={
+            "timeout": settings.dependency_timeout,
+            "server_settings": {"statement_timeout": str(settings.db_statement_timeout_ms)},
+        },
     )
 
 

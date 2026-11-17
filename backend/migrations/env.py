@@ -1,11 +1,12 @@
 import asyncio
 from logging.config import fileConfig
 
+from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from alembic import context
+from medx_backend import models  # noqa: F401  (registers the tables on Base.metadata)
 from medx_backend.config import get_settings
 from medx_backend.db import Base
 
@@ -15,13 +16,16 @@ config = context.config
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
+# Keep loggers that already exist: the test suite migrates in the same process as the app.
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-# The URL comes from MEDX_DATABASE_URL (same setting the app uses), not alembic.ini.
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+# The URL comes from MEDX_DATABASE_URL (same setting the app uses), unless the caller set one
+# (the test suite migrates its own database this way).
+if not config.get_main_option("sqlalchemy.url"):
+    # ConfigParser treats % as interpolation, and a URL-encoded password can contain it.
+    config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
 
-# Import model modules here as they are added (S1-R58) so autogenerate sees their tables.
 target_metadata = Base.metadata
 
 

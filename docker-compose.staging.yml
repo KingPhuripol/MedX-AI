@@ -1,0 +1,43 @@
+# MedX staging on one machine (S1-R57). Layered over docker-compose.yml:
+#
+#   docker compose -p medx-staging -f docker-compose.yml -f docker-compose.staging.yml up -d --build --wait
+#
+# Differences from dev: MEDX_ENVIRONMENT=staging, JSON logs, the image's own code (no source
+# mounts, no --reload), no demo seed, restart policies, and every secret must come from the
+# environment or an env file; compose refuses to start without them. See docs/staging.md.
+# Synthetic data only until the checklist in docs/security.md is done.
+name: medx-staging
+
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    ports: !reset []
+    restart: unless-stopped
+
+  s3:
+    environment:
+      AWS_SECRET_ACCESS_KEY: ${MEDX_S3_SECRET_KEY:?set MEDX_S3_SECRET_KEY}
+    ports: !reset []
+    restart: unless-stopped
+
+  backend:
+    environment: !override
+      MEDX_ENVIRONMENT: staging
+      MEDX_LOG_FORMAT: json
+      MEDX_LOG_LEVEL: ${MEDX_LOG_LEVEL:-INFO}
+      MEDX_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-medx}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-medx}
+      MEDX_S3_ENDPOINT_URL: http://s3:8333
+      MEDX_S3_ACCESS_KEY: ${MEDX_S3_ACCESS_KEY:-medx}
+      MEDX_S3_SECRET_KEY: ${MEDX_S3_SECRET_KEY:?set MEDX_S3_SECRET_KEY}
+      MEDX_S3_BUCKET: ${MEDX_S3_BUCKET:-medx-files}
+      MEDX_JWT_SECRET: ${MEDX_JWT_SECRET:?set MEDX_JWT_SECRET (32+ characters)}
+      MEDX_LIVEKIT_URL: ${MEDX_LIVEKIT_URL:?set MEDX_LIVEKIT_URL}
+      MEDX_LIVEKIT_API_KEY: ${MEDX_LIVEKIT_API_KEY:?set MEDX_LIVEKIT_API_KEY}
+      MEDX_LIVEKIT_API_SECRET: ${MEDX_LIVEKIT_API_SECRET:?set MEDX_LIVEKIT_API_SECRET}
+      MEDX_CORS_ORIGINS: ${MEDX_CORS_ORIGINS:-["http://localhost:3000"]}
+      MEDX_DOCS_ENABLED: ${MEDX_DOCS_ENABLED:-false}
+    # Migrate, then serve. No demo seed (it refuses outside dev anyway) and no --reload.
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn medx_backend.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=${MEDX_FORWARDED_ALLOW_IPS:-127.0.0.1}"]
+    volumes: !reset []
+    restart: unless-stopped

@@ -7,11 +7,12 @@ Read this before changing anything. It describes how the team works **now** (13 
 MedX is the KMUTT senior project: the **Case Graph** framework (a typed, per-patient graph of nodes with swappable Providers) and the **AI Clinical Front Door** demo (Voice Agent, care suggestion, Pharma Agent, Clinical Dashboard).
 
 Right now the repo holds:
-- the **shared contract** (`src/medx_contracts`, v1.0.0, frozen 12 Nov 2026);
-- the **backend skeleton** (`backend/`, FastAPI + Postgres + S3 storage, no tables yet);
+- the **shared contract** (`src/medx_contracts`, v1.1.0; v1.0.0 was frozen 12 Nov 2026 and 1.1.0 only adds to it);
+- the **backend** (`backend/`, FastAPI + Postgres + S3 storage): login, patients, data items, file upload and download, graphs, checkpoint decisions and live events (SSE). Compiling and running graphs is not wired in yet; the Compiler plugs in at `compile_trigger.py`, and the Executor writes events with `events.py`. Every role and scope rule is in `backend/src/medx_backend/permissions.py`; change rules there, not in the endpoints. Machine callers use service accounts made with `python -m medx_backend.admin`, never staff logins;
+- the **Model Gateway PoC** (`gateway/`): routes model calls to the team's vLLM endpoints (Qwen3.5-9B, Gemma-4-12B), refuses `local_only` data to external providers and logs every call. The Gateway tasks (S1-R70 to R72) are Nui's; this is a starting point for them;
 - `docker-compose.yml`, which runs the backend and its dependencies.
 
-The other parts arrive in the folders listed in [docs/decisions/stack.md](docs/decisions/stack.md) section 3: `graph/`, `gateway/`, `frontend/`, `voice/` and `training/`.
+The other parts arrive in the folders listed in [docs/decisions/stack.md](docs/decisions/stack.md) section 3: `graph/`, `frontend/`, `voice/` and `training/`.
 
 ## Where the truth lives
 
@@ -22,6 +23,7 @@ The other parts arrive in the folders listed in [docs/decisions/stack.md](docs/d
 | Gaps the proposal leaves | [DESIGN.md](DESIGN.md), decisions C1–C12 |
 | Libraries and runtime | [docs/decisions/stack.md](docs/decisions/stack.md) |
 | Other decisions | `docs/decisions/` (R19 base model, R32 ASR/TTS) |
+| How to call the API, and what maps to what | [docs/api/](docs/api/README.md) |
 | Tasks, owners, dates | The Notion "Tasks" database (see below), not `MedX_AI_Sched/*.csv` |
 
 If the code and the proposal disagree, ask before picking one. Don't silently follow either.
@@ -37,7 +39,7 @@ If the code and the proposal disagree, ask before picking one. Don't silently fo
 
 ## The contract
 
-- It is frozen at **v1.0.0**:
+- It is frozen at **v1.0.0**, now **v1.1.0** after additions:
   - Adding an optional field, type or endpoint is a minor version (1.1.0).
   - Renaming or removing anything, or making a field required, is a major version (2.0.0) and needs the team to agree first.
 - Every change does all of these:
@@ -60,8 +62,10 @@ Backend and dev environment:
 
 ```bash
 docker compose up --build                    # Postgres, SeaweedFS, backend on http://localhost:8000
-cd backend && uv run pytest -q               # backend tests, no Docker needed
+cd backend && uv run pytest -q               # backend tests; DB tests skip unless `docker compose up -d --wait postgres s3`
 cd backend && uv run alembic revision --autogenerate -m "..."   # new migration, with compose running
+cd gateway && uv run pytest -q               # gateway tests, no network
+cd gateway && uv run python -m medx_gateway.demo   # T1 department suggestion through both live models (needs .env)
 ```
 
 Every service reads its settings from `MEDX_*` environment variables (`backend/src/medx_backend/config.py`). Copy `.env.example` to `.env` to change them.
@@ -69,6 +73,7 @@ Every service reads its settings from `MEDX_*` environment variables (`backend/s
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every PR:
 - the contract checks above, failing if `schemas/` doesn't match the code;
 - backend lint and tests;
+- gateway lint and tests;
 - a backend Docker image build.
 
 ## Git

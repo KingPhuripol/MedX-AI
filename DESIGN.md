@@ -175,4 +175,4 @@ These belong to other parts of the project and do not change the contract shape:
 - Red-flag rule content (proposal D8, D16).
 - MIMIC-CXR availability time (proposal D5).
 - How CT appears in the demo (proposal D17).
-- Auth design (R61). `/auth/login` and `/me` are placeholders.
+- Auth design (R61). It is in the backend (`backend/src/medx_backend/permissions.py`): staff log in with a JWT, machine callers use service tokens. The contract only fixes `/auth/login` and `/me`.
