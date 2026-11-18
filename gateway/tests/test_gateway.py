@@ -5,10 +5,10 @@ import json
 
 import httpx
 import pytest
-from conftest import OWN, FakeServer, completion
+from conftest import OWN, OWN_REV, FakeServer, completion
 from medx_contracts.common import DataPolicy, stable_hash
 
-from medx_gateway.calllog import CallLog, CallStatus, text_hash
+from medx_gateway.calllog import CallAttempt, CallOutcome, CallStatus, JsonlCallSink, new_call_id, now, text_hash
 from medx_gateway.errors import GatewayError, GatewayTimeout, InvalidOutputError, ProviderCallError
 
 MSG = [{"role": "user", "content": "Say hello!"}]
@@ -46,28 +46,38 @@ def test_request_shape_headers_and_log(make_gateway):
     assert rec.prompt_sha256 == stable_hash(MSG)
     assert rec.response_sha256 == text_hash("Hello!")
     assert rec.usage.total_tokens == 15 and rec.latency_ms >= 0 and rec.finish_reason == "stop"
-    assert rec.prompt_text is None and rec.response_text is None  # hashes only by default
+    assert rec.revision == OWN_REV and rec.adapter == "vllm" and rec.egress and rec.prompt_revision == "x"
+    assert rec.error_code is None and rec.cost_usd is None and rec.finished_at >= rec.started_at
 
 
-def test_log_prompts_flag_stores_text(make_gateway):
-    gw = make_gateway(FakeServer(["Hello!"]), log_prompts=True)
-    r = asyncio.run(gw.chat(OWN, MSG, data_policy=OPEN))
-    rec = gw.call_log.get(r.call_id)
-    assert rec.prompt_text == MSG and rec.response_text == "Hello!"
+def test_log_never_holds_prompt_or_reply_text(make_gateway):
+    """The PoC's MEDX_GATEWAY_LOG_PROMPTS is gone: records hold hashes only."""
+    gw = make_gateway(FakeServer(["Hello there, friend!"]))
+    asyncio.run(gw.chat(OWN, MSG, data_policy=OPEN))
+    text = gw.call_log.path.read_text()
+    assert "Say hello!" not in text and "Hello there" not in text and "sk-test-not-real" not in text
 
 
 def test_call_log_is_append_only_jsonl(tmp_path):
-    log = CallLog(tmp_path / "sub" / "calls.jsonl")
+    log = JsonlCallSink(tmp_path / "sub" / "calls.jsonl")
     assert log.read() == []
-    gw_records = []
-    from medx_gateway.calllog import CallRecord, new_call_id, now
+    ids = []
 
-    for i in range(3):
-        rec = CallRecord(call_id=new_call_id(), time=now(), provider_name="p", provider_kind="own_model", model="m",
-                         data_policy=None, prompt_sha256="0" * 64, status=CallStatus.OK, attempt=i + 1)
-        gw_records.append(log.append(rec))
-    lines = (tmp_path / "sub" / "calls.jsonl").read_text().splitlines()
-    assert len(lines) == 3 and [json.loads(x)["call_id"] for x in lines] == gw_records
+    async def run():
+        for i in range(3):
+            a = CallAttempt(call_id=new_call_id(), started_at=now(), provider_name="p", provider_kind="own_model",
+                            adapter="vllm", model="m", revision="r", attempt=i + 1)
+            await log.start(a)
+            ids.append(a.call_id)
+        await log.finish(ids[0], CallOutcome(status=CallStatus.OK, finished_at=now()))
+
+    asyncio.run(run())
+    lines = [json.loads(x) for x in (tmp_path / "sub" / "calls.jsonl").read_text().splitlines()]
+    assert [x["event"] for x in lines] == ["start"] * 3 + ["finish"]
+    records = log.read()
+    assert [r.call_id for r in records] == ids
+    assert records[0].status is CallStatus.OK
+    assert records[1].status is None and records[2].status is None  # started, outcome unknown
 
 
 def test_structured_sends_json_schema_and_validates(make_gateway):

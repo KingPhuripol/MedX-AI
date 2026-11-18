@@ -5,6 +5,8 @@ description = "MedX Backend API: patients, data items, graph runs and confirmati
 requires-python = ">=3.12"
 dependencies = [
     "medx-contracts[api]",
+    "medx-graph",
+    "medx-gateway",
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
     "pydantic-settings>=2.6",
@@ -13,16 +15,21 @@ dependencies = [
     "alembic>=1.14",
     "boto3>=1.35",
     "pyjwt>=2.10",
+    "httpx>=0.27",
 ]
 
 [dependency-groups]
 dev = [
     "httpx2>=2.16.2",
     "pytest>=8",
+    "medx-voice",
 ]
 
 [tool.uv.sources]
 medx-contracts = { path = "..", editable = true }
+medx-graph = { path = "../graph", editable = true }
+medx-gateway = { path = "../gateway", editable = true }
+medx-voice = { path = "../voice", editable = true }
 
 [build-system]
 requires = ["hatchling"]
@@ -43,4 +50,5 @@ extend-exclude = ["migrations"]
 extend-immutable-calls = [
     "fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.File",
     "medx_backend.deps.require", "medx_backend.deps.require_scope",
+    "medx_backend.deps.require_service",
 ]

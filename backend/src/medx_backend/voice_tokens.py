@@ -8,6 +8,10 @@ so tests can swap it, the same way as `app.state.compile_trigger`.
   MEDX_LIVEKIT_URL, MEDX_LIVEKIT_API_KEY and MEDX_LIVEKIT_API_SECRET are all set.
 - `DevMinter` returns an obviously fake token, for working without LiveKit. config.py refuses to
   start outside dev without the LiveKit settings, so it never runs there.
+
+Two kinds of grant (api/voice.py picks): the session creator's token, with the fixed identity
+`speaker-<session_id>`, may publish (the patient's microphone is on that device); every other staff
+reader gets a subscribe-only observer token with its own identity.
 """
 
 from datetime import datetime
@@ -24,8 +28,9 @@ class TokenMinter(Protocol):
     server_url: str
     """Where the browser connects, e.g. wss://medx.livekit.cloud."""
 
-    def mint(self, *, room: str, identity: str, now: datetime, expires_at: datetime) -> str:
-        """A token that lets `identity` join `room` from `now` until `expires_at`."""
+    def mint(self, *, room: str, identity: str, now: datetime, expires_at: datetime, publish: bool) -> str:
+        """A token that lets `identity` join `room` from `now` until `expires_at`; with `publish`, also
+        send audio and data, else only listen."""
         ...
 
 
@@ -35,13 +40,14 @@ class LiveKitMinter:
         self._api_key = api_key
         self._api_secret = api_secret
 
-    def mint(self, *, room: str, identity: str, now: datetime, expires_at: datetime) -> str:
+    def mint(self, *, room: str, identity: str, now: datetime, expires_at: datetime, publish: bool) -> str:
         claims = {
             "iss": self._api_key,
             "sub": identity,
             "nbf": int(now.timestamp()),
             "exp": int(expires_at.timestamp()),
-            "video": {"roomJoin": True, "room": room},
+            "video": {"roomJoin": True, "room": room, "canSubscribe": True, "canPublish": publish,
+                      "canPublishData": publish},
         }
         return jwt.encode(claims, self._api_secret, algorithm="HS256")
 
@@ -49,8 +55,8 @@ class LiveKitMinter:
 class DevMinter:
     server_url = DEV_SERVER_URL
 
-    def mint(self, *, room: str, identity: str, now: datetime, expires_at: datetime) -> str:
-        return f"dev-fake-token.{room}.{identity}"
+    def mint(self, *, room: str, identity: str, now: datetime, expires_at: datetime, publish: bool) -> str:
+        return f"dev-fake-token.{room}.{identity}.{'publish' if publish else 'subscribe'}"
 
 
 def make_minter(settings: Settings) -> TokenMinter:

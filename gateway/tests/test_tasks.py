@@ -4,16 +4,18 @@ import asyncio
 import json
 
 import pytest
-from conftest import OWN, FakeServer
+from conftest import OWN, OWN_REV, FakeServer
 from medx_contracts.common import TypeName
-from medx_contracts.model_io import AbstainResponse, DepartmentResponse, parse_response
+from medx_contracts.model_io import DepartmentResponse, parse_response
 from medx_contracts.nodes import NodeKind, ReasoningTask
 
 from medx_gateway.calllog import CallStatus
 from medx_gateway.errors import InvalidOutputError
 from medx_gateway.tasks import (
+    PROMPT_VERSION,
     build_messages,
     decoding_schema,
+    node_validator,
     run_node,
     run_t1_department,
     t1_department_context,
@@ -34,7 +36,7 @@ def test_prompt_shows_inputs_with_ids_and_schema():
 
 
 def test_decoding_schema_is_a_stricter_contract_schema():
-    s = decoding_schema(NodeKind.REASONING, ReasoningTask.DEPARTMENT, IDS)
+    s = decoding_schema(NodeKind.REASONING, ReasoningTask.DEPARTMENT, IDS, allow_abstain=True)
     dept, abstain = s["$defs"]["DepartmentResponse"], s["$defs"]["AbstainResponse"]
     assert dept["required"][0] == "status" and "cites" in dept["required"]
     assert abstain["required"][0] == "status" and "cites" not in abstain["properties"]
@@ -59,13 +61,42 @@ def test_t1_department_end_to_end(make_gateway):
     assert body["response_format"]["json_schema"]["name"] == "reasoning_department_response"
     assert body["response_format"]["json_schema"]["schema"] == decoding_schema(
         NodeKind.REASONING, ReasoningTask.DEPARTMENT, IDS)
+    assert rec.prompt_revision == PROMPT_VERSION and rec.graph_id == "g-demo-t1" and rec.node_id == "reasoning"
+    assert r.revision == OWN_REV and r.provider_name == OWN and r.prompt_revision == PROMPT_VERSION
+
+
+ABSTAIN = {"status": "abstain", "reason": "No complaint stated.", "missing_data": ["chief complaint"]}
+
+
+def test_decoding_schema_offers_abstain_unless_strict():
+    """R24 B3 / model_io behaviour 3: soft abstention is allowed; allow_abstain=False is the strict option."""
+    s = decoding_schema(NodeKind.REASONING, ReasoningTask.DEPARTMENT, IDS)
+    assert "AbstainResponse" in json.dumps(s)
+    strict = decoding_schema(NodeKind.REASONING, ReasoningTask.DEPARTMENT, IDS, allow_abstain=False)
+    assert "anyOf" not in strict and "AbstainResponse" not in json.dumps(strict)
+    assert strict["title"] == "DepartmentResponse" and strict["required"][0] == "status"
+    system = build_messages(NodeKind.REASONING, ReasoningTask.DEPARTMENT, t1_department_inputs())[0]["content"]
+    assert '"abstain"' in system
+    strict_system = build_messages(NodeKind.REASONING, ReasoningTask.DEPARTMENT, t1_department_inputs(),
+                                   allow_abstain=False)[0]["content"]
+    assert "AbstainResponse" not in strict_system and "do not abstain" in strict_system
 
 
 def test_model_abstention_is_stored(make_gateway):
-    reply = {"status": "abstain", "reason": "No complaint stated.", "missing_data": ["chief complaint"]}
-    r = asyncio.run(run_t1_department(make_gateway(FakeServer([json.dumps(reply)])), OWN))
-    assert isinstance(r.response, AbstainResponse)
+    """Soft abstention: the data arrived but doesn't support an answer. One call, stored as Abstention."""
+    gw = make_gateway(FakeServer([json.dumps(ABSTAIN)]))
+    r = asyncio.run(run_t1_department(gw, OWN))
+    assert r.abstained and not r.abstained_by_rule and len(r.call_ids) == 1
     assert [o.output_type for o in r.outputs] == [TypeName.ABSTENTION]
+    assert [x.status for x in gw.call_log.read()] == [CallStatus.OK]
+
+
+def test_strict_validator_rejects_model_abstention():
+    validate = node_validator(t1_department_context(OWN), t1_department_inputs(), allow_abstain=False)
+    response, problem = validate(json.dumps(ABSTAIN))
+    assert response is None and problem.code == "abstain_not_allowed"
+    response, problem = node_validator(t1_department_context(OWN), t1_department_inputs())(json.dumps(ABSTAIN))
+    assert problem is None and response.status == "abstain"
 
 
 @pytest.mark.parametrize("bad", [

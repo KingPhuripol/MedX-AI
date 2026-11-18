@@ -25,7 +25,7 @@ data: {"type":"checkpoint_decided","patient_id":"p-demo-001","graph_id":"g-demo-
 |---|---|---|---|---|
 | `item_added` | A new item is saved by `POST /patients/{patient_id}/items` (not a repost), or a checkpoint decision saves its `ConfirmedResult` | `item_id` | backend now | timeline; confirmations if it is a ConfirmedResult |
 | `checkpoint_decided` | A reviewer decides a checkpoint. Written right after the `item_added` of the ConfirmedResult, in the same transaction | `graph_id`, `node_id` (the checkpoint node), `item_id` (the ConfirmedResult) | backend now | `GET /checkpoints`, `GET /queue`, the graph |
-| `voice_session_updated` | A voice session is created or changes status: `extracting`, `completed`, `failed`, or `expired` (when a request notices `expires_at` has passed) | `session_id` | backend now | `GET /voice/sessions/{session_id}` |
+| `voice_session_updated` | A voice session is created or changes status: `extracting`, `completed`, `failed` (also `extracting_timeout`), or `expired` (from the runtime's sweep, or a request that notices first) | `session_id` | backend now | `GET /voice/sessions/{session_id}` |
 | `graph_compiled` | The Compiler saved a new graph version | `graph_id` | Compiler later (S1-R65), with `events.graph_compiled` | `GET /patients/{patient_id}/graphs`, the graph |
 | `node_updated` | A node run changed status (running, done, abstained, failed...) | `graph_id`, `node_id` | Executor later (S1-R66), with `events.node_updated` | `GET /graphs/{graph_id}` |
 | `checkpoint_waiting` | A Human Checkpoint is ready for its reviewer | `graph_id`, `node_id` | Executor later (S1-R66), with `events.checkpoint_waiting` | `GET /checkpoints`, `GET /queue` |
@@ -33,6 +33,7 @@ data: {"type":"checkpoint_decided","patient_id":"p-demo-001","graph_id":"g-demo-
 Notes:
 - Until the Compiler and Executor exist, only `item_added`, `checkpoint_decided` and `voice_session_updated` occur. The demo graph `g-demo-t1` is seeded without events.
 - Reading an active voice session mints a token but writes no event; only status changes do.
+- Experiment graphs (Regenerate / Ablation) write **no events**: no `graph_compiled`, `node_updated` or `checkpoint_waiting` for them, and no `item_added` or `checkpoint_decided` for a decision on their checkpoint. They are not live data, and the `Event` type has no field to mark them. Follow an experiment with `GET /graphs/{graph_id}`; the Regenerate and decision responses return its ids.
 - The Executor must call these helpers last, just before `commit()`, as `events.py` explains.
 
 ## Comments and stream control

@@ -137,7 +137,7 @@ def test_compile_trigger_runs_after_commit_for_new_items_only(client, db_rows):
 
     client.app.state.compile_trigger = trigger
     url = f"/patients/{PATIENT}/items"
-    assert client.post(url, json=vitals(), headers=nurse).json() == {"item_id": "it-v2", "graph_id": None}
+    assert client.post(url, json=vitals(), headers=nurse).json()["item_id"] == "it-v2"
     client.post(url, json=vitals(), headers=nurse)  # repost
     client.post(f"/checkpoints/{CP}/decision", json={"reviews": nurse_reviews(shown(client, nurse))}, headers=nurse)
     assert calls == [(PATIENT, "it-v2")]

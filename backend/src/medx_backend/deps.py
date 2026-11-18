@@ -2,8 +2,8 @@
 
 A bearer token is either a staff login token (a JWT) or a service token (starts with `mxs_`).
 Staff endpoints take `current_user` or `require(action)`. Endpoints for services take
-`require_scope(scope)`. An endpoint open to both takes `current_principal` and checks with
-`permissions.check`. The rules themselves are in medx_backend.permissions.
+`require_service(action)` or `require_scope(scope)`. An endpoint open to both takes `current_principal`
+and checks with `permissions.check`. The rules themselves are in medx_backend.permissions.
 """
 
 from collections.abc import Callable
@@ -72,6 +72,18 @@ def require(action: Action) -> Callable:
     async def check(user: models.User = Depends(current_user)) -> models.User:
         permissions.check(user, action)
         return user
+
+    return check
+
+
+def require_service(action: Action) -> Callable:
+    """A service account allowed to do `action` (its scope rule is in medx_backend.permissions)."""
+
+    async def check(principal: Principal = Depends(current_principal)) -> models.ServiceAccount:
+        if not isinstance(principal, models.ServiceAccount):
+            raise ApiError(403, "this endpoint is for services; staff tokens can't use it", "service_only")
+        permissions.check(principal, action)
+        return principal
 
     return check
 

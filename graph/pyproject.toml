@@ -1,0 +1,32 @@
+[project]
+name = "medx-graph"
+version = "0.1.0"
+description = "MedX Case Graph runtime: Compiler, Executor, Output Store interface, Regenerate and T1 node handlers (Sem1 R65-R69, R74)."
+requires-python = ">=3.12"
+dependencies = [
+    "medx-contracts",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[tool.uv.sources]
+medx-contracts = { path = "..", editable = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/medx_graph"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint.per-file-ignores]
+"src/medx_graph/__init__.py" = ["F401"]  # re-exports

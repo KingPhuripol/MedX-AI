@@ -15,7 +15,7 @@ from medx_backend.permissions import RULES, Action, Scope
 from medx_backend.security import JWT_AUDIENCE, JWT_ISSUER
 
 from .conftest import PASSWORD, login
-from .test_api import CP, recent, vitals
+from .test_api import CP, vitals
 from .test_routes_need_auth import ROUTES
 
 ITEMS = f"/patients/{PATIENT}/items"
@@ -100,22 +100,11 @@ def test_token_signed_with_another_secret_is_refused(client, settings):
 # ---------------------------------------------------------------- service accounts
 
 
-def test_voice_service_posts_clinical_text(client, voice, db_rows):
+def test_voice_items_only_come_through_a_session(client, voice, db_rows):
+    """A voice_agent ClinicalText is saved only by its session's finalize (tests/test_voice.py)."""
     r = client.post(ITEMS, json=voice_text(), headers=voice)
-    assert r.status_code == 201, r.text
-    assert client.post(ITEMS, json=voice_text(), headers=voice).status_code == 201  # a retry is a no-op
-
-    nurse = login(client, "nurse-demo")
-    saved = next(i for i in client.get(f"/patients/{PATIENT}/timeline", headers=nurse).json()
-                 if i["item_id"] == "it-voice-2")
-    assert recent(saved["available_at"]) and saved["data_policy"] == "external_allowed"
-
-    [row] = db_rows("SELECT author_id, author_service_id FROM data_items WHERE item_id = 'it-voice-2'")
-    [svc] = db_rows("SELECT service_id FROM service_accounts WHERE name = 'voice-test'")
-    assert row == {"author_id": None, "author_service_id": svc["service_id"]}
-    [entry] = db_rows("SELECT actor_id, detail FROM audit_log WHERE action = 'item_added'")
-    assert entry["actor_id"] == svc["service_id"]
-    assert '"actor_kind": "service"' in entry["detail"]
+    assert r.status_code == 422 and r.json()["code"] == "use_voice_finalize"
+    assert db_rows("SELECT 1 FROM data_items WHERE item_id = 'it-voice-2'") == []
 
 
 def test_voice_service_is_limited_to_voice_clinical_text(client, voice):
@@ -136,7 +125,9 @@ def test_service_token_never_passes_as_staff(client, voice):
 
 # Every route but posting items, which is open to services and checked by the item tests above, and
 # the Voice Agent's own route (tests/test_voice.py).
-SERVICE_ROUTES = {("POST", "/patients/{patient_id}/items"), ("POST", "/internal/voice/sessions/{session_id}/status")}
+SERVICE_ROUTES = {("POST", "/patients/{patient_id}/items"), ("GET", "/internal/voice/sessions/{session_id}")} | {
+    ("POST", f"/internal/voice/sessions/{{session_id}}/{step}") for step in ("claim", "status", "fail", "finalize")
+}
 STAFF_ROUTES = [r for r in ROUTES if r not in SERVICE_ROUTES]
 
 
@@ -170,12 +161,13 @@ def test_require_scope(client, voice, settings, capsys):
 
 
 def test_deactivated_or_unknown_service_is_locked_out(client, voice, settings, capsys):
-    assert client.post(ITEMS, json=voice_text(), headers=voice).status_code == 201
+    url = "/internal/voice/sessions/vs-nope"
+    assert client.get(url, headers=voice).status_code == 404
     assert cli(capsys, settings, "deactivate-service", "--name", "voice-test")[0] == 0
-    r = client.post(ITEMS, json=voice_text("it-voice-3"), headers=voice)
+    r = client.get(url, headers=voice)
     assert r.status_code == 401 and r.json()["code"] == "unauthorized"
     fake = {"Authorization": "Bearer mxs_" + "a" * 43}
-    assert client.post(ITEMS, json=voice_text("it-voice-4"), headers=fake).status_code == 401
+    assert client.get(url, headers=fake).status_code == 401
 
 
 # ---------------------------------------------------------------- the admin CLI

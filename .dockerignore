@@ -4,6 +4,8 @@
 **/.pytest_cache
 **/.ruff_cache
 **/node_modules
+# The Gateway's local JSONL call log (dev only; the backend logs to Postgres)
+gateway/var/
 
 # Never ship data or secrets in an image (same rules as .gitignore)
 data/
@@ -16,6 +18,9 @@ datasets/
 **/*.csv.gz
 **/*mimic*/
 **/*MIMIC*/
-.env
-.env.*
+# Every .env file at any depth (.env, .env.local, .env.example, voice/.env ...). Images get settings from the
+# environment at run time, never from a baked-in file.
+.env*
+**/.env*
+**/*.env
 **/*.pem

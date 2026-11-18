@@ -1,4 +1,4 @@
-# Backend image. Build from the repo root, because the contract (../) is a dependency:
+# Backend image. Build from the repo root, because the contract, graph/ and gateway/ are dependencies:
 #   docker build -f backend/Dockerfile .
 FROM ghcr.io/astral-sh/uv:0.11.26 AS uv
 
@@ -10,10 +10,18 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never \
     PYTHONUNBUFFERED=1
 
-# Same layout as the repo, so the path dependency `medx-contracts = { path = ".." }` resolves.
+# Same layout as the repo, so the path dependencies resolve: the contract (`..`), the Case Graph
+# runtime (`../graph`) and the Model Gateway (`../gateway`).
 WORKDIR /app/backend
 COPY pyproject.toml README.md /app/
 COPY src /app/src
+COPY graph/pyproject.toml /app/graph/
+COPY graph/src /app/graph/src
+COPY gateway/pyproject.toml /app/gateway/
+COPY gateway/src /app/gateway/src
+# The Voice Agent worker (`../voice`) is only a dev dependency (tests/test_voice_worker_contract.py) and is
+# not installed here, but `uv sync --locked` still reads its metadata, so its pyproject.toml must be present.
+COPY voice/pyproject.toml /app/voice/
 
 # Dependencies first, so editing backend code doesn't reinstall them.
 COPY backend/pyproject.toml backend/uv.lock /app/backend/

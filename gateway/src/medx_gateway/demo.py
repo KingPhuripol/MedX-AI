@@ -23,7 +23,7 @@ def _print_result(name: str, model: str | None, r: NodeResult | BaseException) -
     print(f"== {name} ({model})")
     if isinstance(r, GatewayError):
         print(f"   FAILED: {type(r).__name__}: {r}")
-        print(f"   call ids: {r.call_ids}")
+        print(f"   call ids: {r.call_ids}  code: {r.code}")
         return
     if isinstance(r, BaseException):
         print(f"   FAILED: {type(r).__name__}: {r}")
@@ -45,7 +45,7 @@ async def main() -> int:
     gateway = Gateway.from_settings(settings)
     names = [n for n in gateway.registry.names() if gateway.registry.get(n).kind is ProviderKind.OWN_MODEL]
     if not names:
-        print("No own-model Provider configured. Set MEDX_GATEWAY_QWEN_* / MEDX_GATEWAY_GEMMA_* (see README).")
+        print("No own-model Provider configured. Set MEDX_GATEWAY_QWEN_* / MEDX_GATEWAY_GEMMA_* incl. *_REVISION (see README).")
         return 1
     print(f"T1 department suggestion, demo patient p-demo-001 (synthetic). Call log: {settings.call_log_path}\n")
     try:

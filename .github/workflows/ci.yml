@@ -49,6 +49,23 @@ jobs:
         working-directory: .
         run: docker build -f backend/Dockerfile -t medx-backend:ci .
 
+  graph:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: graph
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: uv sync --locked
+      - name: Lint
+        run: uvx ruff check .
+      - name: Tests (no network, no DB)
+        run: uv run pytest -q
+
   gateway:
     runs-on: ubuntu-latest
     defaults:
@@ -65,3 +82,23 @@ jobs:
         run: uvx ruff check .
       - name: Tests (no network; the live test needs MEDX_GATEWAY_LIVE=1)
         run: uv run pytest -q
+
+  voice:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: voice
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install (base worker only; the asr extra with NeMo/torch is not installed)
+        run: uv sync --locked
+      - name: Lint
+        run: uvx ruff check .
+      - name: Tests (fakes only, no network, no LiveKit server, no Paxa, no model weights)
+        run: uv run pytest -q
+      - name: Docker image builds
+        working-directory: .
+        run: docker build -f voice/Dockerfile -t medx-voice:ci .

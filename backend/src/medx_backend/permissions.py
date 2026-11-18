@@ -28,9 +28,9 @@ class ServiceKind(StrEnum):
 
 class Scope(StrEnum):
     ITEMS_VOICE = "items:voice"
-    """Post voice_agent ClinicalText items (the intake conversation)."""
+    """Save voice_agent ClinicalText items (the intake conversation), only through a session's finalize."""
     VOICE_SESSIONS = "voice_sessions:write"
-    """Move voice sessions through their lifecycle and report usage (POST /internal/voice/sessions/{id}/status)."""
+    """Read, claim and run voice sessions through their lifecycle and report usage (/internal/voice/sessions/...)."""
     GRAPHS_WRITE = "graphs:write"
     """Write graphs, node runs and outputs. No endpoint yet (S1-R65)."""
 
@@ -63,6 +63,13 @@ class Action(StrEnum):
     """The audit log (GET /internal/audit)."""
     READ_VOICE_USAGE = "read_voice_usage"
     """The voice usage log and its totals (GET /internal/voice/usage)."""
+    READ_VOICE_WORK = "read_voice_work"
+    """The Voice Agent worker's token-free view of a session (GET /internal/voice/sessions/{id})."""
+    CLAIM_VOICE_SESSION = "claim_voice_session"
+    """Take the lease on an active session (POST /internal/voice/sessions/{id}/claim)."""
+    RUN_VOICE_SESSION = "run_voice_session"
+    """With the claim's generation: extracting, fail and finalize (POST /internal/voice/sessions/{id}/...).
+    Finalize also needs `add_item:voice_agent` for the ClinicalText it saves."""
 
 
 @dataclass(frozen=True)
@@ -89,6 +96,9 @@ RULES: dict[Action, Rule] = {
     Action.READ_EVENTS: Rule(ALL_STAFF),
     Action.READ_AUDIT: Rule(frozenset({StaffRole.ADMIN})),
     Action.READ_VOICE_USAGE: Rule(frozenset({StaffRole.ADMIN})),
+    Action.READ_VOICE_WORK: Rule(frozenset(), Scope.VOICE_SESSIONS),
+    Action.CLAIM_VOICE_SESSION: Rule(frozenset(), Scope.VOICE_SESSIONS),
+    Action.RUN_VOICE_SESSION: Rule(frozenset(), Scope.VOICE_SESSIONS),
 }
 
 VOICE_ITEM_TYPES = frozenset({TypeName.CLINICAL_TEXT})

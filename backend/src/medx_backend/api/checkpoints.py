@@ -52,10 +52,13 @@ async def decide(
 async def confirmations(
     patient_id: str, _: models.User = Depends(_reader), session: AsyncSession = Depends(get_session)
 ):
+    """Live decisions only. Decisions on experiment graphs (Regenerate / Ablation) are left out: they are
+    not live patient data. The decision request returns them."""
     await store.get_patient(session, patient_id)
     rows = await session.scalars(
         select(models.DataItem)
-        .where(models.DataItem.patient_id == patient_id, models.DataItem.data_type == TypeName.CONFIRMED_RESULT)
+        .where(models.DataItem.patient_id == patient_id, models.DataItem.data_type == TypeName.CONFIRMED_RESULT,
+               store.live_items())
         .order_by(models.DataItem.available_at, models.DataItem.item_id)
     )
     return [store.load_item(r) for r in rows]

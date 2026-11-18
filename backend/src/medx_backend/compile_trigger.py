@@ -1,19 +1,17 @@
-"""Where the Case Graph Compiler (S1-R65) will plug in. The Compiler itself is not built here.
+"""The wake-up hint after a data item is saved. The compile itself is a durable job.
 
-When a new data item is saved, POST /patients/{id}/items calls `app.state.compile_trigger` with
-`(patient_id, item_id)`, after the item and its `item_added` event are committed. Until the
-Compiler exists, the trigger is `no_compile`, which does nothing, and the response keeps
-`graph_id: null`.
+POST /patients/{id}/items saves a compile job (medx_backend.runtime.jobs) in the same transaction
+as the item, then, after the commit, calls `app.state.compile_trigger` with `(patient_id, item_id)`.
+With the runtime on, the trigger is `Runtime.trigger`, which only wakes the runner; otherwise it is
+`no_compile`. The trigger can't lose work: if it fails or is never called, the runtime's periodic
+scan still finds the job.
 
-To plug the Compiler in, set `app.state.compile_trigger` to anything that matches
-`CompileTrigger`. Rules for it:
-- It is called once per new item. A repost of the same item doesn't call it.
+Rules for a trigger:
+- It is called once per new item that starts a stage. A repost of the same item doesn't call it.
 - A ConfirmedResult from a checkpoint decision doesn't call it: a confirmation does not trigger
   recompilation by itself (DESIGN.md C4).
-- It should return quickly. Start the compile and run as asyncio tasks (docs/decisions/stack.md
-  section 2) and report progress with medx_backend.events (graph_compiled, node_updated,
-  checkpoint_waiting).
-- If it raises, the error is logged and the request still succeeds, because the item is saved.
+- It should return quickly.
+- If it raises, the error is logged and the request still succeeds, because the item and its job are saved.
 """
 
 import logging
@@ -27,7 +25,7 @@ class CompileTrigger(Protocol):
 
 
 async def no_compile(patient_id: str, item_id: str) -> None:
-    """The default until the Compiler exists: do nothing."""
+    """The trigger when this process runs no runtime: do nothing (a runtime elsewhere scans for the job)."""
 
 
 async def fire(trigger: CompileTrigger, patient_id: str, item_id: str) -> None:

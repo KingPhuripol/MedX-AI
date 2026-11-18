@@ -1,7 +1,7 @@
 [project]
 name = "medx-gateway"
-version = "0.1.0"
-description = "MedX Model Gateway proof of concept: provider registry, data-policy guard, call log, fixed model I/O (Sem1 R70-R72)."
+version = "0.2.0"
+description = "MedX Model Gateway: Provider registry and adapters, data-policy guard, call sink, fixed model I/O (Sem1 R70-R72)."
 requires-python = ">=3.12"
 dependencies = [
     "medx-contracts",

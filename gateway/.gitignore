@@ -1,4 +1,4 @@
-# Model-call log (R70). May hold prompt hashes and, with MEDX_GATEWAY_LOG_PROMPTS=1, prompt text.
+# Model-call log (R70), JSONL sink for local development. Holds ids and hashes, never prompt text.
 var/
 .venv/
 __pycache__/

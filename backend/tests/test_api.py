@@ -104,7 +104,7 @@ def test_live_item_gets_server_time_and_reposts_are_idempotent(client):
     nurse = login(client, "nurse-demo")
     r = client.post(f"/patients/{PATIENT}/items", json=vitals(), headers=nurse)
     assert r.status_code == 201
-    assert r.json() == {"item_id": "it-v2", "graph_id": None}
+    assert r.json()["item_id"] == "it-v2" and r.json()["graph_id"].startswith("g-")  # vitals start T1
     saved = next(i for i in client.get(f"/patients/{PATIENT}/timeline", headers=nurse).json() if i["item_id"] == "it-v2")
     assert recent(saved["available_at"])
 
@@ -215,7 +215,7 @@ def test_waiting_checkpoint_shows_results_and_alerts(client):
     assert client.get("/checkpoints", params={"patient_id": "p-other"}, headers=nurse).json() == []
 
 
-def test_decision_is_checked(client):
+def test_decision_is_checked(client, raw_db):
     nurse, doctor = login(client, "nurse-demo"), login(client, "doctor-demo")
     outputs = shown(client, nurse)
     url = f"/checkpoints/{CP}/decision"
@@ -231,9 +231,15 @@ def test_decision_is_checked(client):
     bad_edit = [*good[:2], {"output_id": "o-t1-dept", "decision": "edit", "edited_output": wrong_type}]
     assert client.post(url, json={"reviews": bad_edit}, headers=nurse).json()["code"] == "bad_edit"
 
-    reused = dict(outputs["o-t1-dept"], output_id="o-t1-text")
+    raw_db("INSERT INTO outputs (output_id, graph_id, node_id, output_type, data_policy, produced_at, origin, payload,"
+           " created_at) SELECT 'edit-taken', graph_id, node_id, output_type, data_policy, produced_at, 'staff_edit',"
+           " payload, created_at FROM outputs WHERE output_id = 'o-t1-dept'")
+    reused = dict(outputs["o-t1-dept"], output_id="taken")  # stored as edit-taken, which exists
     reuse = [*good[:2], {"output_id": "o-t1-dept", "decision": "edit", "edited_output": reused}]
     assert client.post(url, json={"reviews": reuse}, headers=nurse).status_code == 409
+    too_long = dict(outputs["o-t1-dept"], output_id="x" * 124)
+    long_edit = [*good[:2], {"output_id": "o-t1-dept", "decision": "edit", "edited_output": too_long}]
+    assert client.post(url, json={"reviews": long_edit}, headers=nurse).json()["code"] == "bad_edit"
 
     assert client.post("/checkpoints/g-demo-t1:reasoning/decision", json={"reviews": good}, headers=nurse).status_code == 404
     assert client.post("/checkpoints/nonsense/decision", json={"reviews": good}, headers=nurse).status_code == 404
@@ -255,7 +261,7 @@ def test_nurse_decision_is_saved_as_patient_data(client):
     assert decisions == {
         "o-t1-alerts": ("confirm", "o-t1-alerts"),
         "o-t1-summary": ("confirm", "o-t1-summary"),
-        "o-t1-dept": ("edit", "o-t1-dept-edit"),
+        "o-t1-dept": ("edit", "edit-o-t1-dept-edit"),  # edits live in their own id namespace
     }
     edit = next(rv["final_output"] for rv in cr["reviews"] if rv["decision"] == "edit")
     assert edit["department"] == "emergency" and recent(edit["produced_at"])
@@ -271,7 +277,7 @@ def test_nurse_decision_is_saved_as_patient_data(client):
 
     graph = client.get("/graphs/g-demo-t1", headers=doctor).json()
     assert graph["status"] == "completed"
-    assert "o-t1-dept-edit" not in [o["output_id"] for o in graph["outputs"]]
+    assert "edit-o-t1-dept-edit" not in [o["output_id"] for o in graph["outputs"]]
     assert {n["node_id"]: n["status"] for n in graph["node_runs"]}["nurse_check"] == "done"
 
     # The patient moves on to the doctor.
@@ -305,10 +311,15 @@ def test_graph_detail_and_snapshot(client):
     assert client.get("/graphs/g-missing", headers=nurse).status_code == 404
 
 
-def test_regenerate_answers_501_until_the_compiler_exists(client):
+def test_regenerate_refuses_what_it_cannot_build(client):
+    """The positive path is in test_runtime. The seeded demo graph follows Figure 3.2 (read_text -> red_flag),
+    not the Compiler's template, so it can't be regenerated; 404 for a missing graph."""
     nurse = login(client, "nurse-demo")
     regen = {"remove_node_ids": ["read_vitals"]}
-    assert client.post("/graphs/g-demo-t1/regenerate", json=regen, headers=nurse).json()["code"] == "not_implemented"
+    r = client.post("/graphs/g-demo-t1/regenerate", json=regen, headers=nurse)
+    assert r.status_code == 422 and r.json()["code"] == "regenerate_invalid"
+    assert "supported template" in r.json()["detail"]
+    assert client.post("/graphs/g-missing/regenerate", json=regen, headers=nurse).status_code == 404
 
 
 # ---------------------------------------------------------------- storage rules

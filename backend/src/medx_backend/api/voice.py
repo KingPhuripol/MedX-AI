@@ -1,71 +1,127 @@
 """Voice sessions (DESIGN.md C7, S1-R33) and their usage log (S2-R46).
 
-Staff endpoints, in the contract:
+Staff endpoints, in the contract (their response, `VoiceSession`, is unchanged):
 - POST /voice/sessions starts a session and returns its join token;
 - GET /voice/sessions?patient_id= and GET /voice/sessions/{id} find it again, e.g. after a reload.
 
-Internal endpoints, left out of the contract and the OpenAPI document:
-- POST /internal/voice/sessions/{id}/status: the Voice Agent worker (scope voice_sessions:write) moves
-  a session from active to extracting to completed, or to failed, and may report usage numbers;
+Internal endpoints for the Voice Agent worker, left out of the contract and the OpenAPI document
+(service scope voice_sessions:write; finalize also needs items:voice):
+- GET  /internal/voice/sessions/{id}: the session without a token (policy, room, speaker identity,
+  generation, deadlines), so the worker can refuse a stale dispatch;
+- POST /internal/voice/sessions/{id}/claim {worker_id} -> {generation}: the worker's lease;
+- POST /internal/voice/sessions/{id}/status {status, generation, error|code?, usage?}: active ->
+  extracting, or active/extracting -> failed;
+- POST /internal/voice/sessions/{id}/fail {generation, code}: -> failed (the same as status failed);
+- POST /internal/voice/sessions/{id}/finalize {generation, item, usage?}: from active or extracting,
+  saves the ClinicalText and completes the session in one transaction.
 - GET /internal/voice/usage: the usage log and its totals, for admins.
 
 Rules:
 - At most one active session per patient. A partial unique index enforces it.
-- A token is minted on every read of an active session and is valid until the session expires.
-  Each mint is a usage row. Tokens are never stored.
-- An active session past `expires_at` is marked expired the next time a request reads or touches
-  it, in that request's transaction. There is no background job.
+- **Stored data policy.** Each session has a `data_policy`, `local_only` unless the patient has the
+  internal `external_speech_ok` flag AND MEDX_VOICE_EXTERNAL_SPEECH is on AND the environment is dev
+  or staging (config.py refuses the setting anywhere else). The flag is not in the contract; only the
+  seed (its role-play patient) and `python -m medx_backend.admin allow-external-speech` set it. The
+  contract's `synthetic` label is not used: POST /patients puts it on every patient, de-identified
+  ones included. The worker reads the policy from the internal GET, never from the dispatch. The
+  ClinicalText saved by finalize may be stricter than the session, never less strict.
+- **Tokens.** A token is minted on every read of an active session, valid until the session
+  expires; each mint is a usage row; tokens are never stored. The session's creator gets the fixed
+  identity `speaker-<session_id>` with publish rights (the patient talks on that device). Every
+  other staff reader gets a subscribe-only observer token with its own identity.
+- **Dispatch.** Creation writes a `dispatch` row to `voice_outbox` in the same transaction as the
+  session. The runtime's voice loop (runtime/voice.py) sends it to LiveKit's server API at
+  MEDX_LIVEKIT_INTERNAL_URL (or MEDX_LIVEKIT_URL when unset) with metadata `{"session_id": ...}`
+  only. The browser's `server_url` is always MEDX_LIVEKIT_URL. Every final status (completed, failed, expired) writes a `delete_room`
+  row in its transaction, so the call ends even when no worker closes the room.
+- **Claim and generation.** The worker claims an active, unexpired session with its `worker_id`
+  and gets a `generation`; the session also keeps the claiming service account
+  (`worker_service_id`). The claim lasts for the rest of the session: the same worker_id from the
+  same service account gets the same generation again, anyone else gets 409 `already_claimed`.
+  Every later worker write (status, fail, finalize) must come from that service account and carry
+  the generation; otherwise 409 `stale_generation`.
+- **Finalize is the only way to complete**, from active or extracting. The ClinicalText is checked (this session's patient,
+  `source.kind` voice_agent with `source.record_id` = the session id, policy at least the session's),
+  saved under the patient's lock with its compile job and `item_added` event, and the session is
+  completed with its audit entry, usage row and event, all in one transaction. The generic item
+  endpoint refuses voice_agent items, and the status endpoint refuses `completed`, so a saved item
+  can't be left on a failed session. A replay with the same item id and the same content, ignoring
+  `available_at` and `event_time`, returns the committed result again (200).
+- **Deadlines.** An active session past `expires_at` becomes expired; entering `extracting` sets
+  `extracting_deadline` (MEDX_VOICE_EXTRACTING_SECONDS), after which the session becomes failed
+  with `extracting_timeout`. Both happen in the runtime's periodic sweep, and also when a request
+  reads or touches the session first, in that request's transaction. The worker's writes (claim,
+  status, fail, finalize) read the clock after they hold the session's lock (and finalize the
+  patient's), so a request that waited on a lock past a deadline is refused.
 - Every real status change writes an audit entry, a usage row and a `voice_session_updated` event
   in the same transaction. Creation writes the audit entry and the event, and its usage row is the
   `minted` one for the first token.
-- Expiry here is only the database status and the token's `exp`. LiveKit checks `exp` when a
-  participant joins, not during the call, so the Voice Agent worker must close the room itself at
-  `expires_at` (S1-R33). Otherwise a call can go on after the backend has allowed a new session.
 """
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Query, Request
-from medx_contracts import TypeName
-from medx_contracts.api import VoiceSession, VoiceSessionRequest, VoiceSessionStatus
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from medx_contracts import DataPolicy, NewDataItem, SourceKind, TypeName
+from medx_contracts.api import VoiceMode, VoiceSession, VoiceSessionRequest, VoiceSessionStatus
+from medx_contracts.common import stable_hash
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 from sqlalchemy import distinct, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import events, models, store
+from .. import events, models, permissions, store
+from .. import voice_lifecycle as lifecycle
+from ..compile_trigger import fire
+from ..config import EXTERNAL_SPEECH_ENVIRONMENTS
 from ..db import get_session
-from ..deps import require, require_scope
+from ..deps import require, require_service
 from ..errors import ApiError, not_found, responses
-from ..permissions import Action, Principal, Scope
+from ..permissions import Action
+from ..runtime import jobs
 from ..voice_tokens import TokenMinter
 
 router = APIRouter()
 
 Status = VoiceSessionStatus
-FINAL = {Status.COMPLETED, Status.FAILED, Status.EXPIRED}
+FINAL = lifecycle.FINAL
 ALLOWED_FROM = {
     Status.EXTRACTING: {Status.ACTIVE},
-    Status.COMPLETED: {Status.EXTRACTING},
     Status.FAILED: {Status.ACTIVE, Status.EXTRACTING},
 }
-"""The changes the worker may make: target status -> the statuses it may come from."""
+"""The changes the status endpoint allows: target status -> the statuses it may come from.
+`completed` is only reached through finalize."""
+FINALIZE_FROM = {Status.ACTIVE, Status.EXTRACTING}
+"""Finalize may skip `extracting` (a worker that extracts while still in the room)."""
+USAGE_EVENTS = ("minted", "extracting", "completed", "failed", "expired")
 
 MAX_LANGUAGE = 32
+STRICTNESS = {DataPolicy.EXTERNAL_ALLOWED: 0, DataPolicy.LOCAL_ONLY: 1}
 
 _voice = require(Action.USE_VOICE_SESSION)
-_worker = require_scope(Scope.VOICE_SESSIONS)
+room_name = lifecycle.room_name
 
 
-def clock() -> datetime:
-    """The current time. A dependency, so tests can move it with app.dependency_overrides."""
-    return store.now()
+Clock = Callable[[], datetime]
 
 
-def room_name(session_id: str) -> str:
-    return f"medx-voice-{session_id}"
+def clock() -> Clock:
+    """The clock the voice endpoints read. A dependency, so tests can replace it with
+    app.dependency_overrides. Worker writes read it after taking their locks, not at request start."""
+    return store.now
+
+
+def session_policy(patient: models.Patient, settings) -> DataPolicy:
+    """The stored policy of a new session: external_allowed only when all three conditions hold.
+
+    `external_speech_ok` is the internal per-patient flag (seed role-play patients and the admin CLI);
+    the contract's `synthetic` label is on every patient, so it is not used here."""
+    if (patient.external_speech_ok and settings.voice_external_speech
+            and settings.environment in EXTERNAL_SPEECH_ENVIRONMENTS):
+        return DataPolicy.EXTERNAL_ALLOWED
+    return DataPolicy.LOCAL_ONLY
 
 
 # ---------------------------------------------------------------- request and response bodies
@@ -73,6 +129,7 @@ def room_name(session_id: str) -> str:
 Seconds = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 Count = Annotated[int, Field(ge=0, le=10**12)]
 ModelName = Annotated[str, Field(min_length=1, max_length=128)]
+Generation = Annotated[int, Field(ge=1, le=2**31 - 1, description="From the claim.")]
 
 
 class UsageReport(BaseModel):
@@ -94,19 +151,74 @@ class StatusChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: Status
-    result_item_id: str | None = Field(default=None, max_length=128)
+    generation: Generation
     error: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)] | None = None
+    code: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,63}$", description="Same as `error`, for failed.")
     usage: UsageReport | None = None
 
     @model_validator(mode="after")
     def _fields(self) -> "StatusChange":
+        if self.code is not None:
+            if self.error is not None:
+                raise ValueError("send error or code, not both")
+            self.error, self.code = self.code, None
+        if self.status is Status.COMPLETED:
+            raise ValueError("complete a session with POST /internal/voice/sessions/{id}/finalize")
         if self.status not in ALLOWED_FROM:
             raise ValueError(f"the worker can set status to {', '.join(ALLOWED_FROM)}, not {self.status}")
-        if (self.status is Status.COMPLETED) != (self.result_item_id is not None):
-            raise ValueError("result_item_id is required for completed, and only for completed")
         if (self.status is Status.FAILED) != (self.error is not None):
             raise ValueError("error is required for failed, and only for failed")
         return self
+
+
+class Claim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    worker_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:@/-]+$")
+
+
+class Claimed(BaseModel):
+    generation: int
+
+
+class Fail(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    generation: Generation
+    code: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$", description="Why, as a short code; stored as `error`.")
+    usage: UsageReport | None = None
+
+
+class Finalize(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    generation: Generation
+    item: NewDataItem = Field(description="The intake ClinicalText: source voice_agent, record_id = the session id.")
+    usage: UsageReport | None = None
+
+
+class Finalized(BaseModel):
+    session_id: str
+    status: Status
+    item_id: str
+    result_item_id: str = Field(description="The same as item_id.")
+    graph_id: str | None = Field(description="The graph the item's compile job will make, as in ItemCreated.")
+
+
+class WorkerSession(BaseModel):
+    """What the worker may know about a session. Never a token."""
+
+    session_id: str
+    patient_id: str
+    status: Status
+    data_policy: DataPolicy
+    expires_at: datetime
+    room: str
+    speaker_identity: str
+    generation: int = Field(description="0 until claimed.")
+    extracting_deadline: datetime | None
+    language: str
+    mode: VoiceMode
 
 
 class UsageRow(BaseModel):
@@ -151,6 +263,12 @@ def _minter(request: Request) -> TokenMinter:
     return request.app.state.token_minter
 
 
+def _wake_voice_loop(request: Request) -> None:
+    loop = getattr(request.app.state, "voice_loop", None)
+    if loop is not None:
+        loop.wake()
+
+
 def _out(row: models.VoiceSessionRow, minter: TokenMinter, token: str | None = None) -> VoiceSession:
     return VoiceSession(
         session_id=row.session_id,
@@ -165,61 +283,20 @@ def _out(row: models.VoiceSessionRow, minter: TokenMinter, token: str | None = N
     )
 
 
-def _usage(
-    session: AsyncSession, row: models.VoiceSessionRow, event: str, at: datetime, actor: str | None,
-    report: UsageReport | None = None,
-) -> None:
-    numbers = report.model_dump() if report else {}
-    session.add(
-        models.VoiceUsage(at=at, session_id=row.session_id, patient_id=row.patient_id, event=event, actor=actor,
-                          **numbers)
-    )
-
-
-async def _change(
-    session: AsyncSession, row: models.VoiceSessionRow, status: Status, at: datetime,
-    actor: Principal | None, report: UsageReport | None = None,
-) -> None:
-    """One real status change, with its usage row, audit entry and event. The caller commits."""
-    row.status = str(status)
-    if status in FINAL:
-        row.ended_at = at
-    name = None if actor is None else actor.name if isinstance(actor, models.ServiceAccount) else actor.user_id
-    _usage(session, row, str(status), at, name, report)
-    store.audit(
-        session, actor_id=None if actor is None else store.actor_id(actor), action=f"voice_session_{status}",
-        patient_id=row.patient_id, target_id=row.session_id, **({} if actor is None else store.actor_detail(actor)),
-    )
-    await events.voice_session_updated(session, patient_id=row.patient_id, session_id=row.session_id)
-
-
-async def _lock(session: AsyncSession, session_id: str) -> models.VoiceSessionRow | None:
-    """The session row, locked until the transaction ends, so two requests can't change it at once."""
-    q = select(models.VoiceSessionRow).where(models.VoiceSessionRow.session_id == session_id).with_for_update()
-    return await session.scalar(q.execution_options(populate_existing=True))
-
-
-async def _expire_if_due(session: AsyncSession, row: models.VoiceSessionRow, now: datetime) -> bool:
-    """Mark an active session past expires_at as expired. True if this call changed it."""
-    if row.status != Status.ACTIVE or row.expires_at > now:
-        return False
-    row = await _lock(session, row.session_id)
-    if row.status != Status.ACTIVE:  # another request got there first
-        return False
-    await _change(session, row, Status.EXPIRED, now, actor=None)
-    return True
-
-
 async def _read(
     session: AsyncSession, request: Request, row: models.VoiceSessionRow, user: models.User, now: datetime
 ) -> VoiceSession:
-    """The session as staff see it. An active one gets a fresh token for this user. The caller commits."""
-    await _expire_if_due(session, row, now)
+    """The session as staff see it. An active one gets a fresh token for this user: the speaker grant
+    for its creator, an observer grant for anyone else. The caller commits."""
+    await lifecycle.close_if_due(session, row, now)
     minter = _minter(request)
     if row.status != Status.ACTIVE:
         return _out(row, minter)
-    token = minter.mint(room=room_name(row.session_id), identity=user.user_id, now=now, expires_at=row.expires_at)
-    _usage(session, row, "minted", now, user.user_id)
+    speaker = row.created_by == user.user_id
+    identity = row.speaker_identity if speaker else lifecycle.observer_identity(user.user_id)
+    token = minter.mint(room=room_name(row.session_id), identity=identity, now=now, expires_at=row.expires_at,
+                        publish=speaker)
+    lifecycle.usage(session, row, "minted", now, user.user_id)
     return _out(row, minter, token)
 
 
@@ -248,26 +325,30 @@ async def create_voice_session(
     request: Request,
     user: models.User = Depends(_voice),
     session: AsyncSession = Depends(get_session),
-    now: datetime = Depends(clock),
+    clock: Clock = Depends(clock),
 ):
     """Start a voice session and return its join token.
 
     If the patient already has an active session this is 409 `active_session_exists`, and the detail
     names that session, so a reloaded dashboard can pick it up."""
+    now = clock()
     if len(body.language) > MAX_LANGUAGE:
         raise ApiError(422, f"language: at most {MAX_LANGUAGE} characters", "validation_error")
-    await store.get_patient(session, body.patient_id)
+    patient = await store.get_patient(session, body.patient_id)
     current = await _active(session, body.patient_id)
     if current is not None:
-        await _expire_if_due(session, current, now)  # refreshes `current`, even if another request expired it
+        await lifecycle.close_if_due(session, current, now)  # refreshes `current`, even if another request did it
         if current.status == Status.ACTIVE:
             raise _already_active(body.patient_id, current.session_id)
 
-    ttl = timedelta(minutes=request.app.state.settings.voice_session_ttl_minutes)
+    settings = request.app.state.settings
+    session_id = f"vs-{uuid4().hex[:12]}"
     row = models.VoiceSessionRow(
-        session_id=f"vs-{uuid4().hex[:12]}", patient_id=body.patient_id, mode=str(body.mode),
+        session_id=session_id, patient_id=body.patient_id, mode=str(body.mode),
         language=body.language, status=str(Status.ACTIVE), created_by=user.user_id, created_at=now,
-        expires_at=now + ttl,
+        expires_at=now + timedelta(minutes=settings.voice_session_ttl_minutes),
+        data_policy=str(session_policy(patient, settings)), speaker_identity=lifecycle.speaker_identity(session_id),
+        generation=0,
     )
     try:
         session.add(row)
@@ -278,13 +359,15 @@ async def create_voice_session(
         if current is None:
             raise
         raise _already_active(body.patient_id, current.session_id) from e
+    await lifecycle.queue(session, row, lifecycle.DISPATCH, now)  # same transaction: the dispatch can't be lost
     store.audit(
         session, actor_id=user.user_id, action="voice_session_created", patient_id=row.patient_id,
-        target_id=row.session_id, mode=row.mode, language=row.language,
+        target_id=row.session_id, mode=row.mode, language=row.language, data_policy=row.data_policy,
     )
     out = await _read(session, request, row, user, now)
     await events.voice_session_updated(session, patient_id=row.patient_id, session_id=row.session_id)
     await session.commit()
+    _wake_voice_loop(request)
     return out
 
 
@@ -296,9 +379,10 @@ async def list_voice_sessions(
     patient_id: str = Query(),
     user: models.User = Depends(_voice),
     session: AsyncSession = Depends(get_session),
-    now: datetime = Depends(clock),
+    clock: Clock = Depends(clock),
 ):
     """A patient's voice sessions, newest first. Only an active one carries a token."""
+    now = clock()
     await store.get_patient(session, patient_id)
     q = (
         select(models.VoiceSessionRow)
@@ -307,6 +391,7 @@ async def list_voice_sessions(
     )
     out = [await _read(session, request, row, user, now) for row in (await session.scalars(q)).all()]
     await session.commit()
+    _wake_voice_loop(request)
     return out
 
 
@@ -316,12 +401,12 @@ async def get_voice_session(
     request: Request,
     user: models.User = Depends(_voice),
     session: AsyncSession = Depends(get_session),
-    now: datetime = Depends(clock),
+    clock: Clock = Depends(clock),
 ):
     row = await session.get(models.VoiceSessionRow, session_id)
     if row is None:
         raise not_found("voice session", session_id)
-    out = await _read(session, request, row, user, now)
+    out = await _read(session, request, row, user, clock())
     await session.commit()
     return out
 
@@ -329,18 +414,107 @@ async def get_voice_session(
 # ---------------------------------------------------------------- internal: the Voice Agent worker
 
 
-async def _check_result(session: AsyncSession, row: models.VoiceSessionRow, item_id: str) -> None:
-    """A completed session must point to a saved ClinicalText of the same patient (C7)."""
-    item = await session.get(models.DataItem, item_id)
-    if item is None:
-        problem = f"result item {item_id!r} not found; post the ClinicalText first"
-    elif item.patient_id != row.patient_id:
-        problem = f"result item {item_id!r} belongs to another patient"
-    elif item.data_type != TypeName.CLINICAL_TEXT:
-        problem = f"result item {item_id!r} is a {item.data_type}, not a ClinicalText"
-    else:
-        return
-    raise ApiError(422, problem, "bad_result_item")
+def _worker_view(row: models.VoiceSessionRow) -> WorkerSession:
+    return WorkerSession(
+        session_id=row.session_id, patient_id=row.patient_id, status=row.status, data_policy=row.data_policy,
+        expires_at=row.expires_at, room=room_name(row.session_id), speaker_identity=row.speaker_identity,
+        generation=row.generation, extracting_deadline=row.extracting_deadline, language=row.language,
+        mode=row.mode,
+    )
+
+
+async def _locked(session: AsyncSession, session_id: str, clock: Clock) -> tuple[models.VoiceSessionRow, datetime]:
+    """The session row, locked, and the time read once the lock is held (a request that waited on this
+    lock, or on the patient's, sees the time it got it). The session is closed first if its time is up;
+    that change is committed at once, and the row locked again, so it is kept even when the request
+    is then refused."""
+    row = await lifecycle.lock(session, session_id)
+    if row is None:
+        raise not_found("voice session", session_id)
+    now = clock()
+    if await lifecycle.close_if_due(session, row, now):
+        await session.commit()
+        row = await lifecycle.lock(session, session_id)
+    return row, now
+
+
+def _check_claim(row: models.VoiceSessionRow, generation: int, service: models.ServiceAccount) -> None:
+    """A worker write must come from the service account that claimed the session, with its generation."""
+    if row.generation == 0:
+        raise ApiError(409, f"session {row.session_id!r} is not claimed; claim it first", "stale_generation")
+    if row.worker_service_id != service.service_id:
+        raise ApiError(409, f"session {row.session_id!r} is claimed by another service account", "stale_generation")
+    if generation != row.generation:
+        raise ApiError(
+            409, f"generation {generation} is not the session's current claim ({row.generation})", "stale_generation"
+        )
+
+
+@router.get("/internal/voice/sessions/{session_id}", response_model=WorkerSession, include_in_schema=False)
+async def worker_get_session(
+    session_id: str,
+    service: models.ServiceAccount = Depends(require_service(Action.READ_VOICE_WORK)),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(clock),
+):
+    """The session as the worker sees it: no token. Closes it first if its time is up."""
+    row = await session.get(models.VoiceSessionRow, session_id)
+    if row is None:
+        raise not_found("voice session", session_id)
+    await lifecycle.close_if_due(session, row, clock())
+    await session.commit()
+    return _worker_view(row)
+
+
+@router.post("/internal/voice/sessions/{session_id}/claim", response_model=Claimed, include_in_schema=False)
+async def claim_session(
+    session_id: str,
+    body: Claim,
+    service: models.ServiceAccount = Depends(require_service(Action.CLAIM_VOICE_SESSION)),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(clock),
+):
+    """Take the lease on an active, unexpired session. The same worker_id from the same service account
+    gets the same generation again; anyone else gets 409 `already_claimed` while the session is active."""
+    row, now = await _locked(session, session_id, clock)
+    if row.status != Status.ACTIVE:
+        raise ApiError(409, f"session {session_id!r} is {row.status}; only an active session can be claimed",
+                       "session_not_active")
+    if row.worker_id is not None:
+        if row.worker_id != body.worker_id or row.worker_service_id != service.service_id:
+            raise ApiError(409, f"session {session_id!r} is claimed by another worker", "already_claimed")
+        return Claimed(generation=row.generation)
+    row.generation, row.worker_id, row.claimed_at = row.generation + 1, body.worker_id, now
+    row.worker_service_id = service.service_id
+    store.audit(session, actor_id=service.service_id, action="voice_session_claimed", patient_id=row.patient_id,
+                target_id=row.session_id, worker_id=body.worker_id, generation=row.generation,
+                **store.actor_detail(service))
+    await session.commit()
+    return Claimed(generation=row.generation)
+
+
+async def _worker_change(
+    session: AsyncSession, request: Request, row: models.VoiceSessionRow, status: Status, error: str | None,
+    report: UsageReport | None, service: models.ServiceAccount, now: datetime,
+) -> VoiceSession:
+    """extracting or failed, from the worker. A repeat of the current state is 200 with nothing new recorded."""
+    minter = _minter(request)
+    if row.status == status:
+        if row.error == error:
+            return _out(row, minter)
+        raise ApiError(409, f"session {row.session_id!r} is already {row.status}, with other details", "bad_transition")
+    if row.status not in ALLOWED_FROM[status]:
+        raise ApiError(409, f"session {row.session_id!r} is {row.status}; it can't become {status}", "bad_transition")
+    if status is Status.EXTRACTING:
+        seconds = request.app.state.settings.voice_extracting_seconds
+        row.extracting_deadline = now + timedelta(seconds=seconds)
+    if error is not None:
+        row.error = error
+    await lifecycle.change(session, row, status, now, service, report)
+    await session.commit()
+    if status in FINAL:
+        _wake_voice_loop(request)
+    return _out(row, minter)
 
 
 @router.post("/internal/voice/sessions/{session_id}/status", response_model=VoiceSession, include_in_schema=False)
@@ -348,34 +522,125 @@ async def change_status(
     session_id: str,
     body: StatusChange,
     request: Request,
-    service: models.ServiceAccount = Depends(_worker),
+    service: models.ServiceAccount = Depends(require_service(Action.RUN_VOICE_SESSION)),
     session: AsyncSession = Depends(get_session),
-    now: datetime = Depends(clock),
+    clock: Clock = Depends(clock),
 ):
-    """The worker moves a session along: active -> extracting -> completed, or active/extracting -> failed.
+    """The worker moves a session along: active -> extracting, or active/extracting -> failed.
 
     Sending the same change again returns 200 and records nothing new. Any other change is 409
-    `bad_transition`. Usage numbers sent with a change go into that change's usage row."""
-    row = await _lock(session, session_id)
-    if row is None:
+    `bad_transition`; a wrong generation, or another service account than the claimant, is 409
+    `stale_generation`. Usage numbers sent with a change go into that change's usage row."""
+    row, now = await _locked(session, session_id, clock)
+    _check_claim(row, body.generation, service)
+    return await _worker_change(session, request, row, body.status, body.error, body.usage, service, now)
+
+
+@router.post("/internal/voice/sessions/{session_id}/fail", response_model=VoiceSession, include_in_schema=False)
+async def fail_session(
+    session_id: str,
+    body: Fail,
+    request: Request,
+    service: models.ServiceAccount = Depends(require_service(Action.RUN_VOICE_SESSION)),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(clock),
+):
+    """active or extracting -> failed, with `code` as the session's error. A repeat is 200."""
+    row, now = await _locked(session, session_id, clock)
+    _check_claim(row, body.generation, service)
+    return await _worker_change(session, request, row, Status.FAILED, body.code, body.usage, service, now)
+
+
+def content_hash(item: Any) -> str:
+    """What makes two finalize bodies the same item: everything but `available_at` (the server sets it)
+    and `event_time`, so a worker that rebuilds the body with a new client time stamp still matches."""
+    payload = store.ITEM.dump_python(item, mode="json")
+    payload.pop("available_at", None)
+    payload.pop("event_time", None)
+    return stable_hash(payload)
+
+
+def _check_result_item(row: models.VoiceSessionRow, item: Any) -> None:
+    """The ClinicalText must be this session's: same patient, voice_agent source naming the session,
+    and a policy at least as strict as the session's."""
+    if item.patient_id != row.patient_id:
+        raise ApiError(422, f"item is for patient {item.patient_id!r}, but the session is for {row.patient_id!r}",
+                       "wrong_patient")
+    if item.data_type != TypeName.CLINICAL_TEXT:
+        raise ApiError(422, f"the session result must be a ClinicalText, not a {item.data_type}", "bad_result_item")
+    if item.source.kind is not SourceKind.VOICE_AGENT or item.source.record_id != row.session_id:
+        raise ApiError(422, f"item source must be voice_agent with record_id {row.session_id!r}", "wrong_session")
+    session_policy_ = DataPolicy(row.data_policy)
+    if STRICTNESS[DataPolicy(item.data_policy)] < STRICTNESS[session_policy_]:
+        raise ApiError(422, f"item data_policy {item.data_policy} is less strict than the session's "
+                       f"{session_policy_}", "policy_too_open")
+
+
+async def _finalized(session: AsyncSession, row: models.VoiceSessionRow) -> Finalized:
+    job = await jobs.job_for_item(session, row.result_item_id)
+    return Finalized(session_id=row.session_id, status=row.status, item_id=row.result_item_id,
+                     result_item_id=row.result_item_id, graph_id=job.graph_id if job else None)
+
+
+@router.post("/internal/voice/sessions/{session_id}/finalize", response_model=Finalized, include_in_schema=False)
+async def finalize_session(
+    session_id: str,
+    body: Finalize,
+    request: Request,
+    service: models.ServiceAccount = Depends(require_service(Action.RUN_VOICE_SESSION)),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(clock),
+):
+    """Save the session's ClinicalText and complete the session, in one transaction (200).
+
+    Under the patient's lock: the item is checked, saved with its compile job, audit entry and
+    `item_added` event, and the session moves active or extracting -> completed with its audit entry, usage
+    row, event and `delete_room`. A replay of the same item (same id and content, time stamps aside)
+    returns the committed result; a different item is 409."""
+    permissions.check_item(service, body.item)  # items:voice, and only a ClinicalText
+    found = await session.get(models.VoiceSessionRow, session_id)
+    if found is None:
         raise not_found("voice session", session_id)
-    if await _expire_if_due(session, row, now):
-        await session.commit()  # keep the expiry, even though the change below is refused
-    minter = _minter(request)
-    if row.status == body.status:
-        if (row.result_item_id, row.error) == (body.result_item_id, body.error):
-            return _out(row, minter)
-        raise ApiError(409, f"session {session_id!r} is already {row.status}, with other details", "bad_transition")
-    if row.status not in ALLOWED_FROM[body.status]:
-        raise ApiError(409, f"session {session_id!r} is {row.status}; it can't become {body.status}", "bad_transition")
-    if body.result_item_id is not None:
-        await _check_result(session, row, body.result_item_id)
-        row.result_item_id = body.result_item_id
-    if body.error is not None:
-        row.error = body.error
-    await _change(session, row, body.status, now, service, body.usage)
+    await store.lock_patient(session, found.patient_id)  # before the session row, as add_item_row does it
+    row, now = await _locked(session, session_id, clock)  # `now` is read with both locks held
+    _check_claim(row, body.generation, service)
+    _check_result_item(row, body.item)
+    digest = content_hash(body.item)
+
+    if row.status == Status.COMPLETED:
+        saved = await session.get(models.DataItem, row.result_item_id)
+        if row.result_item_id == body.item.item_id and saved is not None and saved.request_hash == digest:
+            return await _finalized(session, row)
+        raise ApiError(409, f"session {session_id!r} is already completed with a different item", "bad_transition")
+    if row.status not in FINALIZE_FROM:
+        raise ApiError(409, f"session {session_id!r} is {row.status}; only an active or extracting session can be "
+                       "finalized", "bad_transition")
+    if await session.get(models.DataItem, body.item.item_id) is not None:
+        raise ApiError(409, f"item_id {body.item.item_id!r} is already used by a different item", "id_conflict")
+
+    # A live source: the server sets available_at, stamped under the patient's lock like any item (so seq,
+    # available_at and commit order agree), and every contract rule is checked again.
+    stamp = store.now()
+    try:
+        item = store.ITEM.validate_python(store.ITEM.dump_python(body.item, mode="json") | {"available_at": stamp})
+    except ValidationError as e:
+        raise ApiError(422, f"item: {e.errors()[0]['msg']}", "validation_error") from None
+    item_row = await store.add_item_row(session, item, request_hash=digest, author_id=None,
+                                        author_service_id=service.service_id, created_at=stamp)
+    store.audit(session, actor_id=service.service_id, action="item_added", patient_id=row.patient_id,
+                target_id=item.item_id, data_type=str(item.data_type), session_id=row.session_id,
+                **store.actor_detail(service))
+    await session.flush()  # the item before the job and the session that point to it
+    job = jobs.enqueue(session, item, seq=item_row.seq, created_at=stamp)
+    await events.item_added(session, item)
+    row.result_item_id = item.item_id
+    await lifecycle.change(session, row, Status.COMPLETED, now, service, body.usage)
     await session.commit()
-    return _out(row, minter)
+    if job is not None:
+        await fire(request.app.state.compile_trigger, row.patient_id, item.item_id)  # only a wake-up hint
+    _wake_voice_loop(request)
+    return Finalized(session_id=row.session_id, status=row.status, item_id=item.item_id,
+                     result_item_id=item.item_id, graph_id=job.graph_id if job else None)
 
 
 # ---------------------------------------------------------------- internal: usage log
@@ -402,21 +667,20 @@ async def usage_log(
 
     rows = (await session.scalars(select(u).where(*where).order_by(u.id.desc()).limit(limit))).all()
     # All totals in one statement, so they agree with each other even while rows are being added.
-    kinds = [str(k) for k in ("minted", *ALLOWED_FROM, Status.EXPIRED)]
     n, sessions, audio, asr, tin, tout, tts, *per_event = (
         await session.execute(
             select(
                 func.count(), func.count(distinct(u.session_id)),
                 *(func.coalesce(func.sum(c), 0) for c in (u.audio_seconds, u.asr_seconds, u.llm_tokens_in,
                                                           u.llm_tokens_out, u.tts_characters)),
-                *(func.count().filter(u.event == k) for k in kinds),
+                *(func.count().filter(u.event == k) for k in USAGE_EVENTS),
             ).where(*where)
         )
     ).one()
     return UsageLog(
         rows=[UsageRow.model_validate(r) for r in rows],
         totals=UsageTotals(
-            rows=n, sessions=sessions, events=dict(zip(kinds, per_event, strict=True)),
+            rows=n, sessions=sessions, events=dict(zip(USAGE_EVENTS, per_event, strict=True)),
             audio_seconds=audio, asr_seconds=asr, llm_tokens_in=tin, llm_tokens_out=tout, tts_characters=tts,
         ),
     )

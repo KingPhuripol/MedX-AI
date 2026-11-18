@@ -8,7 +8,10 @@ MEDX_ENVIRONMENT is "dev", because the demo users share one known password.
 What it creates:
 - users nurse-demo, doctor-demo, pharmacist-demo, admin-demo (password: MEDX_DEMO_PASSWORD);
 - patient p-demo-001 with every item from medx_contracts.examples.demo_items(). The example CXR
-  points to a placeholder file, so the seed uploads a small generated image and uses its FileRef;
+  points to a placeholder file, so the seed uploads a small generated image and uses its FileRef.
+  It is a synthetic role-play patient, so the seed sets its internal `external_speech_ok` flag
+  (also on an existing p-demo-001 that lacks it): its voice sessions may use external speech
+  services when MEDX_VOICE_EXTERNAL_SPEECH is on;
 - the T1 graph g-demo-t1 with its Snapshot and node outputs, waiting at the nurse checkpoint.
 """
 
@@ -86,21 +89,29 @@ async def seed(sessionmaker: async_sessionmaker[AsyncSession], settings: Setting
                 created.append(f"user {user_id}")
         await session.flush()
 
-        if await session.get(models.Patient, PATIENT) is None:
+        patient = await session.get(models.Patient, PATIENT)
+        if patient is None:
             session.add(
                 models.Patient(
                     patient_id=PATIENT, display_name="Demo Patient (synthetic)", sex=str(Sex.UNKNOWN), age_years=58,
-                    encounter_id=ENCOUNTER, synthetic=True, created_at=now, created_by="admin-demo",
+                    encounter_id=ENCOUNTER, synthetic=True, external_speech_ok=True, created_at=now,
+                    created_by="admin-demo",
                 )
             )
             created.append(f"patient {PATIENT}")
             await session.flush()
+        elif not patient.external_speech_ok:  # seeded before the flag existed
+            patient.external_speech_ok = True
+            store.audit(session, actor_id=None, action="patient_external_speech_allowed", patient_id=PATIENT,
+                        target_id=PATIENT, via="seed")
+            created.append(f"external_speech_ok on patient {PATIENT}")
 
         for item in demo_items():
             if await session.get(models.DataItem, item.item_id) is None:
                 if item.data_type == TypeName.CXR_IMAGE:
                     item = item.model_copy(update={"file": await _demo_file(session, s3, settings, now)})
-                session.add(store.item_row(item, request_hash=stable_hash(item), author_id="admin-demo", created_at=now))
+                await store.add_item_row(session, item, request_hash=stable_hash(item), author_id="admin-demo",
+                                         created_at=now)
                 created.append(f"item {item.item_id}")
         await session.flush()
 
@@ -109,15 +120,7 @@ async def seed(sessionmaker: async_sessionmaker[AsyncSession], settings: Setting
             problems = check_graph(graph, snapshot)
             if problems:
                 raise RuntimeError(f"demo T1 graph is invalid: {problems}")
-            session.add(
-                models.Graph(
-                    graph_id=graph.graph_id, patient_id=graph.patient_id, encounter_id=graph.encounter_id,
-                    version=graph.version, parent_graph_id=graph.parent_graph_id, reason=str(graph.reason),
-                    status=GraphStatus.WAITING_CONFIRMATION, assessment_time=graph.assessment_time,
-                    snapshot_hash=graph.snapshot_hash, graph=graph.model_dump(mode="json"),
-                    snapshot=snapshot.model_dump(mode="json"), created_at=graph.created_at,
-                )
-            )
+            session.add(store.graph_row(graph, snapshot, status=GraphStatus.WAITING_CONFIRMATION))
             await session.flush()
             outputs = demo_t1_outputs()
             by_node: dict[str, list] = {}

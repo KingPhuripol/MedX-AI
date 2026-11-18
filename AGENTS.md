@@ -8,11 +8,13 @@ MedX is the KMUTT senior project: the **Case Graph** framework (a typed, per-pat
 
 Right now the repo holds:
 - the **shared contract** (`src/medx_contracts`, v1.1.0; v1.0.0 was frozen 12 Nov 2026 and 1.1.0 only adds to it);
-- the **backend** (`backend/`, FastAPI + Postgres + S3 storage): login, patients, data items, file upload and download, graphs, checkpoint decisions and live events (SSE). Compiling and running graphs is not wired in yet; the Compiler plugs in at `compile_trigger.py`, and the Executor writes events with `events.py`. Every role and scope rule is in `backend/src/medx_backend/permissions.py`; change rules there, not in the endpoints. Machine callers use service accounts made with `python -m medx_backend.admin`, never staff logins;
-- the **Model Gateway PoC** (`gateway/`): routes model calls to the team's vLLM endpoints (Qwen3.5-9B, Gemma-4-12B), refuses `local_only` data to external providers and logs every call. The Gateway tasks (S1-R70 to R72) are Nui's; this is a starting point for them;
-- `docker-compose.yml`, which runs the backend and its dependencies.
+- the **backend** (`backend/`, FastAPI + Postgres + S3 storage): login, patients, data items, file upload and download, graphs, checkpoint decisions and live events (SSE). It also runs the Case Graph runtime in-process (`backend/src/medx_backend/runtime/`): a saved item writes a compile job in the same transaction, and the runner compiles and executes it with `medx_graph` through the Gateway (Postgres call log, leases, recovery scan). Regenerate makes experiment graphs that stay out of the live queue. Every role and scope rule is in `backend/src/medx_backend/permissions.py`; change rules there, not in the endpoints. Machine callers use service accounts made with `python -m medx_backend.admin`, never staff logins;
+- the **Case Graph runtime** (`graph/`, `medx_graph`): the Compiler, Executor and node handlers, with no I/O of its own; the backend supplies the Postgres store and the Gateway port;
+- the **Model Gateway** (`gateway/`): routes model calls to the team's vLLM endpoints (Qwen3.5-9B, Gemma-4-12B) and a specialist CXR Provider, pins Provider revisions, sends `local_only` data only to allowlisted Providers and logs every call. The Gateway tasks (S1-R70 to R72) are Nui's and Wan's;
+- the **Voice Agent worker** (`voice/`, `medx_voice`): a LiveKit Agents worker that runs the intake conversation and saves the result through the backend's internal voice endpoints;
+- `docker-compose.yml`, which runs the backend and its dependencies (and LiveKit plus the voice worker under the `voice` profile).
 
-The other parts arrive in the folders listed in [docs/decisions/stack.md](docs/decisions/stack.md) section 3: `graph/`, `frontend/`, `voice/` and `training/`.
+The how and why of the runtime is in [docs/decisions/case-graph-runtime.md](docs/decisions/case-graph-runtime.md). The other parts arrive in the folders listed in [docs/decisions/stack.md](docs/decisions/stack.md) section 3: `frontend/` and `training/`.
 
 ## Where the truth lives
 
@@ -22,7 +24,7 @@ The other parts arrive in the folders listed in [docs/decisions/stack.md](docs/d
 | Data and node types, API, model I/O | This repo: `src/medx_contracts/` and the exported `schemas/` |
 | Gaps the proposal leaves | [DESIGN.md](DESIGN.md), decisions C1–C12 |
 | Libraries and runtime | [docs/decisions/stack.md](docs/decisions/stack.md) |
-| Other decisions | `docs/decisions/` (R19 base model, R32 ASR/TTS) |
+| Other decisions | `docs/decisions/` (R19 base model, R32 ASR/TTS, Case Graph runtime) |
 | How to call the API, and what maps to what | [docs/api/](docs/api/README.md) |
 | Tasks, owners, dates | The Notion "Tasks" database (see below), not `MedX_AI_Sched/*.csv` |
 
@@ -35,7 +37,7 @@ If the code and the proposal disagree, ask before picking one. Don't silently fo
 3. **Red-flag and the Human Checkpoint are mandatory** in every graph, and no model output can clear a red flag. `check_graph()` enforces this; don't weaken it.
 4. **The system supports staff; it doesn't decide.** Outputs are suggestions that a nurse, doctor or pharmacist confirms, edits or rejects. Results without expert review are called "System Evaluation".
 5. **On the GPU server, GPU 3 is off-limits.** Use only GPUs 0–2, and read `modelharbor-server/AGENTS.md` (in the shared project folder) before running anything there.
-6. **R&D work stays with its owners.** Wan and Nano own the model; Nui owns the Case Graph core (Compiler, Executor, Output Store, Replay). Don't assign R&D tasks to anyone else.
+6. **R&D work stays with its owners.** Wan and Nano own the model. Nui and Wan own the Case Graph core (Compiler, Executor, Output Store, Replay) and the Gateway; Wan took them over as co-owner on 18 Nov 2026. Don't assign R&D tasks to anyone else.
 
 ## The contract
 
@@ -65,6 +67,8 @@ docker compose up --build                    # Postgres, SeaweedFS, backend on h
 cd backend && uv run pytest -q               # backend tests; DB tests skip unless `docker compose up -d --wait postgres s3`
 cd backend && uv run alembic revision --autogenerate -m "..."   # new migration, with compose running
 cd gateway && uv run pytest -q               # gateway tests, no network
+cd graph && uv run pytest -q                 # Case Graph runtime tests, no network
+cd voice && uv run pytest -q                 # voice worker tests, fakes only
 cd gateway && uv run python -m medx_gateway.demo   # T1 department suggestion through both live models (needs .env)
 ```
 
@@ -73,8 +77,8 @@ Every service reads its settings from `MEDX_*` environment variables (`backend/s
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every PR:
 - the contract checks above, failing if `schemas/` doesn't match the code;
 - backend lint and tests;
-- gateway lint and tests;
-- a backend Docker image build.
+- gateway, graph and voice lint and tests;
+- backend and voice Docker image builds.
 
 ## Git
 

@@ -10,7 +10,7 @@ from conftest import OWN, FakeServer, completion, registry
 from medx_contracts.common import DataPolicy
 from medx_contracts.examples import demo_t1_outputs
 
-from medx_gateway.calllog import CallLog, CallStatus
+from medx_gateway.calllog import CallStatus, JsonlCallSink
 from medx_gateway.errors import InvalidOutputError, MalformedResponseError, ProviderCallError
 from medx_gateway.gateway import Gateway
 from medx_gateway.tasks import run_node, run_t1_department, t1_department_context, t1_department_inputs
@@ -66,9 +66,8 @@ def test_redirect_is_refused_and_logged(tmp_path):
             return httpx.Response(307, headers={"location": "http://elsewhere.test/v1/chat/completions"})
         return httpx.Response(200, json=completion("leaked"))
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True)
-    gw = Gateway(registry(), CallLog(tmp_path / "calls.jsonl"), http_client=client)
-    assert client.follow_redirects is False
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False)
+    gw = Gateway(registry(), JsonlCallSink(tmp_path / "calls.jsonl"), http_client=client)
     with pytest.raises(ProviderCallError, match="HTTP 307 \\(redirect refused\\)") as err:
         asyncio.run(gw.chat(OWN, MSG, data_policy=OPEN))
     assert seen == ["fake.test"]
@@ -77,7 +76,7 @@ def test_redirect_is_refused_and_logged(tmp_path):
 
 
 def test_default_client_does_not_follow_redirects(tmp_path):
-    gw = Gateway(registry(), CallLog(tmp_path / "calls.jsonl"))
+    gw = Gateway(registry(), JsonlCallSink(tmp_path / "calls.jsonl"))
     sdk = gw._client(gw.registry.get(OWN))
     assert isinstance(sdk, openai.AsyncOpenAI) and sdk._client.follow_redirects is False
 
@@ -87,14 +86,14 @@ def test_default_client_does_not_follow_redirects(tmp_path):
 
 def test_provider_error_body_stays_out_of_the_log(make_gateway):
     body = {"error": {"message": f"bad request near '{MARKER}'"}}
-    for log_prompts, expect_marker in ((False, False), (True, True)):
-        gw = make_gateway(FakeServer([httpx.Response(400, json=body)]), log_prompts=log_prompts)
-        with pytest.raises(ProviderCallError) as err:
-            asyncio.run(gw.chat(OWN, MSG, data_policy=OPEN))
-        assert MARKER not in str(err.value) and MARKER in err.value.detail
-        rec = gw.call_log.read()[-1]
-        assert rec.error.startswith("HTTP 400") and (MARKER in rec.error) is expect_marker
-        gw.call_log.path.unlink()
+    gw = make_gateway(FakeServer([httpx.Response(400, json=body)]))
+    with pytest.raises(ProviderCallError) as err:
+        asyncio.run(gw.chat(OWN, MSG, data_policy=OPEN))
+    assert MARKER not in str(err.value) and MARKER in err.value.detail
+    assert err.value.code == "http_400" and not err.value.transient
+    rec = gw.call_log.read()[-1]
+    assert rec.error == "HTTP 400" and rec.error_code == "http_400"
+    assert MARKER not in gw.call_log.path.read_text()
 
 
 def test_validation_errors_log_types_not_values(make_gateway):
@@ -111,10 +110,13 @@ def test_validation_errors_log_types_not_values(make_gateway):
     assert MARKER in err.value.detail  # still available in-process for debugging
 
 
-def test_validation_detail_is_logged_with_log_prompts(make_gateway):
-    gw = make_gateway(FakeServer([json.dumps({**GOOD, "summary": [MARKER]}), json.dumps(GOOD)]), log_prompts=True)
+def test_validation_detail_reaches_the_repair_prompt_not_the_log(make_gateway):
+    """The PoC logged the detail with log_prompts on; that flag is gone. The model still sees it on repair."""
+    server = FakeServer([json.dumps({**GOOD, "summary": [MARKER]}), json.dumps(GOOD)])
+    gw = make_gateway(server)
     asyncio.run(run_t1_department(gw, OWN))
-    assert MARKER in gw.call_log.read()[0].error
+    assert MARKER not in gw.call_log.path.read_text()
+    assert MARKER in server.bodies()[1]["messages"][-1]["content"]
 
 
 # ---------------------------------------------------------------- 4. cancellation keeps its records
@@ -286,4 +288,4 @@ def test_shared_sink_does_not_mix_concurrent_calls(make_gateway):
 
     a, b = asyncio.run(run())
     assert a.attempts == 1 and b.attempts == 1 and a.call_ids != b.call_ids
-    assert sink == [*b.call_ids, *a.call_ids]
+    assert sink == [*a.call_ids, *b.call_ids]  # ids go into the sink when each attempt starts

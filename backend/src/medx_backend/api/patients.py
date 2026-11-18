@@ -16,7 +16,6 @@ from medx_contracts.api import CheckpointStatus, ItemCreated, Patient, PatientCr
 from medx_contracts.common import Timestamp, stable_hash
 from medx_contracts.outputs import AlertSeverity
 from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +25,7 @@ from ..db import get_session
 from ..deps import current_principal, require
 from ..errors import COMMON, ApiError, not_found, responses
 from ..permissions import Action, Principal
+from ..runtime import jobs
 
 router = APIRouter(tags=["patients"])
 log = logging.getLogger("medx_backend.files")
@@ -70,7 +70,11 @@ async def create_patient(
         sex=str(body.sex),
         age_years=body.age_years,
         encounter_id=body.encounter_id,
-        synthetic=True,  # only synthetic / de-identified patients until a hospital data agreement exists
+        # The contract's label: every patient is synthetic or de-identified until a hospital data agreement
+        # exists. It says nothing about where voice audio may go: that is the internal `external_speech_ok`
+        # flag, false here, set only by the seed and `python -m medx_backend.admin allow-external-speech`.
+        synthetic=True,
+        external_speech_ok=False,
         created_at=store.now(),
         created_by=user.user_id,
     )
@@ -92,6 +96,8 @@ async def get_patient(
     response_model=list[PatientDataItem],
     responses=COMMON,
     summary="All data items, ordered by available_at",
+    description="Experiment ConfirmedResults (decisions on Regenerate / Ablation graphs) are not live data and are "
+    "left out; read them with the experiment graph's checkpoint.",
 )
 async def timeline(
     patient_id: str,
@@ -100,7 +106,7 @@ async def timeline(
     session: AsyncSession = Depends(get_session),
 ):
     await store.get_patient(session, patient_id)
-    q = select(models.DataItem).where(models.DataItem.patient_id == patient_id)
+    q = select(models.DataItem).where(models.DataItem.patient_id == patient_id, store.live_items())
     if until is not None:
         q = q.where(models.DataItem.available_at <= until)
     rows = await session.scalars(q.order_by(models.DataItem.available_at, models.DataItem.item_id))
@@ -110,12 +116,22 @@ async def timeline(
 # ---------------------------------------------------------------- data items
 
 
+async def owned_file(session: AsyncSession, patient_id: str, ref: FileRef) -> models.StoredFile | None:
+    """The stored file a FileRef points to, if it is an upload of this patient with the same sha256; else None.
+
+    The one ownership check for files: items that reference a file, and the runtime's S3 FileResolver
+    before the Model Gateway reads image bytes (medx_backend.runtime.gateway)."""
+    row = await session.get(models.StoredFile, ref.uri)
+    if row is None or row.patient_id != patient_id or row.sha256 != ref.sha256:
+        return None
+    return row
+
+
 async def _check_file(session: AsyncSession, item: Any) -> None:
     ref: FileRef | None = getattr(item, "file", None)
     if ref is None:
         return
-    row = await session.get(models.StoredFile, ref.uri)
-    if row is None or row.patient_id != item.patient_id or row.sha256 != ref.sha256:
+    if await owned_file(session, item.patient_id, ref) is None:
         raise ApiError(
             422, "file must be uploaded first with POST /patients/{id}/files; use the FileRef it returns", "unknown_file"
         )
@@ -135,21 +151,32 @@ async def add_item(
     actor: Principal = Depends(current_principal),
     session: AsyncSession = Depends(get_session),
 ):
-    """Staff post staff_entry items (admins also import dataset items); the Voice Agent service posts its
-    ClinicalText. Which caller may post which source is in medx_backend.permissions.
+    """Staff post staff_entry items (admins also import dataset items). Which caller may post which source
+    is in medx_backend.permissions. The Voice Agent's ClinicalText is not posted here: it is saved with
+    its session's finalize (POST /internal/voice/sessions/{id}/finalize), and here it gets 422
+    `use_voice_finalize`.
 
-    A new item writes an `item_added` event in the same transaction, then calls the compile trigger
-    (medx_backend.compile_trigger). Until the Compiler exists, graph_id stays null."""
+    A new item that starts a stage (medx_graph.select_stage) saves a compile job in the same transaction
+    as the item and its `item_added` event, then wakes the runtime (medx_backend.compile_trigger).
+    `graph_id` is the id the compiled graph will get; it appears with a `graph_compiled` event once
+    the runtime has compiled it (or never, if the compile fails). It is null when the item starts no
+    stage, e.g. a note or an earlier visit's medication list."""
     if body.patient_id != patient_id:
         raise ApiError(422, f"item is for patient {body.patient_id!r}, but was posted to {patient_id!r}", "wrong_patient")
     permissions.check_item(actor, body)  # before the lookup, so a caller can't probe which patients exist
+    if body.source.kind is SourceKind.VOICE_AGENT:
+        # One path only, so a saved intake can't be left on a failed session (api/voice.py).
+        raise ApiError(422, "voice_agent items are saved with POST /internal/voice/sessions/{id}/finalize",
+                       "use_voice_finalize")
     await store.get_patient(session, patient_id)
     request_hash = stable_hash(body)
 
     existing = await session.get(models.DataItem, body.item_id)
     if existing is not None:
-        return _repost(existing, request_hash)
+        return await _repost(session, existing, request_hash)
 
+    # The patient's write lock before the time stamp, so seq order, available_at order and commit order agree.
+    await store.lock_patient(session, patient_id)
     now = store.now()
     item = body
     if body.source.kind in LIVE_SOURCES:
@@ -165,19 +192,19 @@ async def add_item(
     await _check_file(session, item)
 
     service = actor if isinstance(actor, models.ServiceAccount) else None
-    session.add(
-        store.item_row(
-            item, request_hash=request_hash, created_at=now,
-            author_id=None if service else actor.user_id,
-            author_service_id=service.service_id if service else None,
-        )
+    row = await store.add_item_row(
+        session, item, request_hash=request_hash, created_at=now,
+        author_id=None if service else actor.user_id,
+        author_service_id=service.service_id if service else None,
     )
     store.audit(
         session, actor_id=store.actor_id(actor), action="item_added", patient_id=patient_id, target_id=item.item_id,
         data_type=str(item.data_type), **store.actor_detail(actor),
     )
     try:
-        await events.item_added(session, item)  # flushes, so a duplicate id fails here
+        await session.flush()  # the item first: a duplicate id fails here, and the job points to it
+        job = jobs.enqueue(session, item, seq=row.seq, created_at=now)  # same transaction: it can't be lost
+        await events.item_added(session, item)
         await session.commit()
     except IntegrityError as e:
         await session.rollback()
@@ -185,17 +212,20 @@ async def add_item(
         existing = await session.get(models.DataItem, body.item_id)
         if existing is None:
             raise
-        return _repost(existing, request_hash, cause=e)
-    await fire(request.app.state.compile_trigger, patient_id, item.item_id)
-    # The Compiler (S1-R65) will return the new graph's id; until then graph_id stays empty.
-    return ItemCreated(item_id=item.item_id, graph_id=None)
+        return await _repost(session, existing, request_hash, cause=e)
+    if job is not None:
+        await fire(request.app.state.compile_trigger, patient_id, item.item_id)  # only a wake-up hint
+    return ItemCreated(item_id=item.item_id, graph_id=job.graph_id if job else None)
 
 
-def _repost(existing: models.DataItem, request_hash: str, cause: Exception | None = None) -> ItemCreated:
+async def _repost(
+    session: AsyncSession, existing: models.DataItem, request_hash: str, cause: Exception | None = None
+) -> ItemCreated:
     """C5: the same item again is a no-op; a different item with a used id is a conflict."""
     if existing.request_hash != request_hash:
         raise ApiError(409, f"item_id {existing.item_id!r} is already used by a different item", "id_conflict") from cause
-    return ItemCreated(item_id=existing.item_id, graph_id=None)
+    job = await jobs.job_for_item(session, existing.item_id)
+    return ItemCreated(item_id=existing.item_id, graph_id=job.graph_id if job else None)
 
 
 # ---------------------------------------------------------------- files
@@ -343,8 +373,15 @@ async def queue(
 
     A patient is in a reviewer's queue when a checkpoint for that role is waiting. Several can
     wait at once: a pending T1 review stays pending while T2 compiles (DESIGN.md C4). With nothing
-    waiting, the patient is one stage after the last decided checkpoint (T1 if none yet).
-    Admins see everyone, at their earliest waiting stage.
+    waiting, the patient is one stage after the last checkpoint decided in their current encounter
+    (T1 if none yet). Admins see everyone, at their earliest waiting stage.
+
+    `latest_graph_id` is the graph the entry is about: the graph of the waiting checkpoint shown,
+    else the newest graph of the current encounter for that stage's reviewer (else the newest graph
+    of the encounter). So a nurse still gets the T1 graph after T2 has started. "Newest" means
+    compiled from the latest data (its compile job's trigger seq), not compiled last. Experiment
+    graphs (Regenerate / Ablation) and their decisions are never in the queue and never move
+    `updated_at`.
     """
     role = role or StaffRole(user.role)
     patients = (await session.scalars(select(models.Patient).order_by(models.Patient.created_at))).all()
@@ -352,31 +389,34 @@ async def queue(
     waiting: dict[str, list] = defaultdict(list)
     for v in await checkpoints.views(session, status=CheckpointStatus.WAITING):
         waiting[v.checkpoint.patient_id].append(v.checkpoint)
+
+    g, j = models.Graph, models.CompileJob
+    # Live graphs per patient, oldest data first, without loading the graph and Snapshot JSON. A graph
+    # without a job (the seed) counts as older than any compiled one.
+    graphs: dict[str, list] = defaultdict(list)
+    for r in await session.execute(
+        select(g.patient_id, g.graph_id, g.encounter_id, g.reviewer_role, g.created_at)
+        .outerjoin(j, j.graph_id == g.graph_id)
+        .where(~g.experiment)
+        .order_by(func.coalesce(j.trigger_seq, 0), g.created_at, g.graph_id)
+    ):
+        graphs[r.patient_id].append(r)
     # Decided checkpoints only matter for their reviewer role, which the ConfirmedResult records
     # (check_reviewer makes it the checkpoint's reviewer_role), so they aren't loaded in full.
-    decided_roles: dict[str, set[StaffRole]] = defaultdict(set)
-    for pid, reviewer in await session.execute(
-        select(models.Graph.patient_id, models.DataItem.payload["actor_role"].astext)
-        .join(models.CheckpointDecision, models.CheckpointDecision.graph_id == models.Graph.graph_id)
+    decided_roles: dict[tuple[str, str | None], set[StaffRole]] = defaultdict(set)
+    for pid, encounter_id, reviewer in await session.execute(
+        select(g.patient_id, g.encounter_id, models.DataItem.payload["actor_role"].astext)
+        .join(models.CheckpointDecision, models.CheckpointDecision.graph_id == g.graph_id)
         .join(models.DataItem, models.DataItem.item_id == models.CheckpointDecision.confirmation_item_id)
+        .where(~g.experiment)
         .distinct()
     ):
-        decided_roles[pid].add(StaffRole(reviewer))
-
-    # The newest graph per patient, without loading the graph and Snapshot JSON.
-    g = models.Graph
-    latest = {
-        r.patient_id: r
-        for r in await session.execute(
-            select(g.patient_id, g.graph_id, g.created_at)
-            .ext(distinct_on(g.patient_id))
-            .order_by(g.patient_id, g.created_at.desc(), g.graph_id.desc())
-        )
-    }
+        decided_roles[(pid, encounter_id)].add(StaffRole(reviewer))
     last_item = dict(
-        (await session.execute(select(models.DataItem.patient_id, func.max(models.DataItem.created_at)).group_by(
-            models.DataItem.patient_id
-        ))).all()
+        (await session.execute(
+            select(models.DataItem.patient_id, func.max(models.DataItem.created_at))
+            .where(store.live_items()).group_by(models.DataItem.patient_id)
+        )).all()
     )
 
     entries = []
@@ -386,24 +426,34 @@ async def queue(
             pending = [cp for cp in pending if cp.reviewer_role == role]
             if not pending:
                 continue  # waiting only on other reviewers
+        current = [r for r in graphs.get(p.patient_id, []) if r.encounter_id == p.encounter_id]
         if pending:
-            first = min(pending, key=lambda cp: list(NEXT_STAGE).index(STAGE_OF_ROLE[cp.reviewer_role]))
+            # The earliest stage waiting; within it the newest graph, which was compiled from the most data.
+            ordered = graphs.get(p.patient_id, [])
+            rank = {r.graph_id: i for i, r in enumerate(ordered)}
+            made = {r.graph_id: r.created_at for r in ordered}
+            first = min(pending, key=lambda cp: (list(NEXT_STAGE).index(STAGE_OF_ROLE[cp.reviewer_role]),
+                                                 -rank.get(cp.graph_id, -1)))
             stage, waiting_for = STAGE_OF_ROLE[first.reviewer_role], first.reviewer_role
+            graph_id, graph_at = first.graph_id, made.get(first.graph_id)
         else:
-            done = [STAGE_OF_ROLE[r] for r in decided_roles.get(p.patient_id, ()) if r in STAGE_OF_ROLE]
+            done = [STAGE_OF_ROLE[r] for r in decided_roles.get((p.patient_id, p.encounter_id), ()) if r in STAGE_OF_ROLE]
             last = max(done, key=list(NEXT_STAGE).index) if done else None
             stage, waiting_for = (NEXT_STAGE[last] if last else Stage.T1_NURSE), None
             if role != StaffRole.ADMIN and stage != STAGE_OF_ROLE[role]:
                 continue
-        graph = latest.get(p.patient_id)
-        times = [p.created_at, last_item.get(p.patient_id), graph.created_at if graph else None]
+            wanted = next((r for r, st in STAGE_OF_ROLE.items() if st == stage), None)
+            chosen = next((r for r in reversed(current) if r.reviewer_role == wanted), None)
+            chosen = chosen or (current[-1] if current else None)
+            graph_id, graph_at = (chosen.graph_id, chosen.created_at) if chosen else (None, None)
+        times = [p.created_at, last_item.get(p.patient_id), graph_at]
         times += [cp.created_at for cp in pending]
         entries.append(
             QueueEntry(
                 patient=patient_out(p),
                 stage=stage,
                 waiting_for=waiting_for,
-                latest_graph_id=graph.graph_id if graph else None,
+                latest_graph_id=graph_id,
                 pending_checkpoints=len(pending),
                 critical_alerts=sum(a.severity == AlertSeverity.CRITICAL for cp in pending for a in cp.alerts),
                 updated_at=max(t for t in times if t is not None),

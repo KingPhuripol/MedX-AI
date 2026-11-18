@@ -12,6 +12,9 @@ from .api import audit, auth, checkpoints, events, graphs, health, patients, voi
 from .compile_trigger import no_compile
 from .config import Settings, get_settings
 from .middleware import REQUEST_ID_HEADER, RequestContext, SecurityHeaders
+from .runtime.gateway import rules_only_gateway, runtime_profile
+from .runtime.runner import build_runtime
+from .runtime.voice import build_voice_loop
 from .security import LoginLimiter
 
 log = logging.getLogger("medx_backend")
@@ -34,9 +37,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception as e:  # noqa: BLE001 - start anyway, see below
             # Start anyway; /health/ready reports storage as down until it's reachable.
             log.warning("could not create bucket %r: %s", settings.s3_bucket, e)
-        yield
-        await app.state.events.stop()
-        await app.state.engine.dispose()
+        # The Case Graph runtime (medx_backend.runtime). Without it, items still get compile jobs,
+        # which a runtime started later picks up.
+        app.state.runtime = None
+        # The voice loop (medx_backend.runtime.voice): the expiry and extracting-deadline sweep, and the
+        # LiveKit dispatch / room deletion outbox. Runs with the runtime; tests drive their own.
+        app.state.voice_loop = None
+        if settings.runtime_enabled:
+            app.state.voice_loop = build_voice_loop(settings, app.state.sessionmaker)
+            app.state.voice_loop.start()
+        if settings.runtime_enabled:
+            app.state.runtime = build_runtime(settings, app.state.sessionmaker, app.state.s3)
+            app.state.graph_profile = app.state.runtime.profile
+            app.state.compile_trigger = app.state.runtime.trigger
+            app.state.runtime.start()
+        else:
+            app.state.graph_profile = runtime_profile(rules_only_gateway())
+        try:
+            yield
+        finally:
+            if app.state.voice_loop is not None:
+                await app.state.voice_loop.stop()
+            if app.state.runtime is not None:
+                await app.state.runtime.stop()
+            await app.state.events.stop()
+            await app.state.engine.dispose()
 
     docs = settings.docs_enabled
     app = FastAPI(
@@ -44,7 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url="/docs" if docs else None, redoc_url="/redoc" if docs else None,
         openapi_url="/openapi.json" if docs else None,
     )
-    # Replaced by the Case Graph Compiler once it exists (S1-R65); see medx_backend.compile_trigger.
+    # A wake-up hint after an item is saved; the lifespan points it at the runtime when it runs.
     app.state.compile_trigger = no_compile
     # LiveKit join tokens for voice sessions, or fake ones in dev; see medx_backend.voice_tokens.
     app.state.token_minter = voice_tokens.make_minter(settings)

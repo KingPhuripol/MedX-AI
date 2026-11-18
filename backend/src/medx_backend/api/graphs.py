@@ -1,8 +1,9 @@
-"""Reading graphs, their runs and outputs, and their Snapshot. Regenerate waits for the Compiler (S1-R65)."""
+"""Reading graphs, their runs and outputs, and their Snapshot; Regenerate (S1-R68)."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from medx_contracts import NodeKind, Snapshot
 from medx_contracts.api import GraphDetail, GraphSummary, RegenerateRequest
+from medx_graph import CompileError, GraphIdentity, compile_regeneration
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,6 +12,7 @@ from ..db import get_session
 from ..deps import require
 from ..errors import COMMON, ApiError, not_found, responses
 from ..permissions import Action
+from ..runtime import jobs
 
 router = APIRouter(tags=["graphs"])
 
@@ -77,14 +79,40 @@ async def get_snapshot(
     "/graphs/{graph_id}/regenerate",
     response_model=GraphSummary,
     status_code=201,
-    responses=responses(401, 403, 404, 501),
+    responses=responses(401, 403, 404, 422),
     summary="Build a new graph version with swapped Providers or removed Readers",
 )
 async def regenerate(
     graph_id: str,
     body: RegenerateRequest,
-    _: models.User = Depends(require(Action.REGENERATE)),
+    request: Request,
+    user: models.User = Depends(require(Action.REGENERATE)),
     session: AsyncSession = Depends(get_session),
 ):
-    await _graph(session, graph_id)
-    raise ApiError(501, "Regenerate needs the Compiler (S1-R65), which isn't built yet", "not_implemented")
+    """Compile a child graph from the parent's exact Snapshot (medx_graph.compile_regeneration) and run it.
+
+    Each Provider override must be the slot's default or an approved alternative in the runtime's
+    ProviderProfile, with the same params; only Readers can be removed. The child is an experiment:
+    its checkpoint stays out of the live queue and a decision on it never enters a live Snapshot.
+    Problems are 422 `regenerate_invalid`, with every reason in `detail`.
+    """
+    parent_row = await _graph(session, graph_id)
+    parent = store.load_graph(parent_row)
+    snapshot = Snapshot.model_validate(parent_row.snapshot)
+    identity = GraphIdentity(graph_id=jobs.new_graph_id(), created_at=store.now())
+    try:
+        child = compile_regeneration(parent, snapshot, body, request.app.state.graph_profile, identity)
+    except CompileError as e:
+        raise ApiError(422, "; ".join(e.problems), "regenerate_invalid") from e
+    store.audit(
+        session, actor_id=user.user_id, action="graph_regenerated", patient_id=child.patient_id,
+        target_id=child.graph_id, parent_graph_id=parent.graph_id, reason=str(child.reason),
+        overrides=sorted(body.provider_overrides), removed=list(body.remove_node_ids),
+    )
+    await jobs.save_graph(session, child, snapshot, experiment=True)
+    await session.commit()
+    runtime = request.app.state.runtime
+    if runtime is not None:
+        runtime.wake()
+    row = await _graph(session, child.graph_id)
+    return summary(row)

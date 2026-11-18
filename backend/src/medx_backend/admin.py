@@ -6,12 +6,21 @@
     uv run python -m medx_backend.admin set-password --username nurse-a
     uv run python -m medx_backend.admin deactivate-user --username nurse-a
     uv run python -m medx_backend.admin list
+    uv run python -m medx_backend.admin allow-external-speech p-0123456789ab
+    uv run python -m medx_backend.admin deny-external-speech p-0123456789ab
 
 create-service prints the new token on stdout and nothing else, so `TOKEN=$(...)` works. The token
 is shown only this once; the database keeps its sha256. No other command prints a secret.
 Passwords are typed at a prompt, or read from the first line of stdin with --password-stdin,
 never passed as an argument (arguments end up in shell history).
 Every change is written to the audit log with actor_id empty and `via: admin_cli`.
+
+allow-external-speech sets a patient's internal `external_speech_ok` flag, the only thing besides
+MEDX_VOICE_EXTERNAL_SPEECH (dev or staging) that lets its voice sessions use external speech
+services. Use it only for synthetic role-play patients, never for de-identified or real ones (the
+contract's `synthetic` label is on every patient, so it can't tell them apart). It asks you to type
+the patient id again to confirm (a line on stdin). deny-external-speech clears the flag; it doesn't
+change sessions that already exist.
 """
 
 import argparse
@@ -153,6 +162,39 @@ async def list_accounts(session: AsyncSession, args: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
+async def _patient(session: AsyncSession, patient_id: str) -> models.Patient:
+    patient = await session.get(models.Patient, patient_id, with_for_update=True)
+    if patient is None:
+        raise CliError(f"no patient {patient_id!r}")
+    return patient
+
+
+async def allow_external_speech(session: AsyncSession, args: argparse.Namespace) -> str:
+    patient = await _patient(session, args.patient_id)
+    if patient.external_speech_ok:
+        return f"patient {patient.patient_id} already allows external speech services"
+    print(f"Patient {patient.patient_id} ({patient.display_name}): its new voice sessions may send audio and text to "
+          "external speech services when MEDX_VOICE_EXTERNAL_SPEECH is on. Only for synthetic role-play patients.",
+          file=sys.stderr)
+    print("Type the patient id to confirm: ", end="", file=sys.stderr, flush=True)
+    if sys.stdin.readline().strip() != patient.patient_id:
+        raise CliError("not confirmed; nothing was changed")
+    patient.external_speech_ok = True
+    _audit(session, "patient_external_speech_allowed", patient.patient_id, patient_id=patient.patient_id)
+    await session.commit()
+    return f"patient {patient.patient_id} now allows external speech services"
+
+
+async def deny_external_speech(session: AsyncSession, args: argparse.Namespace) -> str:
+    patient = await _patient(session, args.patient_id)
+    if not patient.external_speech_ok:
+        return f"patient {patient.patient_id} already keeps voice sessions local_only"
+    patient.external_speech_ok = False
+    _audit(session, "patient_external_speech_denied", patient.patient_id, patient_id=patient.patient_id)
+    await session.commit()
+    return f"patient {patient.patient_id} keeps new voice sessions local_only (existing sessions are unchanged)"
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m medx_backend.admin", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -185,6 +227,15 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("deactivate-user", help="lock a staff user out")
     s.add_argument("--username", required=True)
     s.set_defaults(run=deactivate_user)
+
+    s = sub.add_parser("allow-external-speech", help="let a synthetic role-play patient's voice sessions use "
+                       "external speech services (asks to confirm)")
+    s.add_argument("patient_id")
+    s.set_defaults(run=allow_external_speech)
+
+    s = sub.add_parser("deny-external-speech", help="keep a patient's new voice sessions local_only")
+    s.add_argument("patient_id")
+    s.set_defaults(run=deny_external_speech)
 
     s = sub.add_parser("list", help="list users and services (no secrets)")
     s.set_defaults(run=list_accounts)

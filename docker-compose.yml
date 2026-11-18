@@ -3,7 +3,8 @@
 # Dev-only credentials below; override them in a .env file (see .env.example). Ports bind to
 # localhost only; change any host port in .env if it's taken. vLLM and the GPU server stay
 # outside compose; the backend reaches them by URL.
-# Still to add: livekit-server (S1-R33) and frontend (S1-R45).
+# The Voice Agent worker is behind a profile: `docker compose --profile voice up --build` (see voice/README.md).
+# Still to add: frontend (S1-R45).
 name: medx
 
 services:
@@ -47,6 +48,11 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    # MEDX_GATEWAY_* (model Providers for the Case Graph runtime) and other overrides come from .env when it
+    # exists. The `environment` entries below win over it. Without .env, model nodes run as `unsupported`.
+    env_file:
+      - path: .env
+        required: false
     environment:
       MEDX_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-medx}:${POSTGRES_PASSWORD:-medx}@postgres:5432/${POSTGRES_DB:-medx}
       MEDX_S3_ENDPOINT_URL: http://s3:8333
@@ -56,6 +62,10 @@ services:
       MEDX_ENVIRONMENT: dev
       MEDX_JWT_SECRET: ${MEDX_JWT_SECRET:-dev-only-insecure-jwt-secret-do-not-use-outside-dev}
       MEDX_DEMO_PASSWORD: ${MEDX_DEMO_PASSWORD:-medx-demo}
+      # LiveKit server API (dispatch, room service) from inside compose; the browser's URL stays MEDX_LIVEKIT_URL.
+      # Set only when the LiveKit key is (the backend refuses an internal URL without the URL/key/secret trio),
+      # so `docker compose up` without LiveKit keys still starts the backend with fake dev tokens.
+      MEDX_LIVEKIT_INTERNAL_URL: ${MEDX_LIVEKIT_API_KEY:+http://livekit:7880}
     # Migrate, add the demo users and patient if missing, then serve.
     # Reload on code changes; the bind mount below makes edits visible without a rebuild.
     command: ["sh", "-c", "alembic upgrade head && python -m medx_backend.seed && exec uvicorn medx_backend.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir src"]
@@ -76,6 +86,88 @@ services:
       retries: 6
       start_period: 10s
 
+  # LiveKit server for voice sessions (S1-R33), dev mode. Signalling on 7880, ICE over TCP 7881 and UDP 7882, all
+  # bound to 127.0.0.1. No usable credentials are checked in: the key pair comes only from MEDX_LIVEKIT_API_KEY and
+  # MEDX_LIVEKIT_API_SECRET (e.g. in the git-ignored .env; voice/README.md shows how to make a dev pair). Without
+  # them the container stops at once with a message saying so. This is a start-up check, not `${VAR:?}`, because
+  # compose checks `${VAR:?}` for every service on every command, which would break `up postgres s3` (CI).
+  # The backend mints join tokens with the same pair (it reads .env). --node-ip 127.0.0.1: the browser on this
+  # machine reaches media through the published ports, and the voice worker shares this container's network.
+  livekit:
+    image: livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -z "$$MEDX_LIVEKIT_API_KEY" ] || [ $${#MEDX_LIVEKIT_API_SECRET} -lt 32 ]; then
+          echo "livekit: MEDX_LIVEKIT_API_KEY and MEDX_LIVEKIT_API_SECRET (32+ characters) must be set, e.g. in .env." >&2
+          echo "livekit: no default keys are shipped. See voice/README.md, 'LiveKit dev keys'." >&2
+          exit 1
+        fi
+        export LIVEKIT_KEYS="$$MEDX_LIVEKIT_API_KEY: $$MEDX_LIVEKIT_API_SECRET"
+        unset MEDX_LIVEKIT_API_KEY MEDX_LIVEKIT_API_SECRET
+        exec /livekit-server --dev --bind 0.0.0.0 --node-ip 127.0.0.1
+    environment:
+      MEDX_LIVEKIT_API_KEY: ${MEDX_LIVEKIT_API_KEY:-}
+      MEDX_LIVEKIT_API_SECRET: ${MEDX_LIVEKIT_API_SECRET:-}
+    ports:
+      - "127.0.0.1:${LIVEKIT_HOST_PORT:-7880}:7880"
+      - "127.0.0.1:${LIVEKIT_TCP_HOST_PORT:-7881}:7881"
+      - "127.0.0.1:${LIVEKIT_UDP_HOST_PORT:-7882}:7882/udp"
+
+  # Voice Agent worker (voice/). Registers with LiveKit under MEDX_VOICE_AGENT_NAME and only takes explicitly
+  # dispatched jobs. It gets only the variables listed here, never the whole .env: compose reads .env to fill
+  # them in, and a variable with no value below is passed only if it is set. Needs MEDX_VOICE_SERVICE_TOKEN (a
+  # voice_agent service account, see voice/README.md) and the LiveKit pair; MEDX_GATEWAY_* for extraction.
+  # PAXA_API_KEY is optional and only used for synthetic external_allowed sessions. The base image has no local
+  # ASR and defaults to typed text (MEDX_VOICE_STT=text); build with MEDX_VOICE_EXTRAS=asr and set
+  # MEDX_VOICE_STT=typhoon for Typhoon, or set MEDX_VOICE_STT=openthai with MEDX_VOICE_LOCAL_ONLY_ALLOWLIST.
+  # local_only sessions run only if the LiveKit URL and the backend URL below are on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST.
+  # Its default lists exactly these two in-compose URLs; if you set it in .env, keep both (plus any ASR server).
+  voice:
+    profiles: ["voice"]
+    build:
+      context: .
+      dockerfile: voice/Dockerfile
+      args:
+        VOICE_EXTRAS: ${MEDX_VOICE_EXTRAS:-}
+    environment:
+      MEDX_LIVEKIT_URL: ws://127.0.0.1:7880  # same network namespace as the livekit service
+      MEDX_LIVEKIT_API_KEY:
+      MEDX_LIVEKIT_API_SECRET:
+      MEDX_VOICE_BACKEND_URL: http://backend:8000
+      MEDX_VOICE_SERVICE_TOKEN:
+      MEDX_VOICE_AGENT_NAME:
+      MEDX_VOICE_STT:
+      MEDX_VOICE_TTS:
+      MEDX_VOICE_TYPHOON_MODEL:
+      MEDX_VOICE_TYPHOON_DEVICE:
+      MEDX_VOICE_CUDA_UUID:
+      MEDX_VOICE_OPENTHAI_URL:
+      MEDX_VOICE_LOCAL_ONLY_ALLOWLIST: ${MEDX_VOICE_LOCAL_ONLY_ALLOWLIST:-ws://127.0.0.1:7880,http://backend:8000}
+      MEDX_VOICE_EXTRACTION_PROVIDER:
+      MEDX_VOICE_QUESTION_HELP:
+      PAXA_API_KEY:
+      MEDX_GATEWAY_QWEN_BASE_URL:
+      MEDX_GATEWAY_QWEN_API_KEY:
+      MEDX_GATEWAY_QWEN_MODEL:
+      MEDX_GATEWAY_QWEN_REVISION:
+      MEDX_GATEWAY_GEMMA_BASE_URL:
+      MEDX_GATEWAY_GEMMA_API_KEY:
+      MEDX_GATEWAY_GEMMA_MODEL:
+      MEDX_GATEWAY_GEMMA_REVISION:
+      MEDX_GATEWAY_LOCAL_ONLY_ALLOWLIST:
+      MEDX_GATEWAY_USER_AGENT:
+      MEDX_GATEWAY_CALL_LOG_PATH: /home/medx/var/calls.jsonl
+    network_mode: "service:livekit"
+    volumes:
+      - voice-models:/home/medx/.cache  # Hugging Face cache for Typhoon weights, filled on first load
+    depends_on:
+      livekit:
+        condition: service_started
+      backend:
+        condition: service_healthy
+
 volumes:
   postgres-data:
   s3-data:
+  voice-models:

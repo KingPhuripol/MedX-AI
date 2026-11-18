@@ -1,0 +1,3 @@
+# Recorded prompt audio stays out of git (record it from the synthetic script; see prompts/manifest.json).
+prompts/audio/*
+!prompts/audio/.gitkeep

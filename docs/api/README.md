@@ -81,15 +81,18 @@ Machine callers use service tokens, never staff logins. They are made with the a
 docker compose exec backend python -m medx_backend.admin create-service --name voice-1 --kind voice_agent
 docker compose exec backend python -m medx_backend.admin list
 # also: deactivate-service, create-user, set-password, deactivate-user
+docker compose exec backend python -m medx_backend.admin allow-external-speech p-0123456789ab   # asks to confirm
 ```
+
+- `allow-external-speech <patient_id>` lets a synthetic role-play patient's new voice sessions use external speech services (see [voice sessions](#voice-sessions-designmd-c7)). It asks you to type the patient id again, and writes an audit entry (`patient_external_speech_allowed`). `deny-external-speech <patient_id>` clears it. Never use it for de-identified or real patients.
 
 - `create-service` prints the token once, on stdout. Only its sha256 is stored. Keep it in the service's own env file, never in git or chat.
 - `--scope` narrows the scopes; by default the account gets every scope its kind may have:
 
 | Kind | Scopes it may have | What they allow |
 |---|---|---|
-| `voice_agent` | `items:voice` | post `voice_agent` ClinicalText items |
-| | `voice_sessions:write` | `POST /internal/voice/sessions/{session_id}/status` |
+| `voice_agent` | `items:voice` | save the intake `ClinicalText` with a session's finalize |
+| | `voice_sessions:write` | the worker's endpoints under `/internal/voice/sessions/{session_id}` (read, claim, status, fail, finalize) |
 | `case_graph` | `graphs:write` | nothing yet; for the Compiler/Executor (S1-R65, S1-R66) |
 
 - A service token on a staff endpoint gets 403 `staff_only`. A staff token on a service endpoint gets 403 `service_only`. A service without the scope gets 403 `forbidden`.
@@ -110,23 +113,29 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 403 | `service_only` | A staff token on a service endpoint |
 | 403 | `wrong_reviewer` | The checkpoint belongs to another role, e.g. a doctor deciding the nurse checkpoint |
 | 404 | `not_found` | The patient, graph, checkpoint, file or voice session doesn't exist |
-| 409 | `id_conflict` | An `item_id` is already used by a different item, or an edited output reuses an existing `output_id` |
+| 409 | `id_conflict` | An `item_id` is already used by a different item, or an edited output's stored id (`edit-` + its `output_id`) already exists |
 | 409 | `already_decided` | Someone already decided this checkpoint; the first decision wins |
 | 409 | `not_waiting` | The checkpoint's node is not waiting for a decision |
 | 409 | `active_session_exists` | The patient already has an active voice session; `detail` names it |
-| 409 | `bad_transition` | The voice worker asked for a status change the lifecycle doesn't allow (internal) |
+| 409 | `bad_transition` | The voice worker asked for a status change the lifecycle doesn't allow, or finalized a session that isn't `extracting` or with another item (internal) |
+| 409 | `session_not_active` | The voice worker tried to claim a session that is no longer `active` (internal) |
+| 409 | `already_claimed` | Another worker already claimed this voice session (internal) |
+| 409 | `stale_generation` | The voice worker's `generation` isn't the session's current claim, the session isn't claimed yet, or another service account claimed it (internal) |
 | 413 | `too_large` | Upload is bigger than `MEDX_MAX_UPLOAD_MB` (default 512) |
 | 415 | `unsupported_type` | Upload content type is not allowed |
 | 422 | `validation_error` | The body, query or header doesn't match the contract (wrong type, unknown field, naive timestamp, voice `language` over 32 characters...) |
-| 422 | `wrong_patient` | The item's `patient_id` differs from the one in the path |
+| 422 | `wrong_patient` | The item's `patient_id` differs from the one in the path, or from the voice session's patient |
+| 422 | `use_voice_finalize` | A `voice_agent` item on `POST /patients/{patient_id}/items`; the Voice Agent saves it with its session's finalize |
+| 422 | `wrong_session` | The finalize item's `source` isn't `voice_agent` with `record_id` = the session id (internal) |
+| 422 | `policy_too_open` | The finalize item's `data_policy` is less strict than the session's (internal) |
 | 422 | `bad_source` | An item with source `human_checkpoint`; those only come from a checkpoint decision |
 | 422 | `unknown_file` | The item's `FileRef` wasn't uploaded for this patient with this sha256 |
 | 422 | `reviews_mismatch` | A decision doesn't review every output shown exactly once |
-| 422 | `bad_edit` | An edit changes the output type, graph or node, or two edits share an `output_id` |
-| 422 | `bad_result_item` | The voice worker's `result_item_id` isn't a ClinicalText of the same patient (internal) |
+| 422 | `bad_edit` | An edit changes the output type, graph or node, two edits share an `output_id`, or an edit's `output_id` is longer than 123 characters |
+| 422 | `bad_result_item` | The voice worker's finalize item isn't a ClinicalText (internal) |
 | 429 | `too_many_attempts` | Too many failed logins; wait `Retry-After` seconds |
 | 500 | `internal_error` | A bug. `detail` is only "internal server error"; report the `X-Request-ID` |
-| 501 | `not_implemented` | Regenerate, until the Compiler exists |
+| 422 | `regenerate_invalid` | Regenerate can't build the child graph: an unknown node, a removed node that isn't a Reader, a Provider the profile doesn't approve for that slot or with other params, or an ablation that leaves Red-flag with no input. `detail` lists every reason |
 | 502 | `storage_error` | The file is recorded but object storage didn't return it |
 | 404, 405 | `null` | Unknown path or wrong method (framework errors have no code) |
 
@@ -142,7 +151,9 @@ Every response has an `X-Request-ID` header. Send your own (1–64 characters of
 | `POST /patients/{patient_id}/files` | 201 with the same `FileRef` (same bytes for the same patient) | n/a: the id is the sha256 |
 | `POST /checkpoints/{checkpoint_id}/decision` | 409 `already_decided`: the first decision wins, even if it was yours | 409 `already_decided` |
 | `POST /voice/sessions` | 409 `active_session_exists` while the first is active; use the session named in `detail` | n/a |
-| `POST /internal/voice/sessions/{session_id}/status` | 200 with the session; nothing new is recorded (usage numbers in the repeat are ignored) | 409 `bad_transition` |
+| `POST /internal/voice/sessions/{session_id}/claim` | 200 with the same `generation` for the same `worker_id` | 409 `already_claimed` for another worker |
+| `POST /internal/voice/sessions/{session_id}/status` and `/fail` | 200 with the session; nothing new is recorded (usage numbers in the repeat are ignored) | 409 `bad_transition` |
+| `POST /internal/voice/sessions/{session_id}/finalize` | 200 with the same result; same item id and content, `available_at` and `event_time` ignored | 409 `bad_transition` (or `id_conflict` for an id another item uses) |
 | `POST /patients` | creates another patient: the server makes the id, so don't retry blindly | n/a |
 
 "The same item" means the same field values as you sent them, `available_at` included, even though the server replaces `available_at` for live entries. Keep the body you sent and resend exactly that. The same instant in another timezone offset counts as the same.
@@ -183,18 +194,19 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
 | `POST /patients/{patient_id}/items` | depends on the item's source (below) | `NewDataItem` → `ItemCreated` | 201, 404, 409, 422 |
 
 - `POST /patients` always marks the patient `synthetic: true` (no real patients until a hospital data agreement exists). It writes a patient.
-- The timeline is every item, `ConfirmedResult` included, ordered by `available_at`. `until` keeps items with `available_at` ≤ `until`.
+- The timeline is every item, `ConfirmedResult` included, ordered by `available_at`. `until` keeps items with `available_at` ≤ `until`. Decisions on experiment graphs (Regenerate / Ablation) are left out: they are not live patient data (the decision response returns them).
 - Who may post an item depends on `source.kind`:
 
 | Source | Who | Notes |
 |---|---|---|
 | `staff_entry` | `add_item:staff_entry`: all staff | A `MedicationList` with `list_kind: new_order` also needs `enter_new_order`: doctor only |
-| `voice_agent` | `add_item:voice_agent`: a service with scope `items:voice` | `ClinicalText` only |
+| `voice_agent` | nobody here | 422 `use_voice_finalize`; the Voice Agent saves its `ClinicalText` with `POST /internal/voice/sessions/{session_id}/finalize` (`add_item:voice_agent`, scope `items:voice`) |
 | `human_checkpoint` | nobody | 422 `bad_source`; ConfirmedResults come only from a decision |
 | `mimic_*`, `ct_rate`, `brats`, `hospital`, `synthetic` | `add_item:import`: admin | Keep their own `available_at` |
 
 - Checks run in this order: path and body patient match (422 `wrong_patient`), permission (403), patient exists (404), repost (201 or 409), file reference (422 `unknown_file`).
-- A new item writes an `item_added` event and then calls the compile trigger. `graph_id` in the response is always `null` until the Compiler exists (S1-R65).
+- A new item writes an `item_added` event. If it starts a stage (intake text or vitals: T1; a lab or image: T2; a doctor's new order: T3), a compile job is saved in the same transaction, and the runtime compiles and runs the graph in the background. `graph_id` in the response is the id that graph will get: watch for its `graph_compiled` event. It is `null` when the item starts nothing (notes, earlier medication lists, ConfirmedResults). A repost returns the same `graph_id`.
+- The graph's Snapshot is cut at the item's `available_at`: anything posted later is never in it, even an import with an earlier `available_at`.
 - The contract checks the item itself: `data_policy` must be explicit for staff entries, MIMIC and hospital items are always `local_only`, and so on (see the root README, "Rules the types enforce").
 
 ```bash
@@ -205,7 +217,7 @@ curl -s $B/patients/p-demo-001/items -H "$A" -H 'content-type: application/json'
   "item_id": "it-vitals-example-1", "patient_id": "p-demo-001", "data_type": "Vitals",
   "available_at": "2026-11-18T09:00:00+07:00", "source": {"kind": "staff_entry"},
   "data_policy": "external_allowed", "heart_rate": 88, "spo2": 97}'
-# 201 {"item_id":"it-vitals-example-1","graph_id":null}
+# 201 {"item_id":"it-vitals-example-1","graph_id":"g-3f0c..."}
 ```
 
 ### Files
@@ -240,7 +252,7 @@ curl -s $B/patients/p-demo-001/files -H "$A" -F 'file=@example.png;type=image/pn
 | `GET /patients/{patient_id}/graphs` | `read_patient` | → `list[GraphSummary]`, oldest first | 200, 404 |
 | `GET /graphs/{graph_id}` | `read_patient` | → `GraphDetail` | 200, 404 |
 | `GET /graphs/{graph_id}/snapshot` | `read_patient` | → `Snapshot` | 200, 404 |
-| `POST /graphs/{graph_id}/regenerate` | `regenerate`: all staff | `RegenerateRequest` → `GraphSummary` | **501** `not_implemented`, 404 |
+| `POST /graphs/{graph_id}/regenerate` | `regenerate`: all staff | `RegenerateRequest` → `GraphSummary` | 201, 404, 422 `regenerate_invalid` |
 
 - `GraphDetail` has the `CaseGraph`, its status, every `NodeRun` (in graph node order) and the node outputs. Staff edits are not in it; they are in the checkpoint's ConfirmedResult.
 - The Snapshot is exactly what the graph was built from, for Replay and audit.
@@ -263,7 +275,7 @@ curl -s $B/graphs/g-demo-t1/snapshot -H "$A" | jq '.items | length'
 - `status` is `waiting` (default) or `decided`. Without `patient_id` you get every patient's checkpoints.
 - A checkpoint id is `{graph_id}:{node_id}`, e.g. `g-demo-t1:nurse_check`.
 - A checkpoint's `outputs` are every output that reaches it along an edge, Red-flag `Alerts` included. `alerts` repeats the alerts on their own.
-- **Decision rules (C1):** exactly one review per output shown (422 `reviews_mismatch`). `confirm` and `reject` have no `edited_output`. `edit` sends a copy with a new `output_id`, the same `output_type` and the same `graph_id` and `node_id` (422 `bad_edit`; 409 `id_conflict` if the id exists). Admins can't decide (403 `forbidden`); the wrong clinical role gets 403 `wrong_reviewer`.
+- **Decision rules (C1):** exactly one review per output shown (422 `reviews_mismatch`). `confirm` and `reject` have no `edited_output`. `edit` sends a copy with a new `output_id`, the same `output_type` and the same `graph_id` and `node_id` (422 `bad_edit`; 409 `id_conflict` if the id exists). The server stores the edit as `edit-` + that `output_id` (unchanged if it already starts with `edit-`), so a staff edit can never take an id a node will generate (`o-...`); the ConfirmedResult's `final_output` has the stored id. `GET /patients/{patient_id}/confirmations` lists live decisions only; decisions on experiment graphs are left out. Admins can't decide (403 `forbidden`); the wrong clinical role gets 403 `wrong_reviewer`.
 - A decision saves a `ConfirmedResult` item, marks the checkpoint run done (the graph `completed` when every run is finished), and writes `item_added` and `checkpoint_decided` events. It does **not** trigger a compile (C4).
 
 ```bash
@@ -349,26 +361,29 @@ curl -N $B/events -H "$A" -H 'Last-Event-ID: 0'    # replay everything first
 | `GET /voice/sessions?patient_id=` | `use_voice_session` | → `list[VoiceSession]`, newest first | 200, 404 |
 | `GET /voice/sessions/{session_id}` | `use_voice_session` | → `VoiceSession` | 200, 404 |
 
-**Lifecycle.** Staff create a session; the Voice Agent worker moves it on with the internal status endpoint:
+**Lifecycle.** Staff create a session; the Voice Agent worker claims it and moves it on with the internal endpoints:
 
 ```text
-POST /voice/sessions
+POST /voice/sessions (+ LiveKit dispatch, from the outbox)
         │
         ▼
-     active ──worker "extracting"──► extracting ──worker "completed" + result_item_id──► completed
+     active ──worker "extracting"──► extracting ──worker finalize (ClinicalText)──► completed
         │                                │
-        ├──worker "failed" + error───────┴──worker "failed" + error──────────────────► failed
-        │
-        └──expires_at passed (noticed on the next request that reads it)─────────────► expired
+        ├──worker finalize (ClinicalText)┼───────────────────────────────────────► completed
+        ├──worker fail───────────────────┼──worker fail──────────────────────────► failed
+        │                                └──extracting_deadline passed────────────► failed (extracting_timeout)
+        └──expires_at passed─────────────────────────────────────────────────────► expired
 ```
 
 - At most one `active` session per patient. Creating a second gets 409 `active_session_exists`; `detail` names the active one. After a reload, find it with `GET /voice/sessions?patient_id=...`.
 - **Token only while active.** Each read of an active session (create, list or get) returns a fresh LiveKit join token for the caller, valid until `expires_at`. Each mint writes a usage row. Tokens are never stored. Other statuses have `token: null`.
-- A session lasts `MEDX_VOICE_SESSION_TTL_MINUTES`, default 15. There is no background job: an active session past `expires_at` becomes `expired` when a request next reads or touches it. `extracting` never expires.
-- Without the `MEDX_LIVEKIT_*` settings (dev only), `server_url` is `ws://localhost:7880` and the token is an obviously fake `dev-fake-token...` string.
+- **Speaker and observers.** The staff member who created the session gets the identity `speaker-<session_id>` with publish rights: the patient talks on that device. Everyone else gets a subscribe-only token with their own `observer-<user_id>-...` identity. A second tab of the creator takes the speaker's place.
+- **Data policy.** Each session stores `local_only` unless the patient has the internal `external_speech_ok` flag, `MEDX_VOICE_EXTERNAL_SPEECH=true` and `MEDX_ENVIRONMENT` is `dev` or `staging` (the setting is refused anywhere else at startup). The flag isn't in the contract. Only the seed (on its role-play patient `p-demo-001`) and the admin CLI's `allow-external-speech` set it. The contract's `synthetic` label doesn't count, because `POST /patients` puts it on every patient. The worker reads the policy from the internal GET; the dashboard response doesn't show it.
+- A session lasts `MEDX_VOICE_SESSION_TTL_MINUTES`, default 15. `extracting` lasts `MEDX_VOICE_EXTRACTING_SECONDS`, default 120, then the session fails with `error: "extracting_timeout"`. The runtime's sweep applies both every few seconds, and a request that reads or touches the session applies them first.
+- `server_url` is `MEDX_LIVEKIT_URL`, the address the browser uses. The backend calls LiveKit's server API at `MEDX_LIVEKIT_INTERNAL_URL` when it is set (inside compose, e.g. `http://livekit:7880`), else at `MEDX_LIVEKIT_URL`.
+- Without the `MEDX_LIVEKIT_*` settings (dev only), `server_url` is `ws://localhost:7880`, the token is an obviously fake `dev-fake-token...` string, and no agent is dispatched.
 - A `completed` session points to the saved ClinicalText (`result_item_id`); a `failed` one has `error`.
-- Every status change writes a `voice_session_updated` event, an audit entry and a usage row.
-- The backend can't end a LiveKit call. The worker must close the room at `expires_at` (S1-R33).
+- Every status change writes a `voice_session_updated` event, an audit entry and a usage row. Every end (completed, failed, expired) also asks LiveKit to delete the room, so the call ends.
 
 ```bash
 # Writes a session (it stays in the database and expires after 15 minutes).
@@ -380,9 +395,10 @@ curl -s $B/voice/sessions -H "$A" -H 'content-type: application/json' \
 curl -s "$B/voice/sessions?patient_id=p-demo-001" -H "$A" | jq '.[] | {session_id, status}'
 ```
 
-**For the Voice Agent worker** (service `voice_agent`, both scopes):
-1. Post the intake as a `ClinicalText` item with `source.kind` `voice_agent` (scope `items:voice`).
-2. Move the session to `completed` with that item's id as `result_item_id` (scope `voice_sessions:write`, see [below](#post-internalvoicesessionssession_idstatus)).
+**For the Voice Agent worker** (service `voice_agent`, both scopes), see [the internal endpoints](#voice-agent-worker):
+1. Read the session (`GET /internal/voice/sessions/{session_id}`) and refuse a dispatch for a session that isn't `active`.
+2. Claim it with your `worker_id`; keep the `generation`.
+3. `extracting`, then finalize with the `ClinicalText`, or fail with a code. Each carries the `generation`.
 
 ### Health
 
@@ -397,28 +413,36 @@ Health is not in the contract.
 
 These are **not part of the contract** and are left out of the OpenAPI document. They may change without a contract version. Don't build the dashboard on them.
 
-### `POST /internal/voice/sessions/{session_id}/status`
+### Voice Agent worker
 
-Called by the Voice Agent worker (S1-R33), with a service token that has `voice_sessions:write`. Staff tokens get 403 `service_only`.
+Called by the Voice Agent worker (S1-R33) with a service token that has `voice_sessions:write`; finalize also needs `items:voice`. Staff tokens get 403 `service_only`. Unknown body fields are 422. Models are in `api/voice.py`.
 
-Body (`StatusChange` in `api/voice.py`; unknown fields are 422):
-
-| Field | Type | Rule |
+| Method and path | Body → response | Codes |
 |---|---|---|
-| `status` | `extracting`, `completed` or `failed` | the target status |
-| `result_item_id` | string | required for `completed`, and only then; a ClinicalText of the same patient (422 `bad_result_item`) |
-| `error` | string, 1–2000 characters | required for `failed`, and only then |
-| `usage` | object, optional | `audio_seconds`, `asr_seconds`, `llm_tokens_in`, `llm_tokens_out`, `tts_characters`, `asr_model`, `llm_model`, `tts_model` |
+| `GET /internal/voice/sessions/{session_id}` | → `{session_id, patient_id, status, data_policy, expires_at, room, speaker_identity, generation, extracting_deadline, language, mode}`, never a token | 200, 404 |
+| `POST /internal/voice/sessions/{session_id}/claim` | `{worker_id}` → `{generation}` | 200, 404, 409 `session_not_active`, 409 `already_claimed` |
+| `POST /internal/voice/sessions/{session_id}/status` | `{status: "extracting" \| "failed", generation, error? or code?, usage?}` → `VoiceSession` | 200, 404, 409, 422 |
+| `POST /internal/voice/sessions/{session_id}/fail` | `{generation, code, usage?}` → `VoiceSession` | 200, 404, 409, 422 |
+| `POST /internal/voice/sessions/{session_id}/finalize` | `{generation, item, usage?}` → `{session_id, status, item_id, result_item_id, graph_id}` (`result_item_id` = `item_id`) | 200, 403, 404, 409, 422 |
 
-- Returns the `VoiceSession` (200), without a token.
-- Allowed: `active` → `extracting` → `completed`; `active` or `extracting` → `failed`. Anything else is 409 `bad_transition`, including any change to an expired session.
-- Sending the same change again (same status, `result_item_id` and `error`) returns 200 and records nothing. The same status with other details is 409 `bad_transition`.
+- **Claim.** Only an `active`, unexpired session. The first claim sets `generation` to 1 and keeps `worker_id` and the claiming service account for the rest of the session: the same `worker_id` from the same account gets the same generation again, anyone else gets 409 `already_claimed`. There is no takeover; a dead worker's session expires or times out.
+- **Generation.** `status`, `fail` and `finalize` must come from the service account that claimed the session and carry the claim's `generation`; otherwise 409 `stale_generation`.
+- **status.** `active` → `extracting` (sets `extracting_deadline`), or `active`/`extracting` → `failed` with `error` (1–2000 characters) or `code` (a short code, stored as `error`). `completed` is refused (422): use finalize.
+- **fail.** Like status `failed`; `code` (`^[a-z][a-z0-9_]{0,63}$`) becomes the session's `error`.
+- **finalize.** From `active` or `extracting` (the worker may skip `extracting`). `item` is the intake `ClinicalText`: same patient as the session (422 `wrong_patient`), `source` `{"kind": "voice_agent", "record_id": "<session_id>"}` (422 `wrong_session`), `data_policy` at least the session's (422 `policy_too_open`; set it explicitly, because a voice_agent item would otherwise default to `external_allowed`). In one transaction, under the patient's lock: the item is saved with the server's `available_at`, its compile job and `item_added` event, and the session is completed with its audit entry, usage row, event and room deletion. `graph_id` is as in `ItemCreated`.
+- `usage` (optional on status, fail and finalize): `audio_seconds`, `asr_seconds`, `llm_tokens_in`, `llm_tokens_out`, `tts_characters`, `asr_model`, `llm_model`, `tts_model`.
+- Any change to a session past `expires_at` or `extracting_deadline` first closes it (expired, or failed `extracting_timeout`); that is kept, and the request gets 409. The time is read once the request holds the session's lock (and, for finalize, the patient's), so a request that waited on a lock past a deadline is refused too.
 
 ```bash
-# Writes a status change. VOICE_TOKEN is the mxs_ token from create-service.
+# VOICE_TOKEN is the mxs_ token from create-service.
+curl -s $B/internal/voice/sessions/vs-0123456789ab/claim -H "Authorization: Bearer $VOICE_TOKEN" \
+  -H 'content-type: application/json' -d '{"worker_id":"voice-1:job-42"}'
+# {"generation":1}
 curl -s $B/internal/voice/sessions/vs-0123456789ab/status -H "Authorization: Bearer $VOICE_TOKEN" \
-  -H 'content-type: application/json' -d '{"status":"extracting","usage":{"audio_seconds":95.5}}'
+  -H 'content-type: application/json' -d '{"status":"extracting","generation":1,"usage":{"audio_seconds":95.5}}'
 ```
+
+**Dispatch and room deletion** (no endpoint). Creating a session writes a `dispatch` row to `voice_outbox` in the same transaction; every end writes a `delete_room` row. The runtime's voice loop sends them with LiveKit's Twirp API: `AgentDispatchService/CreateDispatch` (agent `MEDX_VOICE_AGENT_NAME`, default `medx-intake`, room `medx-voice-<session_id>`, metadata exactly `{"session_id": "..."}`) and `RoomService/DeleteRoom`. The calls go to `MEDX_LIVEKIT_INTERNAL_URL`, or `MEDX_LIVEKIT_URL` when it is unset. Each row keeps one `request_id` across retries; before a retry the loop checks `ListDispatch`, so a lost answer doesn't make a second dispatch. A room that doesn't exist yet (Twirp `not_found`: the earlier try failed before LiveKit made it) has no dispatch, so the retry sends; other `ListDispatch` failures back off. Failures back off (5 s doubling, up to 5 minutes) and stop after 8 tries. A dispatch for a session that is no longer active is `skipped`, and so is every row when LiveKit isn't configured.
 
 ### `GET /internal/voice/usage`
 
@@ -438,11 +462,9 @@ curl -s "$B/internal/audit?patient_id=p-demo-001&limit=5" -H "Authorization: Bea
 
 | What | State | Task (owner) |
 |---|---|---|
-| Regenerate | `POST /graphs/{graph_id}/regenerate` checks the graph exists, then answers 501 `not_implemented` | S1-R68 (Nui), needs S1-R65 |
-| Compile on new data | `POST .../items` calls `app.state.compile_trigger` after commit; the default does nothing, so `graph_id` stays `null`. Hook: `backend/src/medx_backend/compile_trigger.py` | S1-R65 (Nui) |
-| Running graphs | No node runs or outputs are written except by the seed. The Executor will write `graph_compiled`, `node_updated` and `checkpoint_waiting` events with `events.py` | S1-R66, S1-R67 (Nui) |
+| Image Readers and the Pharma Agent | Their nodes compile but run as `unsupported` (no handlers yet in `medx_graph`). A T3 checkpoint opens with the Alerts only | S1-R74 follow-up (Nui, Wan) |
 | Replay | No endpoint. `GET /graphs/{graph_id}/snapshot` already returns what a Replay needs as input | S1-R68 (Nui), S2-R45 |
-| Voice Agent worker | The backend side exists; the worker (LiveKit Agents) does not | S1-R33 (Wan, Nano) |
+| Voice Agent worker | The backend side exists, dispatch included. The worker (`voice/`) is being moved to the internal endpoints; neither has run against a live LiveKit server yet | S1-R33 (Wan, Nano) |
 | Pagination | List endpoints return everything; see [mapping.md](mapping.md#lists-that-will-need-pagination) | contract change, later |
 
 ## Open questions
@@ -451,3 +473,5 @@ Places where the code and the contract disagree, or where a choice is still open
 
 1. **The Voice Agent service can't upload audio.** `audio/webm` is allowed for Voice Agent recordings (`storage.py`), but `POST /patients/{patient_id}/files` is staff only, and no service scope allows uploads. A browser can upload a recording with the staff token; if the worker should store recordings itself, it needs a scope.
 2. **Reads of an active voice session write.** `GET /voice/sessions` and `GET /voice/sessions/{session_id}` mint a token and write a usage row each time. A GET with a side effect is by design (S2-R46), but polling them inflates `minted` counts. The contract doesn't mention it.
+3. **Regenerate's documented codes.** Contract 1.1.0 still lists 501 for `POST /graphs/{graph_id}/regenerate` and doesn't list 422. The backend now answers 201, 404 or 422 `regenerate_invalid` (same Problem shape). The next contract minor release should drop 501 and add 422; no contract code depends on it.
+4. **Compile failures have no event.** A compile job that fails (CompileError) is kept with its reasons in `compile_jobs.error` and an audit entry `compile_failed`, but the contract has no event type for it, so the dashboard isn't told. The `graph_id` from `ItemCreated` then never appears.

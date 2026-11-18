@@ -8,6 +8,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_JWT_SECRET = "dev-only-insecure-jwt-secret-do-not-use-outside-dev"
 DEV_S3_SECRET = "medx-dev-secret"
+EXTERNAL_SPEECH_ENVIRONMENTS = frozenset({"dev", "staging"})
+"""Where MEDX_VOICE_EXTERNAL_SPEECH may be on: role-play patients only, never production."""
 
 
 class Settings(BaseSettings):
@@ -62,9 +64,35 @@ class Settings(BaseSettings):
     # Voice sessions (DESIGN.md C7). With all three LiveKit settings the backend mints real LiveKit join
     # tokens; without them it hands out fake dev tokens, which is refused outside dev.
     livekit_url: str | None = None
+    # Where the backend itself calls LiveKit's server API (dispatch, room deletion), e.g. http://livekit:7880
+    # inside compose, where MEDX_LIVEKIT_URL (the browser's address) would point at the backend's own container.
+    # Unset: MEDX_LIVEKIT_URL. Join tokens always carry MEDX_LIVEKIT_URL.
+    livekit_internal_url: str | None = None
     livekit_api_key: str | None = None
     livekit_api_secret: str | None = None
     voice_session_ttl_minutes: int = Field(default=15, gt=0)
+    # A session may use external speech services (stored data policy external_allowed) only when its patient has
+    # the internal external_speech_ok flag (seed role-play patients, `admin allow-external-speech`) AND this is
+    # on. It is refused at startup outside dev and staging. Every other session is local_only.
+    voice_external_speech: bool = False
+    # The LiveKit agent name the backend dispatches for each new session (explicit dispatch).
+    voice_agent_name: str = Field(default="medx-intake", min_length=1, max_length=128)
+    # How long a session may stay `extracting` before the sweep marks it failed (extracting_timeout).
+    voice_extracting_seconds: float = Field(default=120.0, gt=0)
+
+    # The Case Graph runtime (medx_backend.runtime): compiles new items and runs graphs in this process.
+    # Off in the test suite unless a test drives it. Model Providers come from MEDX_GATEWAY_* (gateway/README.md).
+    runtime_enabled: bool = True
+    runtime_scan_seconds: float = Field(default=5.0, gt=0, description="Seconds between scans for pending work.")
+    runtime_lease_seconds: float = Field(default=30.0, gt=0, description="Lease per graph run; renewed every third.")
+    runtime_max_graphs: int = Field(default=4, ge=1, description="Graphs run at once in this process.")
+    runtime_node_deadline_seconds: float = Field(default=120.0, gt=0)
+    runtime_stop_timeout_seconds: float = Field(
+        default=15.0, gt=0, description="On shutdown, how long to wait for graph runs to stop before giving up."
+    )
+    runtime_model_provider: str | None = Field(
+        default=None, description="Gateway Provider for Reader: Text and Reasoning; default the first own model."
+    )
 
     @property
     def dev(self) -> bool:
@@ -82,9 +110,13 @@ class Settings(BaseSettings):
             raise ValueError("MEDX_CORS_ORIGINS can't contain '*' when MEDX_ENVIRONMENT is not 'dev'; list the origins")
         if len(self.jwt_secret) < 32:
             raise ValueError("MEDX_JWT_SECRET must be at least 32 characters")
+        if self.voice_external_speech and self.environment not in EXTERNAL_SPEECH_ENVIRONMENTS:
+            raise ValueError("MEDX_VOICE_EXTERNAL_SPEECH is only allowed when MEDX_ENVIRONMENT is 'dev' or 'staging'")
         livekit = (self.livekit_url, self.livekit_api_key, self.livekit_api_secret)
         if any(livekit) and not all(livekit):
             raise ValueError("set all of MEDX_LIVEKIT_URL, MEDX_LIVEKIT_API_KEY and MEDX_LIVEKIT_API_SECRET, or none")
+        if self.livekit_internal_url and not all(livekit):
+            raise ValueError("MEDX_LIVEKIT_INTERNAL_URL needs MEDX_LIVEKIT_URL, _API_KEY and _API_SECRET")
         if not self.dev and not all(livekit):
             raise ValueError("MEDX_LIVEKIT_URL, _API_KEY and _API_SECRET must be set when MEDX_ENVIRONMENT is not 'dev'")
         return self

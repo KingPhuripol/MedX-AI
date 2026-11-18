@@ -86,6 +86,7 @@ def settings(database_url: str) -> Settings:
         s3_bucket="medx-test-files",
         max_upload_mb=1,
         demo_password=PASSWORD,
+        runtime_enabled=False,  # tests that need the Case Graph runtime drive one themselves (test_runtime.py)
     )
 
 

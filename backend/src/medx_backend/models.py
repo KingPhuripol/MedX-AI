@@ -8,7 +8,7 @@ and on the way out.
 Append-only (DESIGN.md C12): data items, outputs, checkpoint decisions, the audit log, live
 events and the voice usage log can't be updated or deleted, and a graph can't be deleted or
 changed except for its `status`. The migrations add triggers that enforce this in Postgres. Node
-runs and voice sessions do change: they are run state, not records.
+runs, voice sessions and the voice outbox do change: they are run state, not records.
 """
 
 from datetime import datetime
@@ -77,6 +77,11 @@ class Patient(Base):
     age_years: Mapped[int | None] = mapped_column(Integer)
     encounter_id: Mapped[str | None] = mapped_column(String(64))
     synthetic: Mapped[bool] = mapped_column(Boolean, default=True)
+    external_speech_ok: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"),
+        comment="Internal, not in the contract. Voice sessions may use external speech services only for a patient "
+        "with this set (seed role-play patients, `admin allow-external-speech`). `synthetic` doesn't allow it.",
+    )
     created_at: Mapped[datetime] = mapped_column(TZ)
     created_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id"))
 
@@ -103,9 +108,14 @@ class DataItem(Base):
         ForeignKey("service_accounts.service_id"), comment="Set instead of author_id when a service posted the item."
     )
     created_at: Mapped[datetime] = mapped_column(TZ)
+    seq: Mapped[int] = mapped_column(
+        BigInteger,
+        comment="Per-patient order of saving, 1, 2, 3...: assigned under the patient's lock, so it is also commit order.",
+    )
 
     __table_args__ = (
         Index("ix_data_items_patient_available", "patient_id", "available_at"),
+        Index("uq_data_items_patient_seq", "patient_id", "seq", unique=True),
         Index("ix_data_items_patient_type", "patient_id", "data_type"),
         CheckConstraint("author_id IS NULL OR author_service_id IS NULL", name="one_author"),
     )
@@ -148,9 +158,114 @@ class Graph(Base):
     graph: Mapped[dict[str, Any]] = mapped_column(JSONB)
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, comment="The exact Snapshot compiled from, for Replay.")
     created_at: Mapped[datetime] = mapped_column(TZ)
+    reviewer_role: Mapped[str | None] = mapped_column(
+        String(32), comment="The reviewer of the graph's Human Checkpoint (nurse, doctor, pharmacist); the stage."
+    )
+    experiment: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"),
+        comment="A Regenerate / Ablation graph: its checkpoint stays out of the live queue and its "
+        "ConfirmedResults never enter a live Snapshot.",
+    )
 
-    # A patient's graphs in order (GET /patients/{id}/graphs, the newest graph in the queue).
-    __table_args__ = (Index("ix_graphs_patient_created", "patient_id", "created_at"),)
+    __table_args__ = (
+        # A patient's graphs in order (GET /patients/{id}/graphs, the newest graph in the queue).
+        Index("ix_graphs_patient_created", "patient_id", "created_at"),
+        # Graphs the runtime's recovery scan looks at.
+        Index("ix_graphs_runnable", "status", postgresql_where=text("status IN ('compiled', 'running')")),
+    )
+
+
+class CompileJob(Base):
+    """A durable request to compile one stage graph (the Compiler's work queue).
+
+    Inserted in the same transaction as the data item that starts it, so a job is never lost: the
+    compile trigger is only a wake-up hint, and the runtime's periodic scan finds every pending job.
+    The Snapshot cutoff is fixed here (the trigger item's `seq` and `available_at`), so an item saved
+    later can't leak into this graph. `graph_id` is chosen up front, so a repeated compile can't make
+    a second graph. A patient's jobs are compiled in `trigger_seq` order.
+    """
+
+    __tablename__ = "compile_jobs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.patient_id"))
+    encounter_id: Mapped[str | None] = mapped_column(String(64))
+    trigger_item_id: Mapped[str] = mapped_column(ForeignKey("data_items.item_id"))
+    stage: Mapped[str] = mapped_column(String(8), comment="medx_graph.Stage: t1, t2 or t3.")
+    cutoff: Mapped[datetime] = mapped_column(TZ, comment="Snapshot assessment time: the trigger item's available_at.")
+    trigger_seq: Mapped[int] = mapped_column(
+        BigInteger, comment="The trigger item's seq: the Snapshot has only items with seq <= this, even backdated ones."
+    )
+    graph_id: Mapped[str] = mapped_column(String(128), unique=True, comment="The id the compiled graph gets.")
+    status: Mapped[str] = mapped_column(String(16), comment="pending, done or failed.")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    not_before: Mapped[datetime | None] = mapped_column(
+        TZ, comment="Set when a runner claims the job (a short lease) and after a transient error (backoff)."
+    )
+    error: Mapped[str | None] = mapped_column(Text, comment="Why the compile failed (CompileError problems).")
+    created_at: Mapped[datetime] = mapped_column(TZ)
+    finished_at: Mapped[datetime | None] = mapped_column(TZ)
+
+    __table_args__ = (
+        UniqueConstraint("trigger_item_id", "stage", name="uq_compile_jobs_trigger_stage"),
+        Index("ix_compile_jobs_pending", "patient_id", "trigger_seq", postgresql_where=text("status = 'pending'")),
+        CheckConstraint("status IN ('pending', 'done', 'failed')", name="known_status"),
+        CheckConstraint("status <> 'failed' OR error IS NOT NULL", name="failed_has_error"),
+    )
+
+
+class GraphLease(Base):
+    """Which runtime worker runs a graph (medx_graph.ports.Claim). Every run-state write checks the
+    token and expiry in its own transaction; an expired lease may be taken over (recovery)."""
+
+    __tablename__ = "graph_leases"
+
+    graph_id: Mapped[str] = mapped_column(ForeignKey("graphs.graph_id"), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(128))
+    token: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(TZ)
+
+
+class GraphRetry(Base):
+    """Backoff for a graph whose run failed unexpectedly (an exception, not a node failure).
+
+    The recovery scan skips the graph until `not_before` and takes the earliest eligible graphs
+    first, so one broken graph can't hold back newer work. After `runner.MAX_GRAPH_ATTEMPTS` the
+    graph is marked failed, with a `graph_run_failed` audit entry.
+    """
+
+    __tablename__ = "graph_retries"
+
+    graph_id: Mapped[str] = mapped_column(ForeignKey("graphs.graph_id"), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer)
+    not_before: Mapped[datetime] = mapped_column(TZ)
+    error: Mapped[str | None] = mapped_column(Text, comment="The exception type of the last failure, no patient text.")
+
+
+class GatewayCall(Base):
+    """The Model Gateway call log (R70): one row per attempt, written by medx_backend.runtime.PostgresCallSink.
+
+    The start is committed before any request leaves; the outcome is filled in once (a conditional
+    update). No foreign key to node_runs: the start is written before the node's run is saved, and a
+    call may outlive a crashed run. Holds ids, hashes and safe codes only, never prompt or reply text.
+    """
+
+    __tablename__ = "gateway_calls"
+
+    call_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(TZ, index=True)
+    graph_id: Mapped[str | None] = mapped_column(String(128), index=True)
+    node_id: Mapped[str | None] = mapped_column(String(128))
+    node_run_id: Mapped[str | None] = mapped_column(String(300))
+    voice_session_id: Mapped[str | None] = mapped_column(String(64))
+    provider_name: Mapped[str] = mapped_column(String(200))
+    provider_kind: Mapped[str | None] = mapped_column(String(32))
+    revision: Mapped[str | None] = mapped_column(String(200))
+    egress: Mapped[bool] = mapped_column(Boolean)
+    attempt: Mapped[dict[str, Any]] = mapped_column(JSONB, comment="medx_gateway.CallAttempt as JSON.")
+    status: Mapped[str | None] = mapped_column(String(16), comment="Empty until finished: outcome unknown.")
+    finished_at: Mapped[datetime | None] = mapped_column(TZ)
+    outcome: Mapped[dict[str, Any] | None] = mapped_column(JSONB, comment="medx_gateway.CallOutcome as JSON.")
 
 
 class NodeRunRow(Base):
@@ -269,14 +384,75 @@ class VoiceSessionRow(Base):
     result_item_id: Mapped[str | None] = mapped_column(ForeignKey("data_items.item_id"))
     error: Mapped[str | None] = mapped_column(Text)
     ended_at: Mapped[datetime | None] = mapped_column(TZ, comment="When the session reached its final status.")
+    data_policy: Mapped[str] = mapped_column(
+        String(32), default="local_only", server_default=text("'local_only'"),
+        comment="Stored policy: external_allowed only for a patient with external_speech_ok, with "
+        "MEDX_VOICE_EXTERNAL_SPEECH in dev or staging. The saved ClinicalText can't be less strict.",
+    )
+    speaker_identity: Mapped[str] = mapped_column(
+        String(128), comment="The LiveKit identity of the creator's token, the only one that may publish audio."
+    )
+    generation: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0"),
+        comment="0 until a worker claims the session; then the fence every worker write must carry.",
+    )
+    worker_id: Mapped[str | None] = mapped_column(String(128), comment="The worker holding the claim.")
+    worker_service_id: Mapped[str | None] = mapped_column(
+        ForeignKey("service_accounts.service_id"),
+        comment="The service account that claimed the session; every later worker write must come from it.",
+    )
+    claimed_at: Mapped[datetime | None] = mapped_column(TZ)
+    extracting_deadline: Mapped[datetime | None] = mapped_column(
+        TZ, comment="Set on entering extracting; the sweep fails the session after it (extracting_timeout)."
+    )
 
     __table_args__ = (
         Index("uq_voice_sessions_one_active", "patient_id", unique=True, postgresql_where=text("status = 'active'")),
+        # The runtime's sweep: active sessions past expires_at, extracting ones past their deadline.
+        Index("ix_voice_sessions_open", "status", postgresql_where=text("status IN ('active', 'extracting')")),
         CheckConstraint(
             "status IN ('active', 'extracting', 'completed', 'failed', 'expired')", name="known_status"
         ),
         CheckConstraint("status <> 'completed' OR result_item_id IS NOT NULL", name="completed_has_result"),
         CheckConstraint("status <> 'failed' OR error IS NOT NULL", name="failed_has_error"),
+        CheckConstraint("data_policy IN ('local_only', 'external_allowed')", name="known_policy"),
+        CheckConstraint("status <> 'extracting' OR extracting_deadline IS NOT NULL", name="extracting_has_deadline"),
+        CheckConstraint("(generation = 0) = (worker_id IS NULL)", name="claim_has_worker"),
+        CheckConstraint("(generation = 0) = (worker_service_id IS NULL)", name="claim_has_service"),
+    )
+
+
+class VoiceOutbox(Base):
+    """LiveKit server calls owed for voice sessions (DESIGN.md C7), sent by the runtime's voice loop.
+
+    A `dispatch` row is written in the same transaction as the session it dispatches the agent for,
+    and a `delete_room` row in the same transaction as the session's final status, so neither is
+    lost. `request_id` is fixed when the row is written and reused on every retry. One row per
+    (session, kind).
+    """
+
+    __tablename__ = "voice_outbox"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(16), comment="dispatch or delete_room.")
+    session_id: Mapped[str] = mapped_column(ForeignKey("voice_sessions.session_id"))
+    room: Mapped[str] = mapped_column(String(128))
+    request_id: Mapped[str] = mapped_column(String(64), unique=True)
+    status: Mapped[str] = mapped_column(String(16), comment="pending, sent, skipped or failed.")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    not_before: Mapped[datetime | None] = mapped_column(
+        TZ, comment="Set when the loop claims the row (a short lease) and after a failure (backoff)."
+    )
+    error: Mapped[str | None] = mapped_column(Text, comment="Last failure: a status code or exception type only.")
+    dispatch_id: Mapped[str | None] = mapped_column(String(128), comment="LiveKit's id for the dispatch.")
+    created_at: Mapped[datetime] = mapped_column(TZ)
+    finished_at: Mapped[datetime | None] = mapped_column(TZ)
+
+    __table_args__ = (
+        UniqueConstraint("session_id", "kind", name="uq_voice_outbox_session_kind"),
+        Index("ix_voice_outbox_pending", "id", postgresql_where=text("status = 'pending'")),
+        CheckConstraint("kind IN ('dispatch', 'delete_room')", name="known_kind"),
+        CheckConstraint("status IN ('pending', 'sent', 'skipped', 'failed')", name="known_status"),
     )
 
 

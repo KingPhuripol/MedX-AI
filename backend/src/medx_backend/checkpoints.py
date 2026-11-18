@@ -3,7 +3,12 @@
 A checkpoint is a HUMAN_CHECKPOINT node of a graph. What it shows is every output that
 reaches it along an edge: the Reasoning or Pharma Agent results and the Red-flag Alerts.
 Each one needs exactly one review. The decision is saved as a ConfirmedResult data item, with an
-`item_added` and a `checkpoint_decided` event in the same transaction.
+`item_added` and a `checkpoint_decided` event in the same transaction (none for an experiment graph:
+its decision is not live data, see `decide`).
+
+An edited output is stored under `edit_output_id(client id)`: `edit-` + the id the client sent. Node
+outputs are always `o-...` (medx_graph.output_id_prefix), so an edit can never take the id a pending
+node will generate, which would make that node's write fail on every retry.
 """
 
 from collections import defaultdict
@@ -33,8 +38,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import events, models, permissions, store
 from .errors import ApiError, not_found
 
-# Node runs in these states are finished; a graph whose runs are all finished is completed.
-FINISHED = {NodeStatus.DONE, NodeStatus.CACHED, NodeStatus.SKIPPED}
+# Node runs in these states are finished; a graph whose runs are all finished is completed. FAILED counts:
+# a nurse can review the Alerts after Reasoning failed, and the reviewed graph must still complete.
+FINISHED = {NodeStatus.DONE, NodeStatus.CACHED, NodeStatus.SKIPPED, NodeStatus.FAILED}
+
+EDIT_PREFIX = "edit-"
+MAX_OUTPUT_ID = 128
+"""The outputs.output_id column length."""
+
+
+def edit_output_id(client_id: str) -> str:
+    """The stored id of a staff edit: the client's id in the `edit-` namespace (kept as is if already there)."""
+    return client_id if client_id.startswith(EDIT_PREFIX) else EDIT_PREFIX + client_id
 
 
 @dataclass
@@ -76,8 +91,13 @@ async def views(
     patient_id: str | None = None,
     graph_id: str | None = None,
     node_id: str | None = None,
+    include_experiments: bool = False,
 ) -> list[View]:
-    """Checkpoints that are waiting for a decision or already decided, oldest first."""
+    """Checkpoints that are waiting for a decision or already decided, oldest first.
+
+    Checkpoints of experiment graphs (Regenerate / Ablation) are left out unless asked for: they are
+    not part of the live review queue. They can still be read with their graph and decided by id.
+    """
     q = (
         select(models.NodeRunRow, models.Graph, models.CheckpointDecision)
         .join(models.Graph, models.Graph.graph_id == models.NodeRunRow.graph_id)
@@ -87,6 +107,8 @@ async def views(
             & (models.CheckpointDecision.node_id == models.NodeRunRow.node_id),
         )
     )
+    if not include_experiments:
+        q = q.where(~models.Graph.experiment)
     if patient_id is not None:
         q = q.where(models.Graph.patient_id == patient_id)
     if graph_id is not None:
@@ -158,10 +180,13 @@ def _final_output(original: Any, review, now: datetime, existing_ids: set[str]) 
         )
     if (edited.graph_id, edited.node_id) != (original.graph_id, original.node_id):
         raise ApiError(422, f"edit of {original.output_id} must keep its graph_id and node_id", "bad_edit")
-    if edited.output_id in existing_ids:
-        raise ApiError(409, f"output_id {edited.output_id!r} already exists; an edit needs a new id", "id_conflict")
-    # The server sets time and policy (C5). The edit is derived from the original, so it keeps its policy.
+    new_id = edit_output_id(edited.output_id)
+    if new_id in existing_ids:
+        raise ApiError(409, f"output_id {new_id!r} already exists; an edit needs a new id", "id_conflict")
+    # The server sets the id namespace, time and policy (C5). The edit is derived from the original, so it
+    # keeps its policy.
     payload = store.OUTPUT.dump_python(edited, mode="json") | {
+        "output_id": new_id,
         "produced_at": now.isoformat(),
         "data_policy": str(original.data_policy),
     }
@@ -172,14 +197,18 @@ async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: m
     """Save one reviewer's decision on one checkpoint. Commits; raises ApiError on any problem."""
     graph_id, node_id = split_id(cid)
 
-    # Lock the checkpoint's run row so two reviewers can't both pass the checks below.
+    graph_row = await session.get(models.Graph, graph_id)
+    if graph_row is None:
+        raise not_found("checkpoint", cid)
+    # The patient's write lock first (a graph's patient never changes), then the checkpoint's run row so
+    # two reviewers can't both pass the checks below. The ConfirmedResult is stamped after both.
+    await store.lock_patient(session, graph_row.patient_id)
     run = await session.scalar(
         select(models.NodeRunRow)
         .where(models.NodeRunRow.graph_id == graph_id, models.NodeRunRow.node_id == node_id)
         .with_for_update()
     )
-    graph_row = await session.get(models.Graph, graph_id)
-    if run is None or graph_row is None:
+    if run is None:
         raise not_found("checkpoint", cid)
     graph = store.load_graph(graph_row)
     node = next((n for n in graph.nodes if n.node_id == node_id), None)
@@ -202,9 +231,12 @@ async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: m
         raise ApiError(422, "every output shown needs exactly one review; " + "; ".join(parts), "reviews_mismatch")
 
     now = store.now()
-    edit_ids = [r.edited_output.output_id for r in body.reviews if r.edited_output is not None]
+    edit_ids = [edit_output_id(r.edited_output.output_id) for r in body.reviews if r.edited_output is not None]
     if len(edit_ids) != len(set(edit_ids)):
         raise ApiError(422, "each edit needs its own new output_id", "bad_edit")
+    if any(len(i) > MAX_OUTPUT_ID for i in edit_ids):
+        raise ApiError(422, f"an edit's output_id must be at most {MAX_OUTPUT_ID - len(EDIT_PREFIX)} characters",
+                       "bad_edit")
     existing = set(
         (await session.scalars(select(models.Output.output_id).where(models.Output.output_id.in_(edit_ids)))).all()
     ) if edit_ids else set()
@@ -238,8 +270,8 @@ async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: m
     )
 
     try:
-        session.add(
-            store.item_row(confirmation, request_hash=stable_hash(confirmation), author_id=user.user_id, created_at=now)
+        await store.add_item_row(
+            session, confirmation, request_hash=stable_hash(confirmation), author_id=user.user_id, created_at=now
         )
         for out in edits:
             session.add(store.output_row(out, origin="staff_edit", created_at=now))
@@ -264,10 +296,11 @@ async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: m
             confirmation_item_id=confirmation.item_id,
             decisions={r.output_id: str(r.decision) for r in reviews},
         )
-        await events.item_added(session, confirmation)
-        await events.checkpoint_decided(
-            session, patient_id=graph.patient_id, graph_id=graph_id, node_id=node_id, item_id=confirmation.item_id
-        )
+        if not graph_row.experiment:  # an experiment's review is not live data: no events (docs/api/events.md)
+            await events.item_added(session, confirmation)
+            await events.checkpoint_decided(
+                session, patient_id=graph.patient_id, graph_id=graph_id, node_id=node_id, item_id=confirmation.item_id
+            )
         await session.commit()
     except IntegrityError as e:
         # The run row is locked, so this is almost always an edit id another decision just used.

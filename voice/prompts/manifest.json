@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "about": "Pre-recorded Thai lines for the intake script (fallback when Paxa TTS is not allowed or has no key). Record each line from the synthetic script only, save it under prompts/audio/ with the file name below (WAV or MP3; mono; any rate, the worker resamples). No audio is committed: prompts/audio/ is git-ignored. 'text' must match medx_voice/intake.py; a test checks it.",
+  "prompts": {
+    "greeting": {
+      "file": "audio/greeting.wav",
+      "text": "สวัสดีค่ะ ดิฉันเป็นผู้ช่วยซักประวัติเบื้องต้น จะถามคำถามสั้น ๆ ก่อนพบพยาบาลนะคะ"
+    },
+    "ask_chief_complaint": {
+      "file": "audio/ask_chief_complaint.wav",
+      "text": "วันนี้มาด้วยอาการอะไรคะ"
+    },
+    "ask_onset": {
+      "file": "audio/ask_onset.wav",
+      "text": "อาการนี้เริ่มเป็นตั้งแต่เมื่อไหร่ หรือเป็นมานานเท่าไหร่แล้วคะ"
+    },
+    "ask_severity": {
+      "file": "audio/ask_severity.wav",
+      "text": "ถ้าให้คะแนนความรุนแรงจาก 0 ถึง 10 ตอนนี้ประมาณเท่าไหร่คะ"
+    },
+    "ask_symptoms": {
+      "file": "audio/ask_symptoms.wav",
+      "text": "มีอาการอื่นร่วมด้วยไหมคะ เช่น ไข้ คลื่นไส้ อาเจียน หรือเวียนหัว"
+    },
+    "ask_allergies": {
+      "file": "audio/ask_allergies.wav",
+      "text": "มีประวัติแพ้ยาหรือแพ้อาหารอะไรไหมคะ"
+    },
+    "ask_medications": {
+      "file": "audio/ask_medications.wav",
+      "text": "ตอนนี้ทานยาอะไรอยู่บ้างคะ ทั้งยาประจำและยาที่ซื้อทานเอง"
+    },
+    "ask_past_history": {
+      "file": "audio/ask_past_history.wav",
+      "text": "มีโรคประจำตัวหรือเคยผ่าตัดอะไรมาก่อนไหมคะ"
+    },
+    "reask": {
+      "file": "audio/reask.wav",
+      "text": "ขอโทษค่ะ ช่วยตอบอีกครั้งได้ไหมคะ"
+    },
+    "closing": {
+      "file": "audio/closing.wav",
+      "text": "ขอบคุณค่ะ ข้อมูลนี้จะส่งให้พยาบาลตรวจสอบนะคะ กรุณารอสักครู่ค่ะ"
+    },
+    "time_up": {
+      "file": "audio/time_up.wav",
+      "text": "ขอบคุณค่ะ หมดเวลาซักประวัติแล้ว พยาบาลจะสอบถามเพิ่มเติมนะคะ"
+    }
+  }
+}
