@@ -164,9 +164,9 @@ async def test_paxa_tts_streams_mp3_decoded_to_pcm():
     (request,) = fake.requests
     assert str(request.url) == "https://api.paxalabs.com/v1/tts"
     assert request.headers["authorization"] == f"Bearer {KEY.get_secret_value()}"
-    assert json.loads(request.content) == {"text": LINE.text, "voice": "khanomkrok", "model": "paxa-tts-flash-v1",
+    assert json.loads(request.content) == {"text": LINE.text, "voice": "nomyen", "model": "paxa-tts-flash-v2",
                                            "stream": True}
-    assert speaker.used == {"paxa-tts-flash-v1"} and speaker.characters == len(LINE.text)
+    assert speaker.used == {"paxa-tts-flash-v2"} and speaker.characters == len(LINE.text)
 
 
 async def test_tts_falls_back_with_no_key(tmp_path: Path):
@@ -193,7 +193,7 @@ async def test_tts_falls_back_to_prompt_files_then_text(tmp_path: Path):
     failing = FakePaxa(httpx.Response(500, json={"error": "synthesis failed"}))
     s = settings(paxa_api_key=KEY, tts="auto", prompts_dir=tmp_path)
     speaker = make_tts(s, EXTERNAL, paxa=failing.client(DataPolicy.EXTERNAL_ALLOWED))
-    assert [e.name for e in speaker.engines] == ["paxa-tts-flash-v1", "prompt-files"]
+    assert [e.name for e in speaker.engines] == ["paxa-tts-flash-v2", "prompt-files"]
 
     played = await collect(speaker.say(LINE))
     assert sum(c.samples for c in played) / 48_000 == pytest.approx(0.3, abs=0.05)

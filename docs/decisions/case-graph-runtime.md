@@ -33,7 +33,7 @@ Date: 18 Nov 2026. Owners: Nui and Wan (Case Graph core and Gateway). Designed w
 
 16. **T3 starts on the doctor's new order alone.** It doesn't wait for an in-app T2 decision: T2 needs test results, so a hard gate would block the pharmacist when there is no T2. The demo still runs T2 before T3, as in the proposal. Whether every order must have a recorded T2 review is a team question.
 17. **Dispensed lists stay context only.** The proposal scopes T3 to review before dispensing. A comparison after dispensing would be a separate feature, if the pharmacist wants one.
-18. **Paxa stays on `paxa-tts-flash-v1`** for synthetic patients in dev/staging. The fixed prompts use the female register (ดิฉัน / ค่ะ) and `khanomkrok` is a male voice. Either try a female voice (e.g. `nomyen`, set with `MEDX_VOICE_PAXA_VOICE`) or rewrite the prompts. Try Flash v2 only if synthetic Thai-English prompts mispronounce.
+18. **Paxa uses `paxa-tts-flash-v2` with the female voice `nomyen`** (Wan's choice), for synthetic patients in dev/staging only. The voice matches the fixed prompts' female register (ดิฉัน / ค่ะ); the earlier default `khanomkrok` is male. Change it with `MEDX_VOICE_PAXA_VOICE`.
 19. **Contract 1.2.0 (additive), planned next:**
     - `IntakeFields.severity: str | None` and `field_status: dict[field, "stated" | "none" | "uncertain" | "missing" | "partly_stated"] | None`, filled by the voice worker;
     - `MedicationIssueType.NOT_CHECKED` for the Pharma coverage rules (`pharma.not_in_dictionary*`, `identity_unclear`, `allergy_not_in_dictionary`, `intake_missing`, `dose_not_compared`, `dose_unchecked`), instead of borrowing `omission`;

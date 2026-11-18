@@ -195,7 +195,7 @@ Stop only your own worker process (Ctrl-C in its tmux pane); never use broad com
 | `prompts` | Prompt files, then text only |
 | `text` | Text only |
 
-- **Paxa TTS:** `POST https://api.paxalabs.com/v1/tts` with `Authorization: Bearer $PAXA_API_KEY` and `{"text", "voice": "khanomkrok", "model": "paxa-tts-flash-v1", "stream": true}`. The reply is MP3, streamed. It is decoded as it arrives with **PyAV** (`av==19.0.2`, pinned in `pyproject.toml`; its wheels bundle FFmpeg's MP3 decoder), resampled to 48 kHz mono 16-bit and published as the agent's audio track. A leading ID3 tag is skipped and an unreadable frame is dropped. Model and voice: `MEDX_VOICE_PAXA_TTS_MODEL`, `MEDX_VOICE_PAXA_VOICE`.
+- **Paxa TTS:** `POST https://api.paxalabs.com/v1/tts` with `Authorization: Bearer $PAXA_API_KEY` and `{"text", "voice": "nomyen", "model": "paxa-tts-flash-v2", "stream": true}`. The reply is MP3, streamed. It is decoded as it arrives with **PyAV** (`av==19.0.2`, pinned in `pyproject.toml`; its wheels bundle FFmpeg's MP3 decoder), resampled to 48 kHz mono 16-bit and published as the agent's audio track. A leading ID3 tag is skipped and an unreadable frame is dropped. Model and voice: `MEDX_VOICE_PAXA_TTS_MODEL`, `MEDX_VOICE_PAXA_VOICE`.
 - **Prompt files:** `prompts/manifest.json` lists every fixed line of the script (key, file, Thai text). Record the lines from the synthetic script and save them under `prompts/audio/` with those names (WAV, MP3 or Ogg; any rate). That folder is git-ignored; no audio is committed. A test checks the manifest's text matches `intake.py`.
 - **Text only:** no audio. Every line, whatever speaks it, is also published as a data message on topic `medx.transcript` (`{"type": "agent", "key", "text"}`), and so are the patient's partials and finals (`patient_partial`, `patient_final`), for the dashboard.
 
@@ -230,7 +230,7 @@ All optional unless marked. Names only; never commit values. An empty value coun
 | `MEDX_VOICE_TTS` | `auto` | See above |
 | `PAXA_API_KEY` | none | Paxa; synthetic `external_allowed` sessions only |
 | `MEDX_VOICE_PAXA_BASE_URL`, `MEDX_VOICE_PAXA_ALLOWED_HOSTS` | `https://api.paxalabs.com`, `api.paxalabs.com` | |
-| `MEDX_VOICE_PAXA_TTS_MODEL`, `MEDX_VOICE_PAXA_VOICE`, `MEDX_VOICE_PAXA_STT_MODEL` | `paxa-tts-flash-v1`, `khanomkrok`, `paxa-stt-lite-v1-preview` | |
+| `MEDX_VOICE_PAXA_TTS_MODEL`, `MEDX_VOICE_PAXA_VOICE`, `MEDX_VOICE_PAXA_STT_MODEL` | `paxa-tts-flash-v2`, `nomyen` (female), `paxa-stt-lite-v1-preview` | |
 | `MEDX_LIVEKIT_URL`, `MEDX_LIVEKIT_API_KEY`, `MEDX_LIVEKIT_API_SECRET` | `ws://localhost:7880`, **required**, **required** | The server the worker registers with (the browser's URL; compose's worker uses `ws://127.0.0.1:7880`). No key defaults anywhere |
 | `MEDX_LIVEKIT_INTERNAL_URL` (backend only) | compose: `http://livekit:7880` | The backend's URL for LiveKit server API calls; see "LiveKit dev keys" |
 | `MEDX_VOICE_EXTRAS` (compose build arg) | empty | `asr` builds the image with Typhoon |
@@ -270,6 +270,6 @@ The room URL the job connects to comes from LiveKit Agents' job info (`RunningJo
 ## Open points
 
 - **IntakeFields has no `severity` and no uncertainty marker.** Severity is kept as `"severity: ..."` in `symptoms`, and uncertainty as `"<field>:uncertain"` in `missing_fields`. Adding optional `severity` and `uncertain_fields` would be a minor contract change (1.2.0) for the team to agree. `Utterance` has no field for the ASR original, so it lives in `ClinicalText.text`; an optional `asr_text` would also be a minor change.
-- **Paxa model name.** The brief says `paxa-tts-flash-v1`; R32 and Paxa's docs example use `paxa-tts-flash-v2` (v1 serves 24 kHz only). Both are valid; v1 is the default here, change `MEDX_VOICE_PAXA_TTS_MODEL` to move.
+- **Paxa model and voice.** `paxa-tts-flash-v2` with `nomyen`, a female Thai voice, because the fixed prompts use the female register (ดิฉัน / ค่ะ). Wan chose v2 with a female voice on 18 Nov 2026. Any female v2 voice works (e.g. `foithong`, `sanaechan`). v1-only voices (`padthai`, `somtam`, …) answer `unknown_voice` on v2. Change with `MEDX_VOICE_PAXA_TTS_MODEL` and `MEDX_VOICE_PAXA_VOICE`.
 - **Audio recordings** are not stored (the backend has no service scope for uploads, docs/api open question 1).
 - The energy VAD is simple; Silero VAD (`livekit-plugins-silero`) would cut utterances better in noise, at the cost of an ONNX dependency.

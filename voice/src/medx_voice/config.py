@@ -104,8 +104,8 @@ class VoiceSettings(BaseSettings):
     paxa_base_url: str = "https://api.paxalabs.com"
     paxa_allowed_hosts: Annotated[list[str], NoDecode] = ["api.paxalabs.com"]
     """The only hosts `paxa_base_url` may name (https only). Checked before any request carries the key."""
-    paxa_tts_model: str = "paxa-tts-flash-v1"
-    paxa_voice: str = "khanomkrok"
+    paxa_tts_model: str = "paxa-tts-flash-v2"
+    paxa_voice: str = "nomyen"  # female, matching the prompts' female register (ดิฉัน / ค่ะ)
     paxa_stt_model: str = "paxa-stt-lite-v1-preview"
 
     @field_validator("service_token", "paxa_api_key", "cuda_uuid", mode="before")
