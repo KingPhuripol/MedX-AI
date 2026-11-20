@@ -113,10 +113,13 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 403 | `service_only` | A staff token on a service endpoint |
 | 403 | `wrong_reviewer` | The checkpoint belongs to another role, e.g. a doctor deciding the nurse checkpoint |
 | 404 | `not_found` | The patient, graph, checkpoint, file or voice session doesn't exist |
+| 404 | `graph_pending` | The graph id came from `ItemCreated` and its compile job hasn't finished; it appears with a `graph_compiled` event |
+| 404 | `compile_failed` | The graph id came from `ItemCreated` and its compile failed; `detail` gives the Compiler's reasons |
 | 409 | `id_conflict` | An `item_id` is already used by a different item, or an edited output's stored id (`edit-` + its `output_id`) already exists |
 | 409 | `already_decided` | Someone already decided this checkpoint; the first decision wins |
 | 409 | `not_waiting` | The checkpoint's node is not waiting for a decision |
 | 409 | `active_session_exists` | The patient already has an active voice session; `detail` names it |
+| 409 | `livekit_not_allowlisted` | The voice session is `local_only` and the LiveKit URLs (`MEDX_LIVEKIT_URL` and the server API URL) are not on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`: no session, dispatch or token |
 | 409 | `bad_transition` | The voice worker asked for a status change the lifecycle doesn't allow, or finalized a session that isn't `extracting` or with another item (internal) |
 | 409 | `session_not_active` | The voice worker tried to claim a session that is no longer `active` (internal) |
 | 409 | `already_claimed` | Another worker already claimed this voice session (internal) |
@@ -127,15 +130,17 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 422 | `wrong_patient` | The item's `patient_id` differs from the one in the path, or from the voice session's patient |
 | 422 | `use_voice_finalize` | A `voice_agent` item on `POST /patients/{patient_id}/items`; the Voice Agent saves it with its session's finalize |
 | 422 | `wrong_session` | The finalize item's `source` isn't `voice_agent` with `record_id` = the session id (internal) |
+| 422 | `wrong_encounter` | The finalize item names another encounter than the voice session's (internal) |
 | 422 | `policy_too_open` | The finalize item's `data_policy` is less strict than the session's (internal) |
 | 422 | `bad_source` | An item with source `human_checkpoint`; those only come from a checkpoint decision |
 | 422 | `unknown_file` | The item's `FileRef` wasn't uploaded for this patient with this sha256 |
+| 422 | `file_policy_downgrade` | The item is `external_allowed`, but an earlier item with the same file is `local_only`; it must be `local_only` too |
 | 422 | `reviews_mismatch` | A decision doesn't review every output shown exactly once |
 | 422 | `bad_edit` | An edit changes the output type, graph or node, two edits share an `output_id`, or an edit's `output_id` is longer than 123 characters |
 | 422 | `bad_result_item` | The voice worker's finalize item isn't a ClinicalText (internal) |
 | 429 | `too_many_attempts` | Too many failed logins; wait `Retry-After` seconds |
 | 500 | `internal_error` | A bug. `detail` is only "internal server error"; report the `X-Request-ID` |
-| 422 | `regenerate_invalid` | Regenerate can't build the child graph: an unknown node, a removed node that isn't a Reader, a Provider the profile doesn't approve for that slot or with other params, or an ablation that leaves Red-flag with no input. `detail` lists every reason |
+| 422 | `regenerate_invalid` | Regenerate can't build the child graph: an unknown node, a removed node that isn't a Reader, or a Provider the profile doesn't approve for that slot or with other params. (An ablation may leave Red-flag with no input: it then raises its coverage Alert.) `detail` lists every reason |
 | 502 | `storage_error` | The file is recorded but object storage didn't return it |
 | 404, 405 | `null` | Unknown path or wrong method (framework errors have no code) |
 
@@ -377,10 +382,12 @@ POST /voice/sessions (+ LiveKit dispatch, from the outbox)
 
 - At most one `active` session per patient. Creating a second gets 409 `active_session_exists`; `detail` names the active one. After a reload, find it with `GET /voice/sessions?patient_id=...`.
 - **Token only while active.** Each read of an active session (create, list or get) returns a fresh LiveKit join token for the caller, valid until `expires_at`. Each mint writes a usage row. Tokens are never stored. Other statuses have `token: null`.
-- **Speaker and observers.** The staff member who created the session gets the identity `speaker-<session_id>` with publish rights: the patient talks on that device. Everyone else gets a subscribe-only token with their own `observer-<user_id>-...` identity. A second tab of the creator takes the speaker's place.
+- **Speaker and observers.** The staff member who created the session gets the identity `speaker-<session_id>`, which may publish a microphone (`canPublishSources: ["microphone"]`) and data: the patient talks (or types) on that device. Everyone else gets a subscribe-only token with their own `observer-<user_id>-...` identity. A second tab of the creator takes the speaker's place.
 - **Data policy.** Each session stores `local_only` unless the patient has the internal `external_speech_ok` flag, `MEDX_VOICE_EXTERNAL_SPEECH=true` and `MEDX_ENVIRONMENT` is `dev` or `staging` (the setting is refused anywhere else at startup). The flag isn't in the contract. Only the seed (on its role-play patient `p-demo-001`) and the admin CLI's `allow-external-speech` set it. The contract's `synthetic` label doesn't count, because `POST /patients` puts it on every patient. The worker reads the policy from the internal GET; the dashboard response doesn't show it.
 - A session lasts `MEDX_VOICE_SESSION_TTL_MINUTES`, default 15. `extracting` lasts `MEDX_VOICE_EXTRACTING_SECONDS`, default 120, then the session fails with `error: "extracting_timeout"`. The runtime's sweep applies both every few seconds, and a request that reads or touches the session applies them first.
 - `server_url` is `MEDX_LIVEKIT_URL`, the address the browser uses. The backend calls LiveKit's server API at `MEDX_LIVEKIT_INTERNAL_URL` when it is set (inside compose, e.g. `http://livekit:7880`), else at `MEDX_LIVEKIT_URL`.
+- **local_only and LiveKit.** For a `local_only` session, both of those URLs must be on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST` (the list the voice worker checks too). Otherwise creating or reading the session is 409 `livekit_not_allowlisted` and no dispatch is sent. Without LiveKit (fake dev tokens) this check doesn't apply.
+- **Encounter.** The session keeps the patient's `encounter_id` at creation. The intake is saved in that encounter, so it compiles into the same graph as the visit's vitals.
 - Without the `MEDX_LIVEKIT_*` settings (dev only), `server_url` is `ws://localhost:7880`, the token is an obviously fake `dev-fake-token...` string, and no agent is dispatched.
 - A `completed` session points to the saved ClinicalText (`result_item_id`); a `failed` one has `error`.
 - Every status change writes a `voice_session_updated` event, an audit entry and a usage row. Every end (completed, failed, expired) also asks LiveKit to delete the room, so the call ends.
@@ -419,7 +426,7 @@ Called by the Voice Agent worker (S1-R33) with a service token that has `voice_s
 
 | Method and path | Body → response | Codes |
 |---|---|---|
-| `GET /internal/voice/sessions/{session_id}` | → `{session_id, patient_id, status, data_policy, expires_at, room, speaker_identity, generation, extracting_deadline, language, mode}`, never a token | 200, 404 |
+| `GET /internal/voice/sessions/{session_id}` | → `{session_id, patient_id, status, data_policy, expires_at, room, speaker_identity, generation, extracting_deadline, language, mode, encounter_id}`, never a token | 200, 404 |
 | `POST /internal/voice/sessions/{session_id}/claim` | `{worker_id}` → `{generation}` | 200, 404, 409 `session_not_active`, 409 `already_claimed` |
 | `POST /internal/voice/sessions/{session_id}/status` | `{status: "extracting" \| "failed", generation, error? or code?, usage?}` → `VoiceSession` | 200, 404, 409, 422 |
 | `POST /internal/voice/sessions/{session_id}/fail` | `{generation, code, usage?}` → `VoiceSession` | 200, 404, 409, 422 |
@@ -429,7 +436,7 @@ Called by the Voice Agent worker (S1-R33) with a service token that has `voice_s
 - **Generation.** `status`, `fail` and `finalize` must come from the service account that claimed the session and carry the claim's `generation`; otherwise 409 `stale_generation`.
 - **status.** `active` → `extracting` (sets `extracting_deadline`), or `active`/`extracting` → `failed` with `error` (1–2000 characters) or `code` (a short code, stored as `error`). `completed` is refused (422): use finalize.
 - **fail.** Like status `failed`; `code` (`^[a-z][a-z0-9_]{0,63}$`) becomes the session's `error`.
-- **finalize.** From `active` or `extracting` (the worker may skip `extracting`). `item` is the intake `ClinicalText`: same patient as the session (422 `wrong_patient`), `source` `{"kind": "voice_agent", "record_id": "<session_id>"}` (422 `wrong_session`), `data_policy` at least the session's (422 `policy_too_open`; set it explicitly, because a voice_agent item would otherwise default to `external_allowed`). In one transaction, under the patient's lock: the item is saved with the server's `available_at`, its compile job and `item_added` event, and the session is completed with its audit entry, usage row, event and room deletion. `graph_id` is as in `ItemCreated`.
+- **finalize.** From `active` or `extracting` (the worker may skip `extracting`). `item` is the intake `ClinicalText`: same patient as the session (422 `wrong_patient`), `source` `{"kind": "voice_agent", "record_id": "<session_id>"}` (422 `wrong_session`), `data_policy` at least the session's (422 `policy_too_open`; set it explicitly, because a voice_agent item would otherwise default to `external_allowed`), and `encounter_id` the session's or none (422 `wrong_encounter`); the session's is stamped on the saved item. In one transaction, under the patient's lock: the item is saved with the server's `available_at`, its compile job and `item_added` event, and the session is completed with its audit entry, usage row, event and room deletion. `graph_id` is as in `ItemCreated`.
 - `usage` (optional on status, fail and finalize): `audio_seconds`, `asr_seconds`, `llm_tokens_in`, `llm_tokens_out`, `tts_characters`, `asr_model`, `llm_model`, `tts_model`.
 - Any change to a session past `expires_at` or `extracting_deadline` first closes it (expired, or failed `extracting_timeout`); that is kept, and the request gets 409. The time is read once the request holds the session's lock (and, for finalize, the patient's), so a request that waited on a lock past a deadline is refused too.
 
@@ -469,9 +476,8 @@ curl -s "$B/internal/audit?patient_id=p-demo-001&limit=5" -H "Authorization: Bea
 
 ## Open questions
 
-Places where the code and the contract disagree, or where a choice is still open. (Contract 1.1.0 now lists the login 401/429, download 502, Regenerate 501 and the three decision 409 codes, and no longer says `data_policy` is checked per role.)
+Places where the code and the contract disagree, or where a choice is still open. (Contract 1.1.0 lists the login 401/429, download 502 and the three decision 409 codes, and no longer says `data_policy` is checked per role. Contract 1.1.1 lists Regenerate's 201 / 422.)
 
 1. **The Voice Agent service can't upload audio.** `audio/webm` is allowed for Voice Agent recordings (`storage.py`), but `POST /patients/{patient_id}/files` is staff only, and no service scope allows uploads. A browser can upload a recording with the staff token; if the worker should store recordings itself, it needs a scope.
 2. **Reads of an active voice session write.** `GET /voice/sessions` and `GET /voice/sessions/{session_id}` mint a token and write a usage row each time. A GET with a side effect is by design (S2-R46), but polling them inflates `minted` counts. The contract doesn't mention it.
-3. **Regenerate's documented codes.** Contract 1.1.0 still lists 501 for `POST /graphs/{graph_id}/regenerate` and doesn't list 422. The backend now answers 201, 404 or 422 `regenerate_invalid` (same Problem shape). The next contract minor release should drop 501 and add 422; no contract code depends on it.
-4. **Compile failures have no event.** A compile job that fails (CompileError) is kept with its reasons in `compile_jobs.error` and an audit entry `compile_failed`, but the contract has no event type for it, so the dashboard isn't told. The `graph_id` from `ItemCreated` then never appears.
+3. **Compile failures have no event.** A compile job that fails (CompileError) is kept with its reasons in `compile_jobs.error` and an audit entry `compile_failed`, but the contract has no event type for it, so the dashboard isn't pushed the failure. It can look the `graph_id` from `ItemCreated` up: `GET /graphs/{graph_id}` answers 404 `compile_failed` with the reasons (or `graph_pending` while it waits).

@@ -11,7 +11,8 @@
   Providers.
 - `runtime_profile`: the ProviderProfile from `gateway.list_providers()`. With no model Provider
   configured, model slots keep a placeholder ref the Gateway doesn't know, so those nodes fail as
-  `unsupported` and rules nodes still run (dev works without keys in `.env`).
+  `unsupported` and rules nodes still run. `build_runtime` allows that only with MEDX_RUNTIME_RULES_ONLY
+  (or, with a warning, in dev); `missing_model_slots` finds it.
 """
 
 from __future__ import annotations
@@ -232,6 +233,16 @@ def runtime_profile(gateway: Gateway, model_provider: str | None = None) -> Prov
     if model_provider is not None and not any(p.name == model_provider for p in providers):
         log.warning("MEDX_RUNTIME_MODEL_PROVIDER names a Provider the Gateway does not serve")
     return profile_from_providers("runtime", providers, defaults, approved=approved, base=dict(demo_profile().defaults))
+
+
+# The slots a T1/T2 graph can't do without. Reader: CXR may be missing (imaging runs as unsupported).
+REQUIRED_SLOTS = [slot(kind, task) for kind, task in MODEL_SLOTS if kind is not NodeKind.READER_CXR]
+
+
+def missing_model_slots(gateway: Gateway, profile: ProviderProfile) -> list[str]:
+    """Required slots whose default Provider the Gateway doesn't serve (a `demo_profile` placeholder)."""
+    served = {p.name for p in gateway.list_providers()}
+    return [key for key in REQUIRED_SLOTS if (ref := profile.defaults.get(key)) is None or ref.name not in served]
 
 
 def build_gateway(sessionmaker: async_sessionmaker[AsyncSession], s3: BaseClient,

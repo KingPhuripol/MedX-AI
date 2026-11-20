@@ -10,6 +10,8 @@ metadata carries only the session id (`{"session_id": "vs-..."}`); everything el
   connect, subscribe to the named patient speaker's audio (`speaker_identity`) and start the ASR.
 - `main`: checks the configured STT can work at all (and the LiveKit settings) before registering, so a
   missing backend fails at startup, not on the first call.
+- `options`: one warm job process by default (`MEDX_VOICE_NUM_IDLE_PROCESSES`; each one loads Typhoon in
+  `prewarm`) and at most `MEDX_VOICE_MAX_JOBS` sessions at once (the load LiveKit sees is jobs / max_jobs).
 
 Run: `uv run medx-voice dev` (local) or `uv run medx-voice start` (production mode). See voice/README.md.
 """
@@ -17,6 +19,8 @@ Run: `uv run medx-voice dev` (local) or `uv run medx-voice start` (production mo
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import functools
 import json
 import logging
 import os
@@ -87,8 +91,13 @@ class LiveKitTransport:
     """The room as the session sees it: the one named patient speaker, audio in and out, data messages.
 
     Audio (or typed answers) is taken from `speaker_identity` only. Nothing is subscribed automatically: the
-    job connects with `SUBSCRIBE_NONE`, and only the speaker's audio publications are subscribed, after the
-    claim. Any other participant is ignored."""
+    job connects with `SUBSCRIBE_NONE`, and exactly one publication is subscribed after the claim: the speaker's
+    microphone (an audio track with source `microphone`; screen-share audio or a second track is ignored). If
+    that publication goes away (unpublished, or the patient left), the next microphone they publish is taken.
+    Any other participant is ignored.
+
+    `stop_listening` cancels the STT task and awaits it; `aclose` (also a job shutdown callback) stops
+    listening, clears queued agent audio and closes the AudioSource. Both are idempotent."""
 
     def __init__(self, ctx: JobContext, info: SessionRecord, settings: VoiceSettings, stt: SpeechToText,
                  speaker: Speaker, speaker_identity: str) -> None:
@@ -113,9 +122,14 @@ class LiveKitTransport:
         self._stt_task: asyncio.Task | None = None
         self._source: rtc.AudioSource | None = None
         self._published = False
+        self._mic_sid: str | None = None
+        """The one publication taken from the speaker: their microphone."""
+        self._stopped = False
+        self._closed = False
         self.room.on("participant_connected", self._on_join)
         self.room.on("participant_disconnected", self._on_leave)
         self.room.on("track_published", self._on_published)
+        self.room.on("track_unpublished", self._on_unpublished)
         self.room.on("track_subscribed", self._on_track)
         self.room.on("data_received", self._on_data)
 
@@ -145,19 +159,36 @@ class LiveKitTransport:
         if self._is_patient(p):
             self._joined.clear()
             self._left.set()
+            self._mic_sid = None  # a rejoin publishes a new microphone track
+
+    def _is_mic(self, pub: rtc.RemoteTrackPublication) -> bool:
+        return pub.kind == rtc.TrackKind.KIND_AUDIO and pub.source == rtc.TrackSource.SOURCE_MICROPHONE
 
     def _on_published(self, pub: rtc.RemoteTrackPublication, p: rtc.RemoteParticipant) -> None:
-        """Subscribe to the speaker's audio only (and none at all for typed input)."""
-        if self.typed or not self._is_patient(p) or pub.kind != rtc.TrackKind.KIND_AUDIO:
+        """Subscribe to the speaker's one microphone (and nothing at all for typed input, or once stopped)."""
+        if self.typed or self._stopped or not self._is_patient(p) or not self._is_mic(pub):
             return
+        if self._mic_sid not in (None, pub.sid):
+            return  # already listening to their microphone: a second audio track is ignored
+        self._mic_sid = pub.sid
         pub.set_subscribed(True)
 
+    def _on_unpublished(self, pub: rtc.RemoteTrackPublication, p: rtc.RemoteParticipant) -> None:
+        if self._is_patient(p) and pub.sid == self._mic_sid:
+            self._mic_sid = None
+
     def _on_track(self, track: rtc.Track, pub: rtc.RemoteTrackPublication, p: rtc.RemoteParticipant) -> None:
-        if self.typed or not self._is_patient(p) or track.kind != rtc.TrackKind.KIND_AUDIO:
+        if self.typed or self._stopped or not self._is_patient(p) or track.kind != rtc.TrackKind.KIND_AUDIO:
             return
-        if self._stt_task is not None and not self._stt_task.done():
-            self._stt_task.cancel()
-        self._stt_task = asyncio.create_task(self._listen_track(track))
+        if pub.sid != self._mic_sid:
+            return
+        old, self._stt_task = self._stt_task, None
+        self._stt_task = asyncio.create_task(self._replace_stt(old, track))
+
+    async def _replace_stt(self, old: asyncio.Task | None, track: rtc.Track) -> None:
+        """The old STT task is cancelled and awaited before the new track is read, so two never run at once."""
+        await _cancel_and_wait(old)
+        await self._listen_track(track)
 
     def _on_data(self, packet: rtc.DataPacket) -> None:
         """Typed answers (`MEDX_VOICE_STT=text`) from the speaker only; each message is one finished turn."""
@@ -288,6 +319,8 @@ class LiveKitTransport:
 
     async def speak(self, line: Line) -> None:
         await self._publish({"type": "agent", "key": line.key, "text": line.text})
+        if self._closed:
+            return
         if self._source is None:
             self._source = rtc.AudioSource(OUT_RATE, 1)
         if not self._published:
@@ -295,15 +328,53 @@ class LiveKitTransport:
             opts = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
             await self.room.local_participant.publish_track(track, opts)
             self._published = True
-        async for pcm in self.speaker.say(line):
-            await self._source.capture_frame(rtc.AudioFrame(pcm.data, pcm.sample_rate, 1, pcm.samples))
-        await self._source.wait_for_playout()
+        try:
+            async for pcm in self.speaker.say(line):
+                await self._source.capture_frame(rtc.AudioFrame(pcm.data, pcm.sample_rate, 1, pcm.samples))
+            await self._source.wait_for_playout()
+        except asyncio.CancelledError:
+            self._clear_audio()  # a cut-off line (time budget, deadline) must not keep playing
+            raise
         self.tts_model = ",".join(sorted(self.speaker.used))[:128] or None
 
+    def _clear_audio(self) -> None:
+        if self._source is not None:
+            with contextlib.suppress(Exception):
+                self._source.clear_queue()
+
+    async def stop_listening(self) -> None:
+        """No more audio or typed answers: the STT task is cancelled and awaited, the turn timer stopped."""
+        self._stopped = True
+        task, self._stt_task = self._stt_task, None
+        await _cancel_and_wait(task)
+        if self._turn_timer is not None:
+            self._turn_timer.cancel()
+            self._turn_timer = None
+
+    async def aclose(self) -> None:
+        """Stop listening, drop queued agent audio and close the AudioSource. Idempotent; a job shutdown callback."""
+        await self.stop_listening()
+        if self._closed:
+            return
+        self._closed = True
+        source, self._source = self._source, None
+        if source is not None:
+            with contextlib.suppress(Exception):
+                source.clear_queue()
+            with contextlib.suppress(Exception):
+                await source.aclose()
+
     async def close_room(self) -> None:
-        if self._stt_task is not None:
-            self._stt_task.cancel()
+        await self.aclose()
         await self.ctx.delete_room(self.room.name)
+
+
+async def _cancel_and_wait(task: asyncio.Task | None) -> None:
+    if task is None or task.done():
+        return
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError, Exception):
+        await task
 
 
 # ---------------------------------------------------------------- job
@@ -365,8 +436,10 @@ class LiveKitJob:
         except PaxaUrlRefused as e:
             raise StartError("paxa_url_refused") from e
         await self.ctx.connect(auto_subscribe=AutoSubscribe.SUBSCRIBE_NONE)
-        return LiveKitTransport(self.ctx, record, self.settings, stt, make_tts(self.settings, record, paxa=self.paxa),
-                                record.speaker_identity)
+        transport = LiveKitTransport(self.ctx, record, self.settings, stt,
+                                     make_tts(self.settings, record, paxa=self.paxa), record.speaker_identity)
+        self.ctx.add_shutdown_callback(transport.aclose)  # however the job ends: STT stopped, AudioSource closed
+        return transport
 
     async def delete_room(self) -> None:
         await self.ctx.delete_room(self.ctx.room.name)
@@ -405,6 +478,12 @@ async def entrypoint(ctx: JobContext) -> None:
             await gateway.aclose()
 
 
+def job_load(server, *, max_jobs: int) -> float:
+    """The load LiveKit sees: running sessions / MEDX_VOICE_MAX_JOBS. At 1.0 the worker takes no more jobs.
+    Module level (and bound with functools.partial) so the worker options stay picklable."""
+    return min(len(server.active_jobs) / max(max_jobs, 1), 1.0)
+
+
 def options(settings: VoiceSettings | None = None, livekit: LiveKitSettings | None = None) -> WorkerOptions:
     settings = settings or VoiceSettings()
     lk = livekit or LiveKitSettings()
@@ -417,6 +496,10 @@ def options(settings: VoiceSettings | None = None, livekit: LiveKitSettings | No
         api_key=lk.api_key.get_secret_value() if lk.api_key else None,
         api_secret=lk.api_secret.get_secret_value() if lk.api_secret else None,
         initialize_process_timeout=180.0,  # Typhoon loads in prewarm
+        # Each warm process runs prewarm (Typhoon). The default would be up to 4 in production (0 in dev).
+        num_idle_processes=settings.num_idle_processes,
+        load_fnc=functools.partial(job_load, max_jobs=settings.max_jobs),
+        load_threshold=1.0,  # full at max_jobs sessions, in dev and production alike
     )
 
 

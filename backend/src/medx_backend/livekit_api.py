@@ -1,13 +1,16 @@
 """The few LiveKit server API calls the backend makes (DESIGN.md C7, S1-R33), over Twirp with httpx.
 
+- `create_room`: `RoomService/CreateRoom`, before the dispatch. livekit-server runs with room auto-create
+  off, so only this call makes a room, and a patient's still-valid token can't bring a deleted room back;
 - `create_dispatch`: `AgentDispatchService/CreateDispatch`, so the Voice Agent joins a new session's room;
 - `list_dispatch`: `AgentDispatchService/ListDispatch`, to check whether an earlier, unanswered
   CreateDispatch went through before sending it again;
+- `list_rooms`: `RoomService/ListRooms`, to confirm a room doesn't exist when ListDispatch timed out;
 - `delete_room`: `RoomService/DeleteRoom`, so a call ends when its session does.
 
 Each call is a POST of JSON to `{server API URL as http(s)}/twirp/<service>/<method>` with a
 short-lived HS256 token signed with the API secret. The dispatch calls carry a `roomAdmin` grant for
-that one room; `DeleteRoom` needs `roomCreate` (LiveKit's rule). The secret never leaves this
+that one room; `CreateRoom` and `DeleteRoom` need `roomCreate`, `ListRooms` needs `roomList` (LiveKit's rules). The secret never leaves this
 process, and errors keep only status codes and exception types, never bodies or tokens.
 
 The server API URL is MEDX_LIVEKIT_INTERNAL_URL, or MEDX_LIVEKIT_URL when that is unset. They differ
@@ -15,8 +18,17 @@ inside compose: the browser's ws://localhost:7880 is the backend's own container
 needs LiveKit's service name (http://livekit:7880). Join tokens always carry MEDX_LIVEKIT_URL.
 
 LiveKit has no idempotency key for CreateDispatch. The outbox's `request_id` goes in the
-`X-Request-ID` header for tracing; duplicates are avoided by `list_dispatch` before a retry. A room
-that doesn't exist yet (Twirp `not_found`, HTTP 404) has no dispatches: `list_dispatch` returns [].
+`X-Request-ID` header for tracing; duplicates are avoided by `list_dispatch` before a retry:
+- Twirp `not_found` (the room doesn't exist) means no dispatches: `list_dispatch` returns [];
+- Twirp `unavailable` or `deadline_exceeded` (or a 503/504 without a Twirp code, or a timeout) may
+  also mean a room that was never made, so `list_dispatch` asks ListRooms: no such room, no
+  dispatches; the room exists (or ListRooms fails too), the error is raised and the caller backs off;
+- any other error is raised. A bare 404 is not "empty": Twirp's `bad_route` (a wrong URL) is a 404 too.
+
+**local_only egress.** `local_only_allowed` says whether a local_only session may use the configured
+LiveKit: both the browser's URL (MEDX_LIVEKIT_URL, the `server_url` the API returns) and the server
+API URL must be on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST, the same setting (and the same matching) as the
+Voice Agent worker's. Without LiveKit (dev fake tokens) nothing leaves the backend, so it is allowed.
 """
 
 from __future__ import annotations
@@ -28,6 +40,7 @@ from typing import Any
 
 import httpx
 import jwt
+from medx_gateway.registry import base_url_allowed
 
 TOKEN_TTL_S = 600
 TIMEOUT_S = 10.0
@@ -47,12 +60,24 @@ class LiveKitError(Exception):
 
     @property
     def not_found(self) -> bool:
-        """LiveKit said the room (or other object) doesn't exist: Twirp `not_found`, or a 404 that isn't
-        Twirp's `bad_route` (a wrong URL)."""
-        return self.twirp_code == "not_found" or (self.status == 404 and self.twirp_code != "bad_route")
+        """LiveKit said the room (or other object) doesn't exist: Twirp `not_found` only. A 404 without it
+        may be Twirp's `bad_route` (a wrong URL) or a proxy, so it is an error, not "missing"."""
+        return self.twirp_code == "not_found"
+
+    @property
+    def unsure(self) -> bool:
+        """LiveKit (or the way there) gave up without saying whether the object exists: Twirp `unavailable`
+        or `deadline_exceeded`, a 503/504 without a Twirp code, or a timeout on our side."""
+        if self.twirp_code in UNSURE_TWIRP:
+            return True
+        if self.twirp_code is None and self.status in (503, 504):
+            return True
+        return self.status is None and self.code in TIMEOUTS
 
 
 TWIRP_CODE = re.compile(r"^[a-z_]{1,32}$")
+UNSURE_TWIRP = frozenset({"unavailable", "deadline_exceeded"})
+TIMEOUTS = frozenset({"ReadTimeout", "WriteTimeout", "PoolTimeout", "TimeoutException"})
 
 
 def _twirp_code(r: httpx.Response) -> str | None:
@@ -111,6 +136,21 @@ class LiveKitServer:
             raise LiveKitError("bad_json", ambiguous=True, status=r.status_code) from None
         return out if isinstance(out, dict) else {}
 
+    async def create_room(self, *, room: str, empty_timeout_s: int, departure_timeout_s: int,
+                          request_id: str) -> dict:
+        """Make the room (LiveKit returns the existing one if it is already there, so a retry is safe).
+        `empty_timeout_s`: how long LiveKit keeps it open before anyone joins; `departure_timeout_s`: how
+        long after the last (non-agent) participant leaves."""
+        body = {"name": room, "empty_timeout": max(int(empty_timeout_s), 1),
+                "departure_timeout": max(int(departure_timeout_s), 1)}
+        return await self._call("livekit.RoomService/CreateRoom", body, {"roomCreate": True}, request_id)
+
+    async def list_rooms(self, *, names: list[str]) -> list[str]:
+        """The names of those rooms that exist."""
+        out = await self._call("livekit.RoomService/ListRooms", {"names": names}, {"roomList": True})
+        rooms = out.get("rooms") or []
+        return [r["name"] for r in rooms if isinstance(r, dict) and isinstance(r.get("name"), str)]
+
     async def create_dispatch(self, *, room: str, agent_name: str, metadata: str, request_id: str) -> dict:
         """The created dispatch (`id`, `agent_name`, `room`, `metadata`)."""
         return await self._call(
@@ -120,14 +160,16 @@ class LiveKitServer:
         )
 
     async def list_dispatch(self, *, room: str) -> list[dict]:
-        """The room's dispatches. A room that doesn't exist has none (an earlier CreateDispatch that failed
-        before LiveKit made the room left nothing to find)."""
+        """The room's dispatches. A room that doesn't exist has none (an earlier try that failed before
+        the room was made left nothing to find). See the module docstring for which errors mean that."""
         try:
             out = await self._call("livekit.AgentDispatchService/ListDispatch", {"room": room},
                                    {"roomAdmin": True, "room": room})
         except LiveKitError as e:
             if e.not_found:
                 return []
+            if e.unsure and room not in await self.list_rooms(names=[room]):
+                return []  # LiveKit confirms the room was never made (or is gone): no dispatch to find
             raise
         found = out.get("agent_dispatches", out.get("agentDispatches")) or []
         return [d for d in found if isinstance(d, dict)]
@@ -149,6 +191,21 @@ def dispatch_field(d: dict, snake: str, camel: str) -> Any:
 def server_api_url(settings) -> str | None:
     """Where the backend calls LiveKit's server API: MEDX_LIVEKIT_INTERNAL_URL, else MEDX_LIVEKIT_URL."""
     return settings.livekit_internal_url or settings.livekit_url
+
+
+def local_only_allowlist(settings) -> list[str]:
+    """MEDX_VOICE_LOCAL_ONLY_ALLOWLIST as a list: comma-separated base URLs, blanks dropped."""
+    raw = getattr(settings, "voice_local_only_allowlist", "") or ""
+    return [u.strip() for u in raw.split(",") if u.strip()]
+
+
+def local_only_allowed(settings) -> bool:
+    """Whether a local_only session may use the configured LiveKit: the browser's URL (MEDX_LIVEKIT_URL) and
+    the server API URL both on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST. True without LiveKit (fake dev tokens)."""
+    if not settings.livekit_url:
+        return True
+    allow = local_only_allowlist(settings)
+    return base_url_allowed(settings.livekit_url, allow) and base_url_allowed(server_api_url(settings), allow)
 
 
 def make_livekit(settings) -> LiveKitServer | None:

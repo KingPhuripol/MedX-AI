@@ -194,7 +194,9 @@ def check_graph(graph: CaseGraph, snapshot: Snapshot) -> list[str]:
     reaches_staff = _nodes_reaching(checkpoints, incoming)
     for node in graph.nodes:
         nid = node.node_id
-        if not node.input_item_ids and not incoming[nid]:
+        # Red-flag is mandatory and always runs: with no input it raises a coverage Alert (no vitals),
+        # so a graph whose data has no vitals (e.g. T3 on a new order alone) is still valid.
+        if not node.input_item_ids and not incoming[nid] and node.kind is not NodeKind.RED_FLAG:
             problems.append(f"{nid}: has no input")
         if node.kind is not NodeKind.HUMAN_CHECKPOINT and nid not in reaches_staff:
             problems.append(f"{nid}: does not lead to any human checkpoint")

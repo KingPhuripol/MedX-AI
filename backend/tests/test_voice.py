@@ -12,12 +12,14 @@ import httpx
 import jwt
 import pytest
 from medx_contracts.api import VoiceSession
-from medx_contracts.examples import PATIENT
+from medx_contracts.examples import ENCOUNTER, PATIENT
+from medx_graph import demo_profile
 
 from medx_backend import events, models, voice_lifecycle
 from medx_backend.api import voice as voice_api
 from medx_backend.config import Settings
-from medx_backend.livekit_api import LiveKitServer, http_url, make_livekit
+from medx_backend.livekit_api import LiveKitError, LiveKitServer, http_url, local_only_allowed, make_livekit
+from medx_backend.runtime import jobs
 from medx_backend.runtime import voice as voice_runtime
 from medx_backend.runtime.voice import VoiceLoop
 from medx_backend.voice_tokens import DEV_SERVER_URL, DevMinter, LiveKitMinter, make_minter
@@ -142,10 +144,11 @@ def other_patient(client, nurse) -> str:
 class FakeLiveKit:
     """LiveKit's Twirp API on an httpx.MockTransport. `script[method]` is a list of what the next calls do:
     "timeout_after" (CreateDispatch is made, then the answer is lost), "connect_error" (nothing reaches
-    the server) or an HTTP status to answer with.
+    the server), an HTTP status to answer with (Twirp code `error`), or (status, Twirp code).
 
-    A room exists once a CreateDispatch made it (LiveKit creates the room for a dispatch). ListDispatch
-    on a room that doesn't exist answers as LiveKit does: Twirp `not_found`, HTTP 404."""
+    A room exists once CreateRoom (or a CreateDispatch) made it. ListDispatch on a room that doesn't
+    exist answers as LiveKit does: Twirp `not_found`, HTTP 404. ListRooms lists the rooms asked for that
+    exist. An unknown method is Twirp `bad_route`, also HTTP 404."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict, dict]] = []
@@ -168,6 +171,16 @@ class FakeLiveKit:
             raise httpx.ConnectError("refused", request=request)
         if isinstance(action, int):
             return httpx.Response(action, json={"code": "error", "msg": "scripted"})
+        if isinstance(action, tuple):  # (status, Twirp code); no code: a proxy's plain-text answer
+            if action[1] is None:
+                return httpx.Response(action[0], text="gateway timeout")
+            return httpx.Response(action[0], json={"code": action[1], "msg": "scripted"})
+        if method == "CreateRoom":
+            self.rooms.add(body["name"])
+            return httpx.Response(200, json={"name": body["name"], "sid": "RM_1"})
+        if method == "ListRooms":
+            return httpx.Response(200, json={"rooms": [{"name": n} for n in sorted(self.rooms)
+                                                       if n in body.get("names", [])]})
         if method == "CreateDispatch":
             made = {"id": f"AD_{len(self.dispatches) + 1}", **body}
             self.dispatches.append(made)
@@ -181,6 +194,7 @@ class FakeLiveKit:
             return httpx.Response(200, json={"agent_dispatches": [d for d in self.dispatches
                                                                   if d["room"] == body["room"]]})
         if method == "DeleteRoom":
+            self.rooms.discard(body["room"])
             return httpx.Response(200, json={})
         return httpx.Response(404, json={"code": "bad_route"})
 
@@ -192,11 +206,12 @@ class FakeLiveKit:
 class Loop:
     """A VoiceLoop on the app's sessionmaker, driven on the app's event loop, with its own clock."""
 
-    def __init__(self, client, livekit: FakeLiveKit | None, now: datetime = T0 + timedelta(seconds=1)) -> None:
+    def __init__(self, client, livekit: FakeLiveKit | None, now: datetime = T0 + timedelta(seconds=1),
+                 local_only_allowed: bool = True) -> None:
         self.client = client
         self.now = now
         self.loop = VoiceLoop(client.app.state.sessionmaker, livekit.server() if livekit else None,
-                              clock=lambda: self.now)
+                              clock=lambda: self.now, local_only_allowed=local_only_allowed)
 
     def tick(self, now: datetime | None = None):
         if now is not None:
@@ -231,11 +246,11 @@ def test_create_list_get(client, nurse, at, db_rows):
     assert got["status"] == "active" and ".observer-doctor-demo-" in got["token"] and got["token"].endswith(".subscribe")
 
     [row] = db_rows("SELECT patient_id, mode, language, status, created_by, ended_at, data_policy, speaker_identity, "
-                    "generation, worker_id, extracting_deadline FROM voice_sessions")
+                    "generation, worker_id, extracting_deadline, encounter_id FROM voice_sessions")
     assert row == {"patient_id": PATIENT, "mode": "cascade", "language": "th", "status": "active",
                    "created_by": "nurse-demo", "ended_at": None, "data_policy": "local_only",
                    "speaker_identity": f"speaker-{sid}", "generation": 0, "worker_id": None,
-                   "extracting_deadline": None}
+                   "extracting_deadline": None, "encounter_id": ENCOUNTER}
     assert usage_rows(db_rows) == [("minted", "nurse-demo"), ("minted", "nurse-demo"), ("minted", "doctor-demo")]
     assert voice_events(db_rows) == [sid]
     [entry] = db_rows("SELECT actor_id, target_id FROM audit_log WHERE action = 'voice_session_created'")
@@ -381,7 +396,7 @@ def test_external_session_may_save_a_stricter_item(client, nurse, at, worker, mo
 
 
 def test_speaker_and_observer_grants(client, nurse, at, db_rows):
-    client.app.state.token_minter = LiveKitMinter("wss://lk.example.test", "APIkey123", SECRET)
+    client.app.state.token_minter = LiveKitMinter("wss://lk.example.test", "APIkey123", SECRET, local_only_allowed=True)
     s = start(client, nurse)
     sid, room = s["session_id"], f"medx-voice-{s['session_id']}"
     assert s["server_url"] == "wss://lk.example.test"
@@ -392,7 +407,8 @@ def test_speaker_and_observer_grants(client, nurse, at, db_rows):
     speaker = claims(s["token"])
     assert speaker == {
         "iss": "APIkey123", "sub": f"speaker-{sid}", "nbf": int(T0.timestamp()), "exp": int((T0 + TTL).timestamp()),
-        "video": {"roomJoin": True, "room": room, "canSubscribe": True, "canPublish": True, "canPublishData": True},
+        "video": {"roomJoin": True, "room": room, "canSubscribe": True, "canPublish": True, "canPublishData": True,
+                  "canPublishSources": ["microphone"]},  # the microphone only: no camera, no screen share
     }
     again = claims(client.get(f"{SESSIONS}/{sid}", headers=nurse).json()["token"])  # the creator, after a reload
     assert again["sub"] == f"speaker-{sid}" and again["video"]["canPublish"] is True
@@ -434,7 +450,7 @@ def test_worker_reads_a_token_free_record(client, nurse, at, worker):
         "session_id": s, "patient_id": PATIENT, "status": "active", "data_policy": "local_only",
         "expires_at": (T0 + TTL).isoformat().replace("+00:00", "Z"), "room": f"medx-voice-{s}",
         "speaker_identity": f"speaker-{s}", "generation": 0, "extracting_deadline": None, "language": "th",
-        "mode": "cascade",
+        "mode": "cascade", "encounter_id": ENCOUNTER,
     }
     assert client.get(f"{INTERNAL}/vs-nope", headers=worker).status_code == 404
     r = client.get(f"{INTERNAL}/{s}", headers=nurse)
@@ -749,6 +765,7 @@ def test_finalize_checks_the_item(client, nurse, at, worker, db_rows):
         (intake(s, patient_id=other), 422, "wrong_patient"),
         (intake(s, source={"kind": "voice_agent", "record_id": "vs-other"}), 422, "wrong_session"),
         (intake(s, source={"kind": "voice_agent"}), 422, "wrong_session"),
+        (intake(s, encounter_id="e-another-visit"), 422, "wrong_encounter"),
         ({k: v for k, v in intake(s).items() if k not in ("kind", "text")} | {"data_type": "Vitals", "heart_rate": 80},
          403, "forbidden"),  # the Voice Agent saves text only
         (intake(s, source={"kind": "synthetic", "record_id": s}), 403, "forbidden"),
@@ -946,14 +963,18 @@ def test_dispatch_is_sent_once(client, nurse, at, db_rows):
     result = loop.tick()
     [row] = outbox(db_rows)
     assert result.outbox == {1: "sent"} and row["status"] == "sent" and row["dispatch_id"] == "AD_1"
-    [(method, body, headers)] = lk.calls
+    [(made, room_body, room_headers), (method, body, headers)] = lk.calls
+    assert made == "CreateRoom"  # the room first: livekit-server's auto-create is off
+    assert room_body["name"] == f"medx-voice-{s}" and room_body["empty_timeout"] == int(TTL.total_seconds())
+    assert room_body["departure_timeout"] > TTL.total_seconds() + EXTRACTING.total_seconds()
+    assert grants(room_headers) == {"roomCreate": True}
     assert method == "CreateDispatch"
     assert body == {"room": f"medx-voice-{s}", "agent_name": "medx-intake", "metadata": json.dumps({"session_id": s})}
     assert json.loads(body["metadata"]) == {"session_id": s}  # nothing else: no policy, no patient
     assert headers["x-request-id"] == row["request_id"]
     assert grants(headers) == {"roomAdmin": True, "room": f"medx-voice-{s}"}
     assert loop.tick(T0 + timedelta(minutes=1)).outbox == {}
-    assert len(lk.calls) == 1
+    assert len(lk.calls) == 2
 
 
 def test_lost_answer_is_reconciled_before_a_retry(client, nurse, at, db_rows):
@@ -966,38 +987,97 @@ def test_lost_answer_is_reconciled_before_a_retry(client, nurse, at, db_rows):
     assert (row["attempts"], row["error"]) == (1, "ReadTimeout")
     assert loop.tick(loop.now + timedelta(seconds=4)).outbox == {}  # still backing off (5 s)
     assert loop.tick(loop.now + timedelta(seconds=2)).outbox == {1: "sent"}
-    assert lk.methods() == ["CreateDispatch", "ListDispatch"]  # found it; not sent twice
+    assert lk.methods() == ["CreateRoom", "CreateDispatch", "ListDispatch"]  # found it; not sent twice
     assert len(lk.dispatches) == 1
     assert outbox(db_rows)[0]["dispatch_id"] == "AD_1"
-    assert lk.calls[1][1] == {"room": f"medx-voice-{s}"}
+    assert lk.calls[2][1] == {"room": f"medx-voice-{s}"}
 
 
 @pytest.mark.parametrize("first", ["connect_error", 503])
 def test_retry_after_a_send_that_never_made_the_room(client, nurse, at, db_rows, first):
-    """The first CreateDispatch failed before LiveKit made the room, so ListDispatch answers not_found:
-    that means no dispatch, and the retry sends."""
+    """The first try failed before LiveKit made the room, so ListDispatch answers not_found: that means no
+    dispatch, and the retry sends."""
     s = start(client, nurse)["session_id"]
     lk = FakeLiveKit()
-    lk.script["CreateDispatch"] = [first]
+    lk.script["CreateRoom"] = [first]
     loop = Loop(client, lk)
     assert loop.tick().outbox == {1: "pending"}
     assert loop.tick(loop.now + timedelta(seconds=6)).outbox == {1: "sent"}
-    assert lk.methods() == ["CreateDispatch", "ListDispatch", "CreateDispatch"]
+    assert lk.methods() == ["CreateRoom", "ListDispatch", "CreateRoom", "CreateDispatch"]
     assert lk.calls[1][1] == {"room": f"medx-voice-{s}"}
     assert len(lk.dispatches) == 1 and outbox(db_rows)[0]["dispatch_id"] == "AD_1"
 
 
-def test_other_list_dispatch_failures_still_back_off(client, nurse, at, db_rows):
+@pytest.mark.parametrize("answer", [(503, "unavailable"), (408, "deadline_exceeded"), (504, "deadline_exceeded"),
+                                    (504, None), "timeout"])
+def test_list_dispatch_timeout_on_a_room_that_was_never_made_is_confirmed_with_list_rooms(client, nurse, at, db_rows,
+                                                                                           answer):
+    """ListDispatch for a room that was never made may time out instead of answering not_found. ListRooms
+    confirms the room isn't there, so the retry sends."""
+    s = start(client, nurse)["session_id"]
+    lk = FakeLiveKit()
+    lk.script["CreateRoom"] = ["connect_error"]
+    if answer == "timeout":  # no answer at all: a timeout on our side
+        real = lk.handler
+
+        def handler(request):
+            if request.url.path.endswith("/ListDispatch"):
+                lk.calls.append(("ListDispatch", json.loads(request.content), dict(request.headers)))
+                raise httpx.ReadTimeout("no answer", request=request)
+            return real(request)
+
+        lk.handler = handler
+    else:
+        lk.script["ListDispatch"] = [answer]
+    loop = Loop(client, lk)
+    assert loop.tick().outbox == {1: "pending"}
+    assert loop.tick(loop.now + timedelta(seconds=6)).outbox == {1: "sent"}
+    assert lk.methods() == ["CreateRoom", "ListDispatch", "ListRooms", "CreateRoom", "CreateDispatch"]
+    _, body, headers = lk.calls[2]
+    assert body == {"names": [f"medx-voice-{s}"]} and grants(headers) == {"roomList": True}
+    assert len(lk.dispatches) == 1
+
+
+@pytest.mark.parametrize("answer", [(503, "unavailable"), (504, "deadline_exceeded")])
+def test_list_dispatch_timeout_on_a_room_that_exists_backs_off(client, nurse, at, db_rows, answer):
+    """The room exists, so an earlier dispatch may be in it: don't send blind, try again later."""
     start(client, nurse)
     lk = FakeLiveKit()
     lk.script["CreateDispatch"] = ["timeout_after"]
-    lk.script["ListDispatch"] = [503]  # ambiguous: don't send blind, try again later
+    lk.script["ListDispatch"] = [answer]
     loop = Loop(client, lk)
     loop.tick()
     assert loop.tick(loop.now + timedelta(seconds=6)).outbox == {1: "pending"}
-    assert lk.methods() == ["CreateDispatch", "ListDispatch"]
+    assert lk.methods() == ["CreateRoom", "CreateDispatch", "ListDispatch", "ListRooms"]
     assert loop.tick(loop.now + timedelta(seconds=11)).outbox == {1: "sent"}
-    assert lk.methods() == ["CreateDispatch", "ListDispatch", "ListDispatch"] and len(lk.dispatches) == 1
+    assert lk.methods()[4:] == ["ListDispatch"] and len(lk.dispatches) == 1
+
+
+@pytest.mark.parametrize("answer", [(404, "bad_route"), (404, None), 404, (500, "internal"), 401])
+def test_other_list_dispatch_failures_still_back_off(client, nurse, at, db_rows, answer):
+    """Only Twirp `not_found` means "no room": a bare 404 (or Twirp's bad_route, a wrong URL) is an error."""
+    start(client, nurse)
+    lk = FakeLiveKit()
+    lk.script["CreateRoom"] = ["connect_error"]
+    lk.script["ListDispatch"] = [answer]
+    loop = Loop(client, lk)
+    loop.tick()
+    assert loop.tick(loop.now + timedelta(seconds=6)).outbox == {1: "pending"}
+    assert lk.methods() == ["CreateRoom", "ListDispatch"]
+    assert loop.tick(loop.now + timedelta(seconds=11)).outbox == {1: "sent"}
+    assert lk.methods() == ["CreateRoom", "ListDispatch", "ListDispatch", "CreateRoom", "CreateDispatch"]
+    assert len(lk.dispatches) == 1
+
+
+def test_list_dispatch_errors_are_classified():
+    assert LiveKitError("http 404", ambiguous=False, status=404, twirp_code="not_found").not_found
+    assert not LiveKitError("http 404", ambiguous=False, status=404, twirp_code="bad_route").not_found
+    assert not LiveKitError("http 404", ambiguous=False, status=404).not_found
+    assert LiveKitError("http 503", ambiguous=True, status=503, twirp_code="unavailable").unsure
+    assert LiveKitError("http 408", ambiguous=False, status=408, twirp_code="deadline_exceeded").unsure
+    assert LiveKitError("ReadTimeout", ambiguous=True).unsure
+    assert not LiveKitError("http 503", ambiguous=True, status=503, twirp_code="internal").unsure
+    assert not LiveKitError("ConnectError", ambiguous=False).unsure
 
 
 def test_retries_reuse_the_request_id(client, nurse, at, db_rows):
@@ -1009,7 +1089,9 @@ def test_retries_reuse_the_request_id(client, nurse, at, db_rows):
         loop.tick(loop.now + timedelta(seconds=step))
     [row] = outbox(db_rows)
     assert row["status"] == "sent" and row["attempts"] == 3
-    assert lk.methods() == ["CreateDispatch", "ListDispatch", "CreateDispatch", "ListDispatch", "CreateDispatch"]
+    assert lk.methods() == ["CreateRoom", "CreateDispatch", "ListDispatch", "CreateRoom", "CreateDispatch",
+                            "ListDispatch", "CreateRoom", "CreateDispatch"]
+    assert {h["x-request-id"] for m, _, h in lk.calls if m == "CreateRoom"} == {row["request_id"]}
     ids = {h["x-request-id"] for m, _, h in lk.calls if m == "CreateDispatch"}
     assert ids == {row["request_id"]}
     assert len(lk.dispatches) == 1
@@ -1067,8 +1149,8 @@ def test_delete_room_is_queued_and_sent_when_a_session_ends(client, nurse, at, w
     rows = outbox(db_rows, s)
     assert [(r["kind"], r["status"]) for r in rows] == [("dispatch", "sent"), ("delete_room", "sent")]
     assert rows[0]["request_id"] != rows[1]["request_id"]
-    assert lk.methods() == ["CreateDispatch", "DeleteRoom"]
-    _, body, headers = lk.calls[1]
+    assert lk.methods() == ["CreateRoom", "CreateDispatch", "DeleteRoom"]
+    _, body, headers = lk.calls[2]
     assert body == {"room": f"medx-voice-{s}"} and headers["x-request-id"] == rows[1]["request_id"]
     assert grants(headers) == {"roomCreate": True}
 
@@ -1077,9 +1159,19 @@ def test_delete_of_a_missing_room_counts_as_done(client, nurse, at, worker, db_r
     s = ready(client, nurse, worker)
     fail(client, worker, s)
     lk = FakeLiveKit()
-    lk.script["DeleteRoom"] = [404]
+    lk.script["DeleteRoom"] = [(404, "not_found")]
     Loop(client, lk).tick()
     assert outbox(db_rows)[1]["status"] == "sent"
+
+
+def test_delete_room_bad_route_is_not_done(client, nurse, at, worker, db_rows):
+    """A 404 that is Twirp's bad_route (a wrong URL) is an error, not a missing room."""
+    s = ready(client, nurse, worker)
+    fail(client, worker, s)
+    lk = FakeLiveKit()
+    lk.script["DeleteRoom"] = [(404, "bad_route")]
+    Loop(client, lk).tick()
+    assert (outbox(db_rows)[1]["status"], outbox(db_rows)[1]["error"]) == ("pending", "http 404")
 
 
 def test_outbox_queue_is_one_row_per_session_and_kind(client, nurse, at, db_rows):
@@ -1171,3 +1263,88 @@ def test_voice_usage_is_append_only(client, nurse, at, raw_db, sql):
     start(client, nurse)
     with pytest.raises(asyncpg.RestrictViolationError, match="append-only"):
         raw_db(sql)
+
+
+# ---------------------------------------------------------------- local_only egress: LiveKit on the allowlist
+
+
+def test_local_only_allowed_needs_both_livekit_urls_on_the_allowlist():
+    lk = {"livekit_api_key": "key", "livekit_api_secret": SECRET}
+    assert local_only_allowed(Settings())  # no LiveKit: fake dev tokens, nothing leaves the backend
+    ok = "ws://localhost:7880,http://livekit:7880"
+    assert local_only_allowed(Settings(livekit_url="ws://localhost:7880", livekit_internal_url="http://livekit:7880",
+                                       voice_local_only_allowlist=ok, **lk))
+    assert local_only_allowed(Settings(livekit_url="ws://localhost:7880", voice_local_only_allowlist="ws://localhost:7880",
+                                       **lk))  # no internal URL: the server API URL is the same one
+    for url, internal, allow in [
+        ("ws://localhost:7880", "http://livekit:7880", ""),                         # empty: fail closed
+        ("ws://localhost:7880", "http://livekit:7880", "ws://localhost:7880"),      # the internal URL is missing
+        ("wss://medx.livekit.cloud", "http://livekit:7880", "http://livekit:7880"),  # the browser's URL is hosted
+        ("wss://medx.livekit.cloud", None, "ws://localhost:7880"),
+    ]:
+        assert not local_only_allowed(Settings(livekit_url=url, livekit_internal_url=internal,
+                                               voice_local_only_allowlist=allow, **lk)), (url, internal, allow)
+    assert make_minter(Settings(livekit_url="ws://localhost:7880", voice_local_only_allowlist="ws://localhost:7880",
+                                **lk)).local_only_allowed
+    assert not make_minter(Settings(livekit_url="wss://medx.livekit.cloud", **lk)).local_only_allowed
+    assert DevMinter.local_only_allowed
+
+
+def test_local_only_session_is_refused_with_a_livekit_off_the_allowlist(client, nurse, at, db_rows):
+    client.app.state.token_minter = LiveKitMinter("wss://medx.livekit.cloud", "APIkey123", SECRET)
+    r = client.post(SESSIONS, json={"patient_id": PATIENT}, headers=nurse)
+    assert r.status_code == 409 and r.json()["code"] == "livekit_not_allowlisted"
+    assert db_rows("SELECT 1 FROM voice_sessions") == [] and outbox(db_rows) == []
+    assert usage_rows(db_rows) == []
+
+
+def test_no_token_for_a_local_only_session_once_livekit_is_off_the_allowlist(client, nurse, at, db_rows):
+    """A session made while LiveKit was allowed; then the configuration changed (e.g. a restart)."""
+    s = start(client, nurse)["session_id"]
+    client.app.state.token_minter = LiveKitMinter("wss://medx.livekit.cloud", "APIkey123", SECRET)
+    for who in (nurse, login(client, "doctor-demo")):  # neither the speaker nor an observer
+        r = client.get(f"{SESSIONS}/{s}", headers=who)
+        assert r.status_code == 409 and r.json()["code"] == "livekit_not_allowlisted"
+    assert usage_rows(db_rows) == [("minted", "nurse-demo")]  # only the first, allowed, mint
+
+
+def test_external_allowed_session_may_use_any_livekit(client, nurse, at, worker, monkeypatch):
+    client.app.state.token_minter = LiveKitMinter("wss://medx.livekit.cloud", "APIkey123", SECRET)
+    monkeypatch.setattr(voice_api, "session_policy", lambda patient, settings: voice_api.DataPolicy.EXTERNAL_ALLOWED)
+    s = start(client, nurse)
+    assert s["server_url"] == "wss://medx.livekit.cloud" and s["token"]
+
+
+def test_local_only_dispatch_is_skipped_when_livekit_is_off_the_allowlist(client, nurse, at, db_rows):
+    start(client, nurse)
+    lk = FakeLiveKit()
+    assert Loop(client, lk, local_only_allowed=False).tick().outbox == {1: "skipped"}
+    assert lk.calls == [] and outbox(db_rows)[0]["error"] == "livekit_not_allowlisted"
+
+
+# ---------------------------------------------------------------- encounter: the intake joins the visit's graph
+
+
+def test_finalized_intake_and_vitals_of_one_encounter_land_in_one_t1_graph(client, nurse, at, worker, db_rows):
+    """The worker sends the intake without an encounter; finalize stamps the session's, so the Compiler (exact
+    encounter match) puts the transcript in the same T1 graph as the visit's vitals."""
+    vitals = {"data_type": "Vitals", "item_id": "v-voice-enc", "patient_id": PATIENT, "encounter_id": ENCOUNTER,
+              "available_at": "2026-11-17T09:00:00+00:00", "source": {"kind": "staff_entry"},
+              "data_policy": "local_only", "heart_rate": 96, "spo2": 97}
+    assert client.post(f"/patients/{PATIENT}/items", json=vitals, headers=nurse).status_code == 201
+    s = ready(client, nurse, worker)
+    assert client.get(f"{INTERNAL}/{s}", headers=worker).json()["encounter_id"] == ENCOUNTER
+    item = intake(s)
+    assert "encounter_id" not in item
+    code, body = finalize(client, worker, s, item)
+    assert code == 200, body
+    [saved] = db_rows("SELECT encounter_id FROM data_items WHERE item_id = $1", f"{s}-intake")
+    assert saved["encounter_id"] == ENCOUNTER
+    assert finalize(client, worker, s, item)[0] == 200  # a replay of the same body still matches
+
+    while client.portal.call(jobs.compile_next, client.app.state.sessionmaker, demo_profile()) is not None:
+        pass
+    graph = client.get(f"/graphs/{body['graph_id']}", headers=nurse).json()["graph"]
+    assert graph["encounter_id"] == ENCOUNTER
+    inputs = {n["node_id"]: n["input_item_ids"] for n in graph["nodes"]}
+    assert f"{s}-intake" in inputs["read_text"] and "v-voice-enc" in inputs["read_vitals"]

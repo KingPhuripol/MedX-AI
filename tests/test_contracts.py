@@ -870,9 +870,9 @@ def test_contract_1_1_0_additions():
     from medx_contracts.api import build_app
     from medx_contracts.common import CONTRACT_VERSION
 
-    assert CONTRACT_VERSION == "1.1.0"
+    assert CONTRACT_VERSION == "1.1.1"
     spec = build_app().openapi()
-    assert spec["info"]["version"] == "1.1.0"
+    assert spec["info"]["version"] == "1.1.1"
     download = spec["paths"]["/patients/{patient_id}/files/{sha256}"]["get"]
     assert {"200", "304", "404"} <= set(download["responses"])
     assert list(download["responses"]["200"]["content"]) == ["application/octet-stream"]
@@ -882,7 +882,8 @@ def test_contract_1_1_0_additions():
     assert {"201", "413", "415"} <= set(upload)
     assert {"401", "429"} <= set(spec["paths"]["/auth/login"]["post"]["responses"])
     assert "502" in download["responses"]
-    assert "501" in spec["paths"]["/graphs/{graph_id}/regenerate"]["post"]["responses"]
+    regenerate = spec["paths"]["/graphs/{graph_id}/regenerate"]["post"]["responses"]
+    assert "501" not in regenerate and {"201", "422"} <= set(regenerate)  # 1.1.1: the built route
     decision = spec["paths"]["/checkpoints/{checkpoint_id}/decision"]["post"]["responses"]["409"]["description"]
     assert all(code in decision for code in ("already_decided", "not_waiting", "id_conflict"))
     events = spec["paths"]["/events"]["get"]

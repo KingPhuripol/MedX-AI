@@ -31,10 +31,18 @@ def summary(row: models.Graph) -> GraphSummary:
 
 
 async def _graph(session: AsyncSession, graph_id: str) -> models.Graph:
+    """The graph, or a 404 that says why: `graph_pending` while its compile job (the `graph_id` that
+    POST /items returned) waits or runs, `compile_failed` with the Compiler's problems if it failed."""
     row = await session.get(models.Graph, graph_id)
-    if row is None:
-        raise not_found("graph", graph_id)
-    return row
+    if row is not None:
+        return row
+    job = await session.scalar(select(models.CompileJob).where(models.CompileJob.graph_id == graph_id))
+    if job is not None and job.status == "failed":
+        raise ApiError(404, f"graph {graph_id!r} failed to compile: {job.error or 'unknown error'}", "compile_failed")
+    if job is not None and job.status == "pending":
+        raise ApiError(404, f"graph {graph_id!r} is not compiled yet; it appears with a graph_compiled event",
+                       "graph_pending")
+    raise not_found("graph", graph_id)
 
 
 @router.get("/patients/{patient_id}/graphs", response_model=list[GraphSummary], responses=COMMON)

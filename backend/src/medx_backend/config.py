@@ -79,6 +79,11 @@ class Settings(BaseSettings):
     voice_agent_name: str = Field(default="medx-intake", min_length=1, max_length=128)
     # How long a session may stay `extracting` before the sweep marks it failed (extracting_timeout).
     voice_extracting_seconds: float = Field(default=120.0, gt=0)
+    # MEDX_VOICE_LOCAL_ONLY_ALLOWLIST, shared with the Voice Agent worker: comma-separated base URLs of machines the
+    # team controls. A local_only session is created, dispatched and given join tokens only if MEDX_LIVEKIT_URL (the
+    # browser's) and the server API URL (MEDX_LIVEKIT_INTERNAL_URL, else MEDX_LIVEKIT_URL) both match one (409
+    # livekit_not_allowlisted otherwise). Empty: refused (fail closed). Not used without LiveKit (fake dev tokens).
+    voice_local_only_allowlist: str = ""
 
     # The Case Graph runtime (medx_backend.runtime): compiles new items and runs graphs in this process.
     # Off in the test suite unless a test drives it. Model Providers come from MEDX_GATEWAY_* (gateway/README.md).
@@ -93,6 +98,10 @@ class Settings(BaseSettings):
     runtime_model_provider: str | None = Field(
         default=None, description="Gateway Provider for Reader: Text and Reasoning; default the first own model."
     )
+    # Run with the rules Providers only (vitals and labs, Red-flag, Pharma); model nodes fail as unsupported.
+    # Off: a Gateway that can't be built stops startup, and so does no Provider serving Reader: Text and both
+    # Reasoning tasks (in dev that only logs a warning, so the stack runs without the vLLM servers).
+    runtime_rules_only: bool = False
 
     @property
     def dev(self) -> bool:

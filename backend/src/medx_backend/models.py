@@ -405,6 +405,9 @@ class VoiceSessionRow(Base):
     extracting_deadline: Mapped[datetime | None] = mapped_column(
         TZ, comment="Set on entering extracting; the sweep fails the session after it (extracting_timeout)."
     )
+    encounter_id: Mapped[str | None] = mapped_column(
+        String(64), comment="The patient's encounter when the session was created; finalize stamps it on the intake."
+    )
 
     __table_args__ = (
         Index("uq_voice_sessions_one_active", "patient_id", unique=True, postgresql_where=text("status = 'active'")),

@@ -3,7 +3,7 @@
   "info": {
     "title": "MedX Backend API",
     "description": "Draft contract (Sem1 R53) between the Clinical Dashboard, Voice Agent and Backend. All times are ISO 8601 with timezone. Data items use the shared types from medx_contracts.",
-    "version": "1.1.0"
+    "version": "1.1.1"
   },
   "paths": {
     "/auth/login": {
@@ -1031,6 +1031,7 @@
           "graphs"
         ],
         "summary": "Build a new graph version with swapped Providers or removed Readers",
+        "description": "Compiles a child graph from the parent's exact Snapshot and runs it. The child is an experiment: it stays out of the live queue, timeline, confirmation log and live Snapshots.",
         "operationId": "regenerate_graphs__graph_id__regenerate_post",
         "parameters": [
           {
@@ -1094,22 +1095,12 @@
             },
             "description": "Not Found"
           },
-          "501": {
-            "description": "Not built yet (S1-R68).",
+          "422": {
+            "description": "`regenerate_invalid`: a Provider override that is not the slot's default or an approved alternative, a removed node that is not a Reader, or a parent the Compiler did not build; every reason is in `detail`.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }

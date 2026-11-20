@@ -418,8 +418,15 @@ def build_app():
         response_model=GraphSummary,
         status_code=201,
         tags=["graphs"],
-        responses={**errors, 501: {"model": Problem, "description": "Not built yet (S1-R68)."}},
+        responses={**errors, 422: {"model": Problem, "description": (
+            "`regenerate_invalid`: a Provider override that is not the slot's default or an approved "
+            "alternative, a removed node that is not a Reader, or a parent the Compiler did not build; "
+            "every reason is in `detail`.")}},
         summary="Build a new graph version with swapped Providers or removed Readers",
+        description=(
+            "Compiles a child graph from the parent's exact Snapshot and runs it. The child is an experiment: "
+            "it stays out of the live queue, timeline, confirmation log and live Snapshots."
+        ),
     )
     def regenerate(graph_id: str, body: RegenerateRequest):
         todo()

@@ -7,6 +7,12 @@
 # Still to add: frontend (S1-R45).
 name: medx
 
+# MEDX_VOICE_LOCAL_ONLY_ALLOWLIST: base URLs of machines we control. The backend and the voice worker read the same
+# list: a local_only session runs only if the backend's two LiveKit URLs (the browser's ws://localhost:7880 and its
+# server API URL http://livekit:7880) and the worker's (ws://127.0.0.1:7880, http://backend:8000) are all on it.
+# If you set it in .env, keep all four (plus any ASR server).
+x-local-only-allowlist: &local_only_allowlist ${MEDX_VOICE_LOCAL_ONLY_ALLOWLIST:-ws://localhost:7880,http://livekit:7880,ws://127.0.0.1:7880,http://backend:8000}
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -66,6 +72,7 @@ services:
       # Set only when the LiveKit key is (the backend refuses an internal URL without the URL/key/secret trio),
       # so `docker compose up` without LiveKit keys still starts the backend with fake dev tokens.
       MEDX_LIVEKIT_INTERNAL_URL: ${MEDX_LIVEKIT_API_KEY:+http://livekit:7880}
+      MEDX_VOICE_LOCAL_ONLY_ALLOWLIST: *local_only_allowlist
     # Migrate, add the demo users and patient if missing, then serve.
     # Reload on code changes; the bind mount below makes edits visible without a rebuild.
     command: ["sh", "-c", "alembic upgrade head && python -m medx_backend.seed && exec uvicorn medx_backend.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir src"]
@@ -91,8 +98,11 @@ services:
   # MEDX_LIVEKIT_API_SECRET (e.g. in the git-ignored .env; voice/README.md shows how to make a dev pair). Without
   # them the container stops at once with a message saying so. This is a start-up check, not `${VAR:?}`, because
   # compose checks `${VAR:?}` for every service on every command, which would break `up postgres s3` (CI).
-  # The backend mints join tokens with the same pair (it reads .env). --node-ip 127.0.0.1: the browser on this
-  # machine reaches media through the published ports, and the voice worker shares this container's network.
+  # The backend mints join tokens with the same pair (it reads .env). LIVEKIT_NODE_IP (default 127.0.0.1) is the
+  # address LiveKit advertises for media (ICE): 127.0.0.1 works for a browser on this machine, which reaches media
+  # through the published ports; staging sets the machine's own address. The voice worker shares this network.
+  # Room auto-create is off (LIVEKIT_CONFIG): only the backend's CreateRoom makes a room, so after the backend
+  # deletes a room, the patient's still-valid join token can't bring it back empty.
   livekit:
     image: livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20
     entrypoint: ["/bin/sh", "-c"]
@@ -105,10 +115,21 @@ services:
         fi
         export LIVEKIT_KEYS="$$MEDX_LIVEKIT_API_KEY: $$MEDX_LIVEKIT_API_SECRET"
         unset MEDX_LIVEKIT_API_KEY MEDX_LIVEKIT_API_SECRET
-        exec /livekit-server --dev --bind 0.0.0.0 --node-ip 127.0.0.1
+        exec /livekit-server $${LIVEKIT_DEV:+--dev} --bind 0.0.0.0 --node-ip "$$LIVEKIT_NODE_IP"
     environment:
       MEDX_LIVEKIT_API_KEY: ${MEDX_LIVEKIT_API_KEY:-}
       MEDX_LIVEKIT_API_SECRET: ${MEDX_LIVEKIT_API_SECRET:-}
+      LIVEKIT_NODE_IP: ${LIVEKIT_NODE_IP:-127.0.0.1}
+      LIVEKIT_DEV: "1"
+      # livekit-server reads its YAML config from LIVEKIT_CONFIG. Media on TCP 7881 and one UDP port, 7882.
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          use_external_ip: false
+        room:
+          auto_create: false
     ports:
       - "127.0.0.1:${LIVEKIT_HOST_PORT:-7880}:7880"
       - "127.0.0.1:${LIVEKIT_TCP_HOST_PORT:-7881}:7881"
@@ -121,8 +142,9 @@ services:
   # PAXA_API_KEY is optional and only used for synthetic external_allowed sessions. The base image has no local
   # ASR and defaults to typed text (MEDX_VOICE_STT=text); build with MEDX_VOICE_EXTRAS=asr and set
   # MEDX_VOICE_STT=typhoon for Typhoon, or set MEDX_VOICE_STT=openthai with MEDX_VOICE_LOCAL_ONLY_ALLOWLIST.
-  # local_only sessions run only if the LiveKit URL and the backend URL below are on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST.
-  # Its default lists exactly these two in-compose URLs; if you set it in .env, keep both (plus any ASR server).
+  # local_only sessions run only if the LiveKit URL and the backend URL below are on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST
+  # (the shared list at the top of this file). MEDX_VOICE_NUM_IDLE_PROCESSES (1) and MEDX_VOICE_MAX_JOBS (2) bound
+  # how many job processes load Typhoon.
   voice:
     profiles: ["voice"]
     build:
@@ -143,7 +165,9 @@ services:
       MEDX_VOICE_TYPHOON_DEVICE:
       MEDX_VOICE_CUDA_UUID:
       MEDX_VOICE_OPENTHAI_URL:
-      MEDX_VOICE_LOCAL_ONLY_ALLOWLIST: ${MEDX_VOICE_LOCAL_ONLY_ALLOWLIST:-ws://127.0.0.1:7880,http://backend:8000}
+      MEDX_VOICE_LOCAL_ONLY_ALLOWLIST: *local_only_allowlist
+      MEDX_VOICE_NUM_IDLE_PROCESSES:
+      MEDX_VOICE_MAX_JOBS:
       MEDX_VOICE_EXTRACTION_PROVIDER:
       MEDX_VOICE_QUESTION_HELP:
       PAXA_API_KEY:

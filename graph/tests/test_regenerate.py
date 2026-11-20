@@ -65,10 +65,11 @@ def test_only_readers_can_be_removed():
             regen(parent, snapshot, profile, remove_node_ids=[nid])
 
 
-def test_ablation_that_strands_red_flag_is_rejected():
+def test_ablation_may_leave_red_flag_without_input():
+    """Contract 1.1.1: Red-flag with no input still runs and raises a coverage Alert."""
     parent, snapshot, profile = parent_t1([i for i in items_t1() if i.item_id != "it-vitals"])
-    with pytest.raises(CompileError, match="Red-flag with no input"):
-        regen(parent, snapshot, profile, remove_node_ids=["read_text"])
+    child = regen(parent, snapshot, profile, remove_node_ids=["read_text"])
+    assert "red_flag" in {n.node_id for n in child.nodes}
 
 
 def test_removed_lists_only_this_versions_removals_and_version_is_depth():

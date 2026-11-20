@@ -77,9 +77,11 @@ def settings(**kw: Any) -> VoiceSettings:
 
 
 def session_info(*, policy: DataPolicy | None = DataPolicy.LOCAL_ONLY, ttl_s: float = 600.0,
-                 speaker: str | None = SPEAKER, room: str = ROOM, status: str = "active") -> SessionRecord:
+                 speaker: str | None = SPEAKER, room: str = ROOM, status: str = "active",
+                 encounter: str | None = None) -> SessionRecord:
     return SessionRecord(session_id=SESSION_ID, patient_id=PATIENT_ID, room=room, speaker_identity=speaker,
-                         expires_at=datetime.now(UTC) + timedelta(seconds=ttl_s), data_policy=policy, status=status)
+                         expires_at=datetime.now(UTC) + timedelta(seconds=ttl_s), data_policy=policy, status=status,
+                         encounter_id=encounter)
 
 
 # ---------------------------------------------------------------- backend
@@ -103,6 +105,10 @@ class FakeBackend:
         self.requests: list[httpx.Request] = []
         self.lose_once: set[str] = set()
         """Paths whose first request is processed but whose response is lost."""
+        self.extracting_s = 120.0
+        """The backend's MEDX_VOICE_EXTRACTING_SECONDS: `extracting` sets the deadline this far ahead."""
+        self.extracting_deadline: datetime | None = None
+        self.on_finalize: Callable[[], None] | None = None
 
     def expire_lease(self) -> None:
         """The server-side lease timed out (e.g. the first worker went silent)."""
@@ -128,6 +134,7 @@ class FakeBackend:
             body = self.record.model_dump(mode="json")
             body["status"] = self.status
             body["generation"] = self.generation or None
+            body["extracting_deadline"] = self.extracting_deadline.isoformat() if self.extracting_deadline else None
             return httpx.Response(200, json=body)
         body = json.loads(request.content) if request.content else {}
         if path == self._path("/claim"):
@@ -156,11 +163,15 @@ class FakeBackend:
                 return httpx.Response(409, json={"detail": f"is {self.status}", "code": "bad_transition"})
             self.status = target
             self.error = body.get("error")
+            if target == "extracting":
+                self.extracting_deadline = datetime.now(UTC) + timedelta(seconds=self.extracting_s)
             self.changes.append(body)
             return httpx.Response(200, json={"status": self.status})
         if path == self._path("/finalize"):
             if (stale := self._stale(body)) is not None:
                 return stale
+            if self.on_finalize is not None:
+                self.on_finalize()
             item = body["item"]
             stored = self.items.get(item["item_id"])
             if stored is not None and stored != item:
@@ -258,6 +269,9 @@ class FakeTransport:
         self.tts_characters = 0
         self.tts_model: str | None = "text-only"
         self.on_listen: Callable[[], None] | None = None
+        self.listening = True
+        self.events: list[str] = []
+        """say:<key>, stop_listening, close_room (and whatever a test adds), in order."""
 
     async def wait_for_patient(self, timeout: float) -> bool:
         self.present = self.joins
@@ -265,6 +279,7 @@ class FakeTransport:
 
     async def speak(self, line: Line) -> None:
         self.spoken.append(line)
+        self.events.append(f"say:{line.key}")
 
     async def listen(self, timeout: float) -> Heard | None:
         if self.on_listen is not None:
@@ -293,8 +308,14 @@ class FakeTransport:
     def patient_present(self) -> bool:
         return self.present
 
+    async def stop_listening(self) -> None:
+        self.listening = False
+        self.events.append("stop_listening")
+
     async def close_room(self) -> None:
+        self.listening = False
         self.room.closed += 1
+        self.events.append("close_room")
 
     def said(self) -> list[str]:
         return [line.key for line in self.spoken]

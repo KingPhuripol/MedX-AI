@@ -19,10 +19,17 @@ claim**: no track subscription, no ASR, no status change, no room deletion.
 5. **Conversation.** Rules-first dialogue (intake.py), bounded by `max_turns` and the time budget. When the
    budget cancels a turn, finished speech the transport still holds is drained into the transcript; a cut-off
    partial is kept marked `[partial]`, never as ordinary speech. A patient who leaves gets `rejoin_grace_s`.
-6. **Extracting.** `extracting` is reported, the closing line is said, and the room is closed.
-7. **Finalize.** Extraction through the Gateway (or the transcript-only fallback), then one atomic `finalize`
-   (save the ClinicalText, enqueue the graph, complete the session). Safe to repeat: the item is built once and
-   resent unchanged, and `finalize` is idempotent on the backend.
+6. **Extracting.** `extracting` is reported, the closing line is said and the worker stops listening (the STT
+   task is cancelled and awaited). The agent stays in the room: deleting it would end the LiveKit job (LiveKit
+   Agents 1.8.11 gives the entrypoint about 15 s after the room disconnects), long before extraction is done.
+7. **Finalize.** Extraction through the Gateway, bounded by the backend's `extracting_deadline` (read from the
+   session record) minus `extraction_save_reserve_s` for the save. If that runs out, or the Gateway fails, the
+   transcript is saved with every field empty and flagged (`extraction_failed`, plus `extraction_timeout` for a
+   timeout). Then one atomic `finalize` (save the ClinicalText in the session's encounter, enqueue the graph,
+   complete the session). Safe to repeat: the item is built once and resent unchanged, and `finalize` is
+   idempotent on the backend.
+8. **Close the room.** Only after finalize (or on any other end), so the call ends and the patient's token
+   can't bring the room back (livekit-server runs with room auto-create off).
 
 A session with no patient speech at all ends `failed`, with a code. Logs hold codes and types, never text.
 """
@@ -33,7 +40,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Protocol
 
@@ -71,6 +78,9 @@ log = logging.getLogger("medx_voice.session")
 CLOSE_LINE_TIMEOUT_S = 8.0
 SUGGEST_TIMEOUT_S = 3.0
 EXTRACTING_CHECK_TIMEOUT_S = 30.0
+DEADLINE_READ_TIMEOUT_S = 10.0
+EXTRACTION_TIMEOUT = "extraction_timeout"
+"""Added to `missing_fields` (next to `extraction_failed`) when extraction ran out of time."""
 
 
 @dataclass(frozen=True)
@@ -131,7 +141,13 @@ class Transport(Protocol):
 
     def patient_present(self) -> bool: ...
 
-    async def close_room(self) -> None: ...
+    async def stop_listening(self) -> None:
+        """Stop taking the patient's audio and typed answers: the STT task is cancelled and awaited. Idempotent."""
+        ...
+
+    async def close_room(self) -> None:
+        """Stop listening and delete the room (the call ends for everyone). Idempotent."""
+        ...
 
 
 class JobHandle(Protocol):
@@ -247,6 +263,9 @@ class IntakeSession:
     _extracting_sent: bool = False
     _t0: float = 0.0
     _room_closed: bool = False
+    _extracting_at: datetime | None = None
+    _deadline: datetime | None = None
+    """The backend's extracting_deadline, once read."""
     _final: _Final | None = None
     _final_outcome: Outcome | None = None
     _final_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -324,7 +343,30 @@ class IntakeSession:
             return False
         ours = record.status == "extracting" and record.generation == self.generation
         log.info("session %s: extracting %s on re-read", self.info.session_id, "confirmed" if ours else "not ours")
+        if ours:
+            self._deadline = record.extracting_deadline
         return ours
+
+    async def _read_deadline(self) -> datetime | None:
+        """The backend's extracting_deadline, from the session record. None if it can't be read."""
+        try:
+            async with asyncio.timeout(DEADLINE_READ_TIMEOUT_S):
+                record = await self.backend.read_session(self.info.session_id)
+        except (TimeoutError, BackendError) as e:
+            log.warning("session %s: could not read the extracting deadline: %s %s", self.info.session_id,
+                        type(e).__name__, safe_code(getattr(e, "code", None)) or "")
+            return None
+        return record.extracting_deadline
+
+    async def _extraction_budget(self) -> float:
+        """Seconds extraction may take: the backend's deadline minus the reserve for the save. Without a readable
+        deadline, `extraction_fallback_s` from when `extracting` was reported (or from now)."""
+        if self._deadline is None and self.extracting_reported:
+            self._deadline = await self._read_deadline()
+        deadline = self._deadline
+        if deadline is None:
+            deadline = (self._extracting_at or self.clock()) + timedelta(seconds=self.settings.extraction_fallback_s)
+        return (deadline - self.clock()).total_seconds() - self.settings.extraction_save_reserve_s
 
     async def _fail(self, code: str) -> Outcome:
         if self._seconds_left() <= 0 and not self.extracting_reported:
@@ -379,24 +421,34 @@ class IntakeSession:
                     if not await self._extracting_confirmed():
                         raise
                 self.extracting_reported = True
+                self._extracting_at = self.clock()
         except TimeoutError:
             # The `extracting` call may have committed with its response lost when expires_at cut it off. Ask the
             # backend before discarding the transcript.
             if not self.extracting_reported and self._extracting_sent and await self._extracting_confirmed():
                 self.extracting_reported = True
+                self._extracting_at = self.clock()
             if not self.extracting_reported:
                 log.info("session %s reached expires_at; closing the room", self.info.session_id)
                 return Outcome.EXPIRED
 
-        # extracting never expires: say goodbye, close the room, then the slow part.
+        # extracting doesn't expire (only its deadline): say goodbye and stop listening, but stay in the room while
+        # extraction and the save run. Deleting the room now would end the LiveKit job about 15 s later. `run`
+        # closes the room once finalize is done.
         if self.transport.patient_present() and reason != "time":
             try:
                 async with asyncio.timeout(CLOSE_LINE_TIMEOUT_S):
                     await self._say(CLOSING)
             except (TimeoutError, PatientLeft):
                 pass
-        await self._close_room()
+        await self._stop_listening()
         return await self.finalize()
+
+    async def _stop_listening(self) -> None:
+        try:
+            await self.transport.stop_listening()
+        except Exception as e:  # noqa: BLE001 - the transcript is already complete; carry on to finalize
+            log.warning("stopping the STT for %s failed: %s", self.info.session_id, type(e).__name__)
 
     async def _conversation(self) -> str:
         """Run the dialogue. Returns why it ended: done, max_turns, time, left or no_patient."""
@@ -459,6 +511,7 @@ class IntakeSession:
             item_id=item_id_for(self.info.session_id),
             patient_id=self.info.patient_id,
             available_at=self.clock(),  # the backend replaces it with the receipt time (live entry)
+            encounter_id=self.info.encounter_id,  # the backend stamps the session's encounter too
             source=Source(kind=SourceKind.VOICE_AGENT, record_id=self.info.session_id),
             data_policy=self.info.data_policy,  # explicit: a local_only session must not default to external_allowed
             kind=TextKind.INTAKE_CONVERSATION,
@@ -469,20 +522,35 @@ class IntakeSession:
         )
         return _Final(item=item, result=result)
 
+    async def _extract(self) -> IntakeResult:
+        """Extraction within the backend's deadline. Out of time: every field empty and flagged, transcript kept."""
+        if self.gateway is None:
+            return IntakeResult(failed_fields("no_gateway"), False, {})
+        budget = await self._extraction_budget()
+        failed = failed_fields()
+        timed_out = failed.model_copy(update={"missing_fields": [*failed.missing_fields, EXTRACTION_TIMEOUT]})
+        if budget <= 0:
+            log.warning("session %s: %s before it started; saving the transcript", self.info.session_id,
+                        EXTRACTION_TIMEOUT)
+            return IntakeResult(timed_out, False, {})
+        try:
+            async with asyncio.timeout(budget):
+                return await extract(self.gateway, self.settings.extraction_provider, self.said,
+                                     policy=self.info.data_policy, session_id=self.info.session_id,
+                                     unsure=self.dialogue.unsure_slots(),
+                                     unanswered=self.dialogue.unanswered_slots(), language=self.info.language)
+        except TimeoutError:
+            log.warning("session %s: %s after %.0f s; saving the transcript", self.info.session_id,
+                        EXTRACTION_TIMEOUT, budget)
+            return IntakeResult(timed_out, False, {})
+
     async def finalize(self) -> Outcome:
         """Extract, then one atomic finalize on the backend. Repeating it is safe and does nothing new."""
         async with self._final_lock:
             if self._final_outcome is not None:
                 return self._final_outcome
             if self._final is None:
-                if self.gateway is None:
-                    result = IntakeResult(failed_fields("no_gateway"), False, {})
-                else:
-                    result = await extract(self.gateway, self.settings.extraction_provider, self.said,
-                                           policy=self.info.data_policy, session_id=self.info.session_id,
-                                           unsure=self.dialogue.unsure_slots(),
-                                           unanswered=self.dialogue.unanswered_slots(), language=self.info.language)
-                self._final = self._build(result)
+                self._final = self._build(await self._extract())
             final = self._final
             usage = Usage(llm_tokens_in=final.result.tokens_in, llm_tokens_out=final.result.tokens_out,
                           llm_model=final.result.model)

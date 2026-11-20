@@ -17,6 +17,8 @@ from medx_voice.worker import PATIENT_TEXT_TOPIC, LiveKitTransport
 STANDARD = rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD
 AGENT = rtc.ParticipantKind.PARTICIPANT_KIND_AGENT
 AUDIO = rtc.TrackKind.KIND_AUDIO
+MIC = rtc.TrackSource.SOURCE_MICROPHONE
+SCREEN_AUDIO = rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO
 
 
 class Participant:
@@ -28,8 +30,13 @@ class Participant:
 
 
 class Publication:
-    def __init__(self, kind=AUDIO) -> None:
+    count = 0
+
+    def __init__(self, kind=AUDIO, source=MIC) -> None:
+        Publication.count += 1
+        self.sid = f"TR_{Publication.count}"
         self.kind = kind
+        self.source = source
         self.track = None
         self.subscribed = False
 
@@ -62,6 +69,38 @@ class Room:
 class Ctx:
     def __init__(self, room: Room) -> None:
         self.room = room
+        self.deleted: list[str] = []
+        self.shutdown_callbacks: list = []
+
+    async def delete_room(self, name: str) -> None:
+        self.deleted.append(name)
+
+    def add_shutdown_callback(self, fn) -> None:
+        self.shutdown_callbacks.append(fn)
+
+
+class Track:
+    kind = AUDIO
+
+
+class FakeSource:
+    """rtc.AudioSource without the native library: playout never finishes on its own."""
+
+    def __init__(self) -> None:
+        self.cleared = 0
+        self.closed = 0
+
+    async def capture_frame(self, frame) -> None:
+        pass
+
+    async def wait_for_playout(self) -> None:
+        await asyncio.Event().wait()
+
+    def clear_queue(self) -> None:
+        self.cleared += 1
+
+    async def aclose(self) -> None:
+        self.closed += 1
 
 
 class FakeAsr:
@@ -196,3 +235,80 @@ def test_livekit_job_reports_the_room_and_api_urls_and_fails_closed(monkeypatch)
     ctx._info = type("Info", (), {"url": "ws://livekit.test:7880"})()
     monkeypatch.setenv("LIVEKIT_URL", "wss://medx.livekit.cloud")
     assert LiveKitJob(ctx, settings()).livekit_urls == ("ws://livekit.test:7880", "wss://medx.livekit.cloud")
+
+
+async def test_exactly_one_microphone_track_from_the_speaker_is_subscribed():
+    first, second, screen = Publication(), Publication(), Publication(source=SCREEN_AUDIO)
+    patient = Participant(SPEAKER, pubs=[screen, first, second])
+    room = Room([patient])
+    t = transport(room)
+    assert await t.wait_for_patient(0.1)
+    assert first.subscribed and not second.subscribed and not screen.subscribed
+    # Only the chosen microphone's track starts the STT.
+    t._on_track(Track(), second, patient)  # type: ignore[arg-type]
+    assert t._stt_task is None
+    # Once that microphone is unpublished, the next one they publish is taken.
+    room.handlers["track_unpublished"](first, patient)
+    later = Publication()
+    room.handlers["track_published"](later, patient)
+    assert later.subscribed
+
+
+async def test_stop_listening_awaits_the_stt_task_and_takes_nothing_more():
+    patient = Participant(SPEAKER, pubs=[Publication()])
+    room = Room([patient])
+    t = transport(room)
+    await t.wait_for_patient(0.1)
+    cancelled = asyncio.Event()
+
+    async def stt_forever() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0.01)  # cleanup that must finish before stop_listening returns
+            cancelled.set()
+
+    t._stt_task = asyncio.create_task(stt_forever())
+    await asyncio.sleep(0)
+    await t.stop_listening()
+    assert cancelled.is_set() and t._stt_task is None
+    late = Publication()
+    room.handlers["track_published"](late, patient)
+    assert not late.subscribed  # extraction is running: no new audio
+    await t.stop_listening()   # idempotent
+
+
+async def test_a_cut_off_line_clears_queued_audio_and_aclose_is_idempotent():
+    room = Room([Participant(SPEAKER)])
+    t = transport(room)
+    source = FakeSource()
+    t._source, t._published = source, True  # type: ignore[assignment]
+    from medx_voice.intake import GREETING
+
+    speaking = asyncio.create_task(t.speak(GREETING))
+    await asyncio.sleep(0.01)
+    speaking.cancel()
+    await asyncio.gather(speaking, return_exceptions=True)
+    assert source.cleared == 1
+
+    await t.aclose()
+    await t.aclose()
+    assert source.closed == 1 and t._source is None
+    await t.close_room()
+    assert room.handlers and t.ctx.deleted == [room.name]  # type: ignore[attr-defined]
+
+
+async def test_livekit_job_registers_transport_cleanup_as_a_shutdown_callback():
+    from medx_voice.worker import LiveKitJob
+
+    room = Room([Participant(SPEAKER)])
+    ctx = Ctx(room)
+
+    async def connect(**kwargs) -> None:
+        ctx.connected = kwargs  # type: ignore[attr-defined]
+
+    ctx.connect = connect  # type: ignore[attr-defined]
+    ctx.proc = type("Proc", (), {"userdata": {}})()  # type: ignore[attr-defined]
+    job = LiveKitJob(ctx, settings(stt="text"))  # type: ignore[arg-type]
+    t = await job.connect(session_info())
+    assert ctx.shutdown_callbacks == [t.aclose]

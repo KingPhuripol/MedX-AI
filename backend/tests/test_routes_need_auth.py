@@ -17,6 +17,7 @@ DOWN = Settings(
     database_url="postgresql+asyncpg://medx:medx@127.0.0.1:1/medx",
     s3_endpoint_url="http://127.0.0.1:1",
     dependency_timeout=0.5,
+    runtime_enabled=False,  # auth only; don't build the Gateway from the developer's .env
 )
 
 

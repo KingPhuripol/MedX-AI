@@ -6,12 +6,16 @@ Each tick it:
    `extracting_deadline` becomes failed (`extracting_timeout`), one transaction per session, each
    with its event and a `delete_room` outbox row (voice_lifecycle.change);
 2. sends the ready outbox rows to LiveKit's server API (medx_backend.livekit_api):
-   - `dispatch`: CreateDispatch for the session's room with agent `MEDX_VOICE_AGENT_NAME` and
-     metadata `{"session_id": ...}` only. A session that is no longer active (or has expired) is
-     `skipped`. A retry first asks ListDispatch whether the earlier try went through (LiveKit has
-     no idempotency key) and only sends again if the room has no dispatch for this session. A room
-     that doesn't exist yet (the earlier try failed before LiveKit made it) has none, so the retry
-     sends; any other ListDispatch failure backs off like a failed send;
+   - `dispatch`: CreateRoom, then CreateDispatch for the session's room with agent
+     `MEDX_VOICE_AGENT_NAME` and metadata `{"session_id": ...}` only. livekit-server runs with room
+     auto-create off, so this CreateRoom is the only way the room comes to exist (CreateRoom of an
+     existing room returns it, so it is safe to repeat), and a patient's token can't re-create a
+     deleted room. A session that is no longer active (or has expired) is `skipped`, and so is a
+     local_only session when the LiveKit URLs are not on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST
+     (`livekit_not_allowlisted`). A retry first asks ListDispatch whether the earlier try went
+     through (LiveKit has no idempotency key) and only sends again if the room has no dispatch for
+     this session. A room that doesn't exist (Twirp `not_found`, or a ListDispatch timeout that
+     ListRooms confirms) has none, so the retry sends; any other failure backs off like a failed send;
    - `delete_room`: DeleteRoom (a missing room counts as done).
    Without LiveKit settings every row is marked `skipped`.
 
@@ -35,6 +39,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from medx_contracts import DataPolicy
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -71,10 +76,16 @@ class VoiceLoop:
         scan_s: float = 5.0,
         clock: Callable[[], datetime] = store.now,
         stop_timeout_s: float = 15.0,
+        local_only_allowed: bool = False,
+        extracting_s: float = 120.0,
     ) -> None:
         self.sessionmaker = sessionmaker
         self.livekit = livekit
         self.agent_name = agent_name
+        self.local_only_allowed = local_only_allowed
+        """Whether local_only sessions may be dispatched to this LiveKit (livekit_api.local_only_allowed)."""
+        self.extracting_s = extracting_s
+        """MEDX_VOICE_EXTRACTING_SECONDS: the room must outlive the patient by this much (see `_dispatch`)."""
         self.scan_s = scan_s
         self.clock = clock
         self.stop_timeout_s = stop_timeout_s
@@ -171,14 +182,27 @@ class VoiceLoop:
     async def _dispatch(self, row: models.VoiceOutbox) -> str:
         async with self.sessionmaker() as session:
             s = await session.get(models.VoiceSessionRow, row.session_id)
-            active = s is not None and s.status == voice_lifecycle.Status.ACTIVE and s.expires_at > self.clock()
+            now = self.clock()
+            active = s is not None and s.status == voice_lifecycle.Status.ACTIVE and s.expires_at > now
+            local_only = s is not None and s.data_policy == str(DataPolicy.LOCAL_ONLY)
+            seconds_left = (s.expires_at - now).total_seconds() if s is not None else 0.0
         if not active:
             return await self._finish(row, SKIPPED, error="session_not_active")
+        if local_only and not self.local_only_allowed:
+            log.warning("voice outbox row %s: local_only session and LiveKit is not allowlisted; not dispatched", row.id)
+            return await self._finish(row, SKIPPED, error="livekit_not_allowlisted")
         if row.attempts > 1:
             # An earlier try may have reached LiveKit without an answer reaching us: look before sending again.
             for d in await self.livekit.list_dispatch(room=row.room):
                 if dispatch_field(d, "agent_name", "agentName") == self.agent_name and _session_of(d) == row.session_id:
                     return await self._finish(row, SENT, dispatch_id=d.get("id"))
+        # The room first: auto-create is off, so nothing else makes it. Nobody joined for longer than the session
+        # has left: LiveKit closes it. Once the patient has left, LiveKit would close a room with only the agent in
+        # it after `departure_timeout` (20 s by default), cutting off extraction; keep it until the session could
+        # still be extracting. The backend deletes the room when the session ends anyway.
+        await self.livekit.create_room(room=row.room, empty_timeout_s=int(seconds_left) + 1,
+                                       departure_timeout_s=int(seconds_left + self.extracting_s) + 60,
+                                       request_id=row.request_id)
         created = await self.livekit.create_dispatch(
             room=row.room, agent_name=self.agent_name, metadata=json.dumps({"session_id": row.session_id}),
             request_id=row.request_id,
@@ -221,9 +245,10 @@ def _session_of(dispatch: dict) -> str | None:
 
 
 def build_voice_loop(settings, sessionmaker: async_sessionmaker[AsyncSession]) -> VoiceLoop:
-    from ..livekit_api import make_livekit
+    from ..livekit_api import local_only_allowed, make_livekit
 
     return VoiceLoop(
         sessionmaker, make_livekit(settings), agent_name=settings.voice_agent_name,
         scan_s=settings.runtime_scan_seconds, stop_timeout_s=settings.runtime_stop_timeout_seconds,
+        local_only_allowed=local_only_allowed(settings), extracting_s=settings.voice_extracting_seconds,
     )

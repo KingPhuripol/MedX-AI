@@ -1,0 +1,39 @@
+{
+  "_comment": "Model Providers the Gateway may serve. No secrets here: ${VAR} reads an environment variable (or .env), and api_key_env names the variable that holds the key. An entry whose base_url is empty after substitution is skipped (not configured on this machine). To add a model, add an entry; to use another file, set MEDX_GATEWAY_PROVIDERS_FILE. See gateway/README.md, 'Providers'.",
+  "providers": [
+    {
+      "name": "qwen3.5-9b",
+      "kind": "own_model",
+      "base_url": "${MEDX_GATEWAY_QWEN_BASE_URL}",
+      "model": "${MEDX_GATEWAY_QWEN_MODEL}",
+      "revision": "${MEDX_GATEWAY_QWEN_REVISION}",
+      "api_key_env": "MEDX_GATEWAY_QWEN_API_KEY",
+      "extra_body": {"chat_template_kwargs": {"enable_thinking": false}}
+    },
+    {
+      "name": "gemma-4-12b",
+      "kind": "own_model",
+      "base_url": "${MEDX_GATEWAY_GEMMA_BASE_URL}",
+      "model": "${MEDX_GATEWAY_GEMMA_MODEL}",
+      "revision": "${MEDX_GATEWAY_GEMMA_REVISION}",
+      "api_key_env": "MEDX_GATEWAY_GEMMA_API_KEY",
+      "extra_body": {"chat_template_kwargs": {"enable_thinking": false}}
+    },
+    {
+      "name": "${MEDX_GATEWAY_EXTERNAL_NAME:-external:api}",
+      "kind": "external_model",
+      "base_url": "${MEDX_GATEWAY_EXTERNAL_BASE_URL}",
+      "model": "${MEDX_GATEWAY_EXTERNAL_MODEL}",
+      "revision": "${MEDX_GATEWAY_EXTERNAL_REVISION}",
+      "api_key_env": "MEDX_GATEWAY_EXTERNAL_API_KEY"
+    },
+    {
+      "name": "${MEDX_GATEWAY_SPECIALIST_NAME:-specialist:cxr}",
+      "kind": "specialist_model",
+      "base_url": "${MEDX_GATEWAY_SPECIALIST_URL}",
+      "model": "${MEDX_GATEWAY_SPECIALIST_MODEL}",
+      "revision": "${MEDX_GATEWAY_SPECIALIST_REVISION}",
+      "api_key_env": "MEDX_GATEWAY_SPECIALIST_API_KEY"
+    }
+  ]
+}

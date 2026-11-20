@@ -40,6 +40,7 @@ from medx_graph import (
     output_id_prefix,
     t1_registry,
 )
+from sqlalchemy import select
 
 from medx_backend import checkpoints, live, models, store
 from medx_backend.runtime import jobs, runner
@@ -395,13 +396,16 @@ def test_two_runners_do_not_double_run(client, db_rows):
 def test_compile_error_is_kept_as_a_failed_job(client, db_rows):
     nurse = login(client, "nurse-demo")
     pid = new_patient(client, nurse)
-    post(client, nurse, vitals(pid))
+    graph_id = post(client, nurse, vitals(pid))
+    assert client.get(f"/graphs/{graph_id}", headers=nurse).json()["code"] == "graph_pending"
     profile = demo_profile()
     broken = profile.model_copy(update={"defaults": {k: v for k, v in profile.defaults.items() if k != "red_flag"}})
     client.portal.call(make_runtime(client, profile=broken).drain)
     [job] = db_rows("SELECT status, error FROM compile_jobs")
     assert job["status"] == "failed" and "red_flag" in job["error"]
     assert db_rows("SELECT action FROM audit_log WHERE action = 'compile_failed'")
+    r = client.get(f"/graphs/{graph_id}", headers=nurse)
+    assert r.status_code == 404 and r.json()["code"] == "compile_failed" and "red_flag" in r.json()["detail"]
 
 
 # ---------------------------------------------------------------- Regenerate and the queue
@@ -691,6 +695,43 @@ def test_a_compile_job_fails_after_its_attempts_are_used_up(client, db_rows):
     assert done.status == "failed"
     [job] = db_rows("SELECT status, error FROM compile_jobs")
     assert job["status"] == "failed" and "gave up" in job["error"]
+
+
+def test_a_critical_red_flag_moves_the_patient_up_before_the_checkpoint_opens(client, db_rows):
+    nurse = login(client, "nurse-demo")
+    calm = new_patient(client, nurse)
+    post(client, nurse, intake(calm, "rt-calm"))
+    pid = new_patient(client, nurse)
+    post(client, nurse, intake(pid))
+    post(client, nurse, vitals(pid, spo2=85, heart_rate=90, sbp=118))
+    hold = asyncio.Event()
+    model = FakeModel({"reasoning": [hold, hold, hold]})
+    rt = make_runtime(client, model)
+
+    async def until_red_flag():
+        for _ in range(100):
+            await rt.tick()
+            async with client.app.state.sessionmaker() as s:
+                alerts = await s.scalars(
+                    select(models.Output.payload).join(models.Graph, models.Graph.graph_id == models.Output.graph_id)
+                    .where(models.Output.output_type == "Alerts", models.Graph.patient_id == pid)
+                )
+                if any(a["severity"] == "critical" for p in alerts for a in p["alerts"]):
+                    return True
+            await asyncio.sleep(0.05)
+        return False
+
+    try:
+        assert client.portal.call(until_red_flag)
+        # The intake-only T1 waits (its Reasoning abstained without vitals); the one with the SpO2 85 still runs.
+        assert db_rows("SELECT 1 FROM graphs WHERE patient_id = $1 AND status = 'running'", pid)
+        order = [(e["patient"]["patient_id"], e["critical_alerts"]) for e in client.get("/queue", headers=nurse).json()]
+        assert (pid, 1) in order and order.index((pid, 1)) < [p for p, _ in order].index(calm)
+    finally:
+        async def finish():
+            hold.set()
+            await rt.drain()
+        client.portal.call(finish)
 
 
 def test_queue_prefers_the_graph_with_the_later_trigger_not_the_later_compile(client, db_rows):

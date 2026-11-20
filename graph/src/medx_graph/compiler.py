@@ -325,10 +325,9 @@ def wire(nodes: list[GraphNode]) -> list[Edge]:
       to an external model shows up in check_graph) and, for Reader: Text, -> Pharma Agent
       (Findings with medications and allergies);
     - Red-flag reads only deterministic inputs: its raw Vitals items and Findings from Readers with
-      a rules Provider. Model Readers are wired to it only when it would otherwise have no input at
-      all, because check_graph() requires every node to have one; the Executor never waits for or
-      reads those edges (`deterministic_source`). Unlike Figure 3.2 and demo_t1_graph(), a stalled
-      model Reader therefore never delays the Alerts;
+      a rules Provider. With none it still runs and raises a coverage Alert (check_graph allows a
+      Red-flag with no input). Unlike Figure 3.2 and demo_t1_graph(), a stalled model Reader
+      therefore never delays the Alerts;
     - Red-flag -> Reasoning (Alerts) and Red-flag -> the Human Checkpoint (Alerts), always direct;
     - Reasoning -> the Human Checkpoint: every output its task can make, Abstention included;
     - Pharma Agent -> the Human Checkpoint (MedicationIssues).
@@ -352,10 +351,7 @@ def wire(nodes: list[GraphNode]) -> list[Edge]:
             for ph in pharma:
                 edges.add((r.node_id, ph.node_id, TypeName.FINDINGS))
     for rf in red_flags:
-        feeders = [r for r in findings_readers if deterministic_source(r)]
-        if not rf.input_item_ids and not feeders:
-            feeders = findings_readers  # only so check_graph sees an input; never waited for or read
-        for r in feeders:
+        for r in (r for r in findings_readers if deterministic_source(r)):
             edges.add((r.node_id, rf.node_id, TypeName.FINDINGS))
     for rf in red_flags:
         for target in (*reasoning, *checkpoints):
@@ -467,10 +463,6 @@ def compile_regeneration(
         for n in parent.nodes if n.node_id not in removed
     ]
     edges = wire(nodes)
-    fed = {e.target for e in edges}
-    stranded = [n.node_id for n in nodes if n.kind is NodeKind.RED_FLAG and not n.input_item_ids and n.node_id not in fed]
-    if stranded:
-        raise CompileError([f"{nid}: this ablation leaves Red-flag with no input" for nid in stranded])
 
     graph = CaseGraph(
         graph_id=identity.graph_id,

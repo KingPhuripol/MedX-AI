@@ -136,19 +136,23 @@ def test_missing_intake_still_compiles_for_the_abstention_path():
     assert has_alert_edge(graph)
 
 
-def test_missing_vitals_keeps_one_reader_edge_into_red_flag_for_check_graph():
+def test_missing_vitals_leaves_red_flag_without_input_but_still_in_the_graph():
+    """Contract 1.1.1: Red-flag may have no input (it raises a coverage Alert). No model Reader is
+    wired into it just to give it one."""
     items = [i for i in items_t1() if i.item_id != "it-vitals"]
     graph = compile_at(items)
     assert [n.node_id for n in graph.nodes] == ["read_text", "red_flag", "reasoning", "nurse_check"]
     assert graph.node("red_flag").input_item_ids == []
-    # check_graph() needs Red-flag to have an input; the Executor neither waits for nor reads this edge.
-    assert ("read_text", "red_flag", TypeName.FINDINGS) in shape(graph)[1]
+    assert not [e for e in graph.edges if e.target == "red_flag"]
     assert has_alert_edge(graph)
 
 
-def test_no_safety_input_is_a_visible_compile_failure():
-    with pytest.raises(CompileError, match="red_flag"):
-        compile_at([i for i in items_t1() if i.item_id == "it-home-meds"])
+def test_t3_on_a_new_order_alone_compiles():
+    """graph-review 20 Nov P1: no vitals and no intake text used to fail T3 with 'red_flag: has no input'."""
+    orders = [i for i in ex.journey_items() if i.item_id == "it-new-orders"]
+    graph = compile_at(orders, Stage.T3, at=ex.T3_TIME)
+    assert [n.node_id for n in graph.nodes] == ["red_flag", "pharma", "pharmacist_check"]
+    assert has_alert_edge(graph)
 
 
 def test_cutoff_time_and_encounter_exclude_items():

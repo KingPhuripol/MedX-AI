@@ -45,7 +45,8 @@ async def main() -> int:
     gateway = Gateway.from_settings(settings)
     names = [n for n in gateway.registry.names() if gateway.registry.get(n).kind is ProviderKind.OWN_MODEL]
     if not names:
-        print("No own-model Provider configured. Set MEDX_GATEWAY_QWEN_* / MEDX_GATEWAY_GEMMA_* incl. *_REVISION (see README).")
+        print("No own-model Provider configured. Set the variables your providers file names, incl. the revision "
+              "(default file: MEDX_GATEWAY_QWEN_* / MEDX_GATEWAY_GEMMA_*; see README, 'Providers').")
         return 1
     print(f"T1 department suggestion, demo patient p-demo-001 (synthetic). Call log: {settings.call_log_path}\n")
     try:

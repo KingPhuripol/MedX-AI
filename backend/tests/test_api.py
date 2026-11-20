@@ -178,6 +178,18 @@ def test_upload_then_reference_the_file(client, s3):
     assert client.post(f"/patients/{PATIENT}/items", json=cxr(ref), headers=nurse).status_code == 201
 
 
+def test_a_local_only_file_cant_be_reposted_as_external_allowed(client, s3):
+    nurse = login(client, "nurse-demo")
+    ref = client.post(f"/patients/{PATIENT}/files", files={"file": ("p.png", b"\x89PNG local", "image/png")},
+                      headers=nurse).json()
+    local = dict(cxr(ref, "it-cxr-local"), data_policy="local_only")
+    assert client.post(f"/patients/{PATIENT}/items", json=local, headers=nurse).status_code == 201
+    r = client.post(f"/patients/{PATIENT}/items", json=cxr(ref, "it-cxr-out"), headers=nurse)
+    assert r.status_code == 422 and r.json()["code"] == "file_policy_downgrade"
+    again = dict(local, item_id="it-cxr-local-2")
+    assert client.post(f"/patients/{PATIENT}/items", json=again, headers=nurse).status_code == 201
+
+
 def test_upload_size_limit(client, s3):
     nurse = login(client, "nurse-demo")
     big = b"0" * (1024 * 1024 + 1)  # the test settings allow 1 MB

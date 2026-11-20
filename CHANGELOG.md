@@ -39,6 +39,17 @@ Contract changes are listed under 1.1.0 below.
 - `docker-compose.yml` with Postgres 16, SeaweedFS (S3 storage) and the backend (S1-R55); CI also builds the backend image.
 - `AGENTS.md`: how the team works, for agents and people.
 
+## 1.1.1 (20 Nov 2026)
+
+Fixes only; nothing is added, renamed or removed.
+
+- `check_graph()` allows a Red-flag node with no input. Red-flag is mandatory and always runs; with no
+  vitals it raises a coverage Alert. A graph with no vitals and no intake (e.g. T3 on a new order alone)
+  used to fail with "red_flag: has no input", and the Compiler wired model Readers into Red-flag only to
+  avoid that. Every other node still needs an input.
+- `POST /graphs/{graph_id}/regenerate` documents what the Backend returns: 201 `GraphSummary` or 422
+  `regenerate_invalid`, not 501.
+
 ## 1.1.0 (17 Nov 2026)
 
 Additions only; nothing is renamed or removed.

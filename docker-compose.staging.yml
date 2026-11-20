@@ -1,10 +1,13 @@
 # MedX staging on one machine (S1-R57). Layered over docker-compose.yml:
 #
-#   docker compose -p medx-staging -f docker-compose.yml -f docker-compose.staging.yml up -d --build --wait
+#   docker compose --env-file /etc/medx/staging.env -f docker-compose.yml -f docker-compose.staging.yml \
+#     up -d --build --wait
 #
-# Differences from dev: MEDX_ENVIRONMENT=staging, JSON logs, the image's own code (no source
-# mounts, no --reload), no demo seed, restart policies, and every secret must come from the
-# environment or an env file; compose refuses to start without them. See docs/staging.md.
+# `--env-file` only fills in the ${...} values below. The file must also set MEDX_STAGING_ENV_FILE to its own path:
+# that points the backend's own env_file at it, so the backend never reads the repo's dev .env. Differences from dev: MEDX_ENVIRONMENT=staging, JSON
+# logs, the image's own code (no source mounts, no --reload), no demo seed, restart policies, LiveKit out of dev mode
+# with a configurable advertised media address, the voice worker always on, and every secret must come from the env
+# file; compose refuses to start without them. See docs/staging.md.
 # Synthetic data only until the checklist in docs/security.md is done.
 name: medx-staging
 
@@ -22,6 +25,10 @@ services:
     restart: unless-stopped
 
   backend:
+    # The staging env file, never the repo's .env (dev values). The `environment` entries below win over it.
+    env_file: !override
+      - path: ${MEDX_STAGING_ENV_FILE:?set MEDX_STAGING_ENV_FILE to the staging env file (the one given to --env-file)}
+        required: true
     environment: !override
       MEDX_ENVIRONMENT: staging
       MEDX_LOG_FORMAT: json
@@ -32,12 +39,42 @@ services:
       MEDX_S3_SECRET_KEY: ${MEDX_S3_SECRET_KEY:?set MEDX_S3_SECRET_KEY}
       MEDX_S3_BUCKET: ${MEDX_S3_BUCKET:-medx-files}
       MEDX_JWT_SECRET: ${MEDX_JWT_SECRET:?set MEDX_JWT_SECRET (32+ characters)}
+      # The browser's LiveKit URL (wss://..., through the TLS proxy), and the backend's own route to the server API.
       MEDX_LIVEKIT_URL: ${MEDX_LIVEKIT_URL:?set MEDX_LIVEKIT_URL}
+      MEDX_LIVEKIT_INTERNAL_URL: ${MEDX_LIVEKIT_INTERNAL_URL:-http://livekit:7880}
       MEDX_LIVEKIT_API_KEY: ${MEDX_LIVEKIT_API_KEY:?set MEDX_LIVEKIT_API_KEY}
       MEDX_LIVEKIT_API_SECRET: ${MEDX_LIVEKIT_API_SECRET:?set MEDX_LIVEKIT_API_SECRET}
+      # Shared with the voice worker. Empty: every local_only session is refused (409 livekit_not_allowlisted).
+      MEDX_VOICE_LOCAL_ONLY_ALLOWLIST: ${MEDX_VOICE_LOCAL_ONLY_ALLOWLIST:-}
       MEDX_CORS_ORIGINS: ${MEDX_CORS_ORIGINS:-["http://localhost:3000"]}
       MEDX_DOCS_ENABLED: ${MEDX_DOCS_ENABLED:-false}
     # Migrate, then serve. No demo seed (it refuses outside dev anyway) and no --reload.
     command: ["sh", "-c", "alembic upgrade head && exec uvicorn medx_backend.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=${MEDX_FORWARDED_ALLOW_IPS:-127.0.0.1}"]
     volumes: !reset []
+    restart: unless-stopped
+
+  # LiveKit out of dev mode. LIVEKIT_NODE_IP is the address remote browsers reach for media (the machine's LAN or
+  # public IP, never 127.0.0.1). Signalling (7880) stays on 127.0.0.1 behind the TLS proxy (MEDX_LIVEKIT_URL is
+  # wss://...); ICE over TCP 7881 and UDP 7882 is published on LIVEKIT_MEDIA_BIND (default every interface). The host
+  # ports must equal the container ports, because LiveKit advertises 7881 and 7882.
+  livekit:
+    environment:
+      MEDX_LIVEKIT_API_KEY: ${MEDX_LIVEKIT_API_KEY:?set MEDX_LIVEKIT_API_KEY}
+      MEDX_LIVEKIT_API_SECRET: ${MEDX_LIVEKIT_API_SECRET:?set MEDX_LIVEKIT_API_SECRET}
+      LIVEKIT_NODE_IP: ${LIVEKIT_NODE_IP:?set LIVEKIT_NODE_IP (the address remote browsers reach for media)}
+      LIVEKIT_DEV: ""
+    ports: !override
+      - "127.0.0.1:${LIVEKIT_HOST_PORT:-7880}:7880"
+      - "${LIVEKIT_MEDIA_BIND:-0.0.0.0}:7881:7881"
+      - "${LIVEKIT_MEDIA_BIND:-0.0.0.0}:7882:7882/udp"
+    restart: unless-stopped
+
+  # The Voice Agent worker runs in staging (no profile). It gets only the variables listed in docker-compose.yml,
+  # filled in from the staging env file. It stops at start-up until MEDX_VOICE_SERVICE_TOKEN is set (docs/staging.md).
+  voice:
+    profiles: !reset []
+    environment:
+      MEDX_VOICE_BACKEND_URL: http://backend:8000
+      # Staging's own list, not dev's default: no local_only session runs until it is set (docs/staging.md).
+      MEDX_VOICE_LOCAL_ONLY_ALLOWLIST: ${MEDX_VOICE_LOCAL_ONLY_ALLOWLIST:-}
     restart: unless-stopped

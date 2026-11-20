@@ -63,6 +63,10 @@ class SessionRecord(BaseModel):
     status: str = "active"
     generation: int | None = None
     """The current lease generation (None before any claim, or if the backend leaves it out)."""
+    extracting_deadline: AwareDatetime | None = None
+    """Set by the backend on `extracting`; the session fails `extracting_timeout` after it."""
+    encounter_id: str | None = Field(default=None, max_length=64)
+    """The patient's encounter when the session was created. The intake is saved in it."""
 
     @field_validator("data_policy", mode="before")
     @classmethod

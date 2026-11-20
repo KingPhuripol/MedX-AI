@@ -40,4 +40,8 @@ async def ready(request: Request, response: Response) -> dict:
     ok = all(v == "ok" for v in results.values())
     if not ok:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    return {"status": "ok" if ok else "degraded", "checks": results}
+    # Informational: "models", "rules_only" (MEDX_RUNTIME_RULES_ONLY), "missing_models" (dev with
+    # required slots unserved) or "off" (MEDX_RUNTIME_ENABLED=false).
+    runtime = getattr(state, "runtime", None)
+    return {"status": "ok" if ok else "degraded", "checks": results,
+            "runtime": runtime.mode if runtime is not None else "off"}

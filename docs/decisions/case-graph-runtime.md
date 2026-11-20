@@ -27,7 +27,7 @@ Date: 18 Nov 2026. Owners: Nui and Wan (Case Graph core and Gateway). Designed w
 12. **Data policy is enforced at every network edge.** The Gateway sends `local_only` data only to Providers on `MEDX_GATEWAY_LOCAL_ONLY_ALLOWLIST` (empty means nothing goes out). The voice worker refuses a `local_only` session unless its LiveKit and backend URLs are on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`. Paxa (external speech) is used only when the patient has the internal `external_speech_ok` flag, `MEDX_VOICE_EXTERNAL_SPEECH=true`, and the environment is dev or staging. The `synthetic` flag alone never authorises egress.
 13. **Imaging.** A team-hosted specialist Provider returns Findings for a 2D CXR. CT/MRI (3D) run as `unsupported` until a compatible Provider exists.
 14. **Rules are synthetic and versioned.** Red-flag rules, lab ranges and the Pharma dictionary are labelled "synthetic, not clinically validated" with a version in the CacheKey, until the clinical advisor approves real ones.
-15. **Voice sessions.** Creating a session queues a LiveKit dispatch in the same transaction (outbox). The worker reads the session from the backend, claims it, and only then joins. Writes must carry the claim's generation and come from the same service account. Finalize saves the intake, queues its graph and completes the session in one transaction. A sweep fails sessions stuck in `extracting`.
+15. **Voice sessions.** Creating a session queues a LiveKit dispatch in the same transaction (outbox). The worker reads the session from the backend, claims it, and only then joins. Writes must carry the claim's generation and come from the same service account. Finalize saves the intake, queues its graph and completes the session in one transaction. A sweep fails sessions stuck in `extracting`. Updated 20 Nov 2026: the outbox makes the room (CreateRoom) before the dispatch, and livekit-server has room auto-create off. A `local_only` session is created, dispatched and given tokens only if both LiveKit URLs are on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`, the list the worker checks too. The session keeps the patient's encounter at creation, and finalize stamps it on the intake, so the intake compiles into the same graph as the visit's vitals. The worker stays in the room until finalize is done, and bounds extraction by the backend's `extracting_deadline`.
 
 ## Decided 18 Nov 2026 (with Codex gpt-6.2-sol)
 
@@ -39,14 +39,30 @@ Date: 18 Nov 2026. Owners: Nui and Wan (Case Graph core and Gateway). Designed w
     - `MedicationIssueType.NOT_CHECKED` for the Pharma coverage rules (`pharma.not_in_dictionary*`, `identity_unclear`, `allergy_not_in_dictionary`, `intake_missing`, `dose_not_compared`, `dose_unchecked`), instead of borrowing `omission`;
     - `conflicting_sources` documented as input ids (list item ids and Findings output ids);
     - `MedicationList.supersedes_item_id: str | None`: a replaced new-order list drops out of T3;
-    - Regenerate's OpenAPI entry becomes 201 `GraphSummary` / 422 `Problem`, not 501.
+    - Regenerate's OpenAPI entry becomes 201 `GraphSummary` / 422 `Problem`, not 501 (done early, in 1.1.1).
 
     New fields that are null are left out of hashes, so old Snapshots and retries still match.
+
+## Production review, 20 Nov 2026 (Codex gpt-6.2-sol, high)
+
+Wan asked for a review "as an engineer in prod" of the whole system, a check of the LiveKit worker against the LiveKit docs, and a list of backend work the design needs.
+
+20. **The Gateway isn't tied to two models.** Providers are entries in a JSON file (`gateway/src/medx_gateway/providers.json`, or `MEDX_GATEWAY_PROVIDERS_FILE`), with `${VAR}` for URLs, models and revisions and `api_key_env` naming the key's variable. Adding Gemma 4 31B or our LoRA is a new entry. The default file reads the same `MEDX_GATEWAY_QWEN_*` / `GEMMA_*` variables as before.
+21. **No silent rules-only mode.** A Gateway that can't be built stops the backend, and so does no Provider for Reader: Text and both Reasoning tasks (dev logs a warning instead). `MEDX_RUNTIME_RULES_ONLY=true` runs without models on purpose. `/health/ready` reports `runtime`: `models`, `rules_only`, `missing_models` or `off`.
+22. **A graph with no vitals is valid.** `check_graph()` no longer rejects Red-flag with no input: it raises its coverage Alert. So T3 on a new order alone compiles, and an Ablation may remove the vitals Reader (contract 1.1.1).
+23. **A file can't lose its `local_only` policy.** An item that references an uploaded file must be `local_only` if any earlier item with that file is (422 `file_policy_downgrade`). Checked under the patient's write lock.
+24. **Compile failures are visible.** `GET /graphs/{graph_id}` for the id `ItemCreated` returned answers 404 `compile_failed` with the reasons, or `graph_pending` while it waits. There is still no push event for it (contract).
+25. **Critical Red-flag Alerts reach the queue early.** `/queue` counts critical Alerts of graphs still running, so the patient moves up before slower model nodes finish and the checkpoint opens.
+26. **Voice and LiveKit**: see `voice/README.md`, review notes (egress allowlist, encounter id, extraction outliving room teardown, `ListDispatch` on a missing room, no room auto-create, microphone-only publishing).
+
+Skipped: rewriting the voice-session migration as a new one. It was edited in place, but that version was never pushed; only a local dev database has it (reset: `cd backend && uv run alembic downgrade 1d8c618f7341 && uv run alembic upgrade head`).
+
+Backend work without a card got one: S2-R67, the Case Graph evaluation runner. The rest fits existing cards; their Notes say what is left (S1-R57 staging smoke test, S1-R63, S1-R70 call-log export and cost, S2-R45 read auditing).
 
 ## Still open
 
 - Whether every new order needs a recorded in-app T2 review, even in an encounter with no test results.
 - Whether the pharmacist wants a separate comparison after dispensing, and what it should flag.
 - Which Red-flag rules, department labels, lab ranges and Pharma rules the team approves for the demo.
-- Until 1.2.0 lands: a replaced order still counts in T3, an earlier order's issues show again at the next T3 checkpoint, and the contract still documents Regenerate as 501 (the backend returns 201 / 422).
-- Not yet run against a live LiveKit server, Typhoon, OpenThai or Paxa. In particular, check what LiveKit returns for `ListDispatch` on a missing room (the source says `not_found`; the routing layer may answer differently).
+- Until 1.2.0 lands: a replaced order still counts in T3, and an earlier order's issues show again at the next T3 checkpoint.
+- Not yet run against a live LiveKit server, Typhoon, OpenThai or Paxa. On a live server, check: auto-create off with the backend's CreateRoom, `departure_timeout` keeping the room open for extraction, what `ListDispatch` answers for a room never made (the worker now treats only Twirp `not_found` as empty and checks `ListRooms` otherwise), `canPublishSources` refusing a camera, and remote media with `LIVEKIT_NODE_IP` (docs/staging.md has the smoke test).

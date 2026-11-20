@@ -38,6 +38,10 @@ class VoiceSettings(BaseSettings):
     """Explicit dispatch name. The worker only gets jobs dispatched to this name."""
     room_prefix: str = "medx-voice-"
     """Room name = prefix + session id. Must match backend `api/voice.py:room_name()`."""
+    num_idle_processes: int = Field(default=1, ge=0, le=8)
+    """Job processes LiveKit Agents keeps warm. Each one runs `prewarm`, which loads Typhoon, so keep it small."""
+    max_jobs: int = Field(default=2, ge=1, le=32)
+    """Sessions this worker runs at once. At this many it tells LiveKit it is full (load = jobs / max_jobs)."""
 
     # ---------------------------------------------------------------- backend
     backend_url: str = "http://localhost:8000"
@@ -62,6 +66,10 @@ class VoiceSettings(BaseSettings):
     """How long to wait for the patient to join the room at all."""
 
     # ---------------------------------------------------------------- Gateway (extraction, optional question help)
+    extraction_save_reserve_s: float = Field(default=20.0, ge=0)
+    """Extraction stops this long before the backend's `extracting_deadline`, leaving time to save the intake."""
+    extraction_fallback_s: float = Field(default=90.0, gt=0)
+    """Extraction budget when the backend's deadline can't be read (it is read from the session record)."""
     extraction_provider: str = "qwen3.5-9b"
     """Gateway Provider name for extraction. Must be an own_model Provider for local_only sessions."""
     question_help: bool = False

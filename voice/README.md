@@ -2,7 +2,7 @@
 
 The Voice Agent (S1-R33) runs the patient intake conversation in a LiveKit room, fills the contract's `IntakeFields` (DESIGN.md C3), saves the conversation as a `ClinicalText` and moves the voice session along its lifecycle (C7). It is a LiveKit Agents worker. Speech choices follow [docs/decisions/R32-asr-tts.md](../docs/decisions/R32-asr-tts.md); libraries follow [docs/decisions/stack.md](../docs/decisions/stack.md).
 
-**Status:** first version, 18 Nov 2026, reworked the same day after two Codex reviews (see "Review findings, 18 Nov 2026"). Tests use fakes only. It has not run against a live LiveKit server, a real Typhoon model, Paxa or the backend's new internal endpoints yet (see "Not verified yet").
+**Status:** first version, 18 Nov 2026, reworked the same day after two Codex reviews (see "Review findings, 18 Nov 2026"), and again on 20 Nov 2026 after a third (see "Review findings, 20 Nov 2026"). Tests use fakes only. It has not run against a live LiveKit server, a real Typhoon model, Paxa or the backend's new internal endpoints yet (see "Not verified yet").
 
 ## The data-policy rule
 
@@ -10,6 +10,7 @@ The Voice Agent (S1-R33) runs the patient intake conversation in a LiveKit room,
 - **Paxa (STT or TTS) is used only for `external_allowed` sessions** (synthetic role-play). A `local_only` session never sends audio or text to Paxa. This is checked in three places: the worker never builds a Paxa client for it (`worker.make_paxa`), the STT/TTS choice leaves Paxa out (`make_stt` refuses, `make_tts` skips it), and `PaxaClient` refuses on construction and again on every request.
 - **Any network ASR** (OpenThai's server) gets `local_only` audio only if its URL is on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`. Empty list: none does (fail closed). Checked when the STT is built and again before each stream. Redirects are refused and no proxy is used.
 - **LiveKit and the backend are egress too.** The room carries the patient's audio and the backend gets the transcript. A `local_only` session runs only if every LiveKit URL the job uses (the room connection the server hands the job, and the server API URL, `LIVEKIT_URL`) and the backend base URL (`MEDX_VOICE_BACKEND_URL`) are on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`. Otherwise the job exits right after reading the record: no claim, no join, no status change, nothing written (`livekit_url_not_allowlisted`, `backend_url_not_allowlisted`). A URL the worker can't determine counts as not allowed. **Hosted LiveKit Cloud must never carry `local_only` audio**: don't put a `*.livekit.cloud` URL on the allowlist; use it only for synthetic `external_allowed` sessions.
+- **The backend checks the same list** (`MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`, one setting for both). The browser publishes the patient's microphone to the LiveKit URL the backend returns (`server_url`), so for a `local_only` session the backend refuses to create the session, send the dispatch or mint any token (409 `livekit_not_allowlisted`) unless that URL and its own server API URL (`MEDX_LIVEKIT_INTERNAL_URL`) are both on the list. Without LiveKit (fake dev tokens) nothing leaves the backend, so dev keeps working.
 - Extraction goes through the Model Gateway with the session's policy, so `local_only` text only reaches an own-model Provider on the Gateway's local-only allowlist. If the Gateway refuses, the transcript is still saved and every field is flagged.
 - The saved `ClinicalText` carries the session's policy explicitly. (Voice Agent items would otherwise default to `external_allowed`, C9.)
 - Synthetic data only until a hospital data agreement exists (AGENTS.md hard rule 1).
@@ -36,31 +37,32 @@ The backend has these endpoints (`backend/src/medx_backend/api/voice.py`, `docs/
 
 | Call | Endpoint | Body -> reply, errors |
 |---|---|---|
-| `read_session` | `GET /internal/voice/sessions/{id}` | -> `session_id`, `patient_id`, `status`, `data_policy`, `expires_at`, `room`, `speaker_identity`, `generation`, `extracting_deadline`, `language`, `mode`; never a token. 404 if unknown |
+| `read_session` | `GET /internal/voice/sessions/{id}` | -> `session_id`, `patient_id`, `status`, `data_policy`, `expires_at`, `room`, `speaker_identity`, `generation`, `extracting_deadline`, `language`, `mode`, `encounter_id`; never a token. 404 if unknown |
 | `claim` | `POST .../{id}/claim` | `{worker_id}` -> `{generation}`. The same worker again gets the same generation. 409 `already_claimed` (another worker), 409 `session_not_active` |
 | `extracting` | `POST .../{id}/status` | `{status: "extracting", generation, usage?}` -> the `VoiceSession`. 409 `stale_generation`, 409 `bad_transition` |
 | `fail` | `POST .../{id}/status` | `{status: "failed", generation, error, usage?}` (the client sends `error`; `code` is also accepted) -> the `VoiceSession`. `POST .../{id}/fail {generation, code, usage?}` does the same |
-| `finalize` | `POST .../{id}/finalize` | `{generation, item, usage?}` -> `{session_id, status, item_id, result_item_id, graph_id}`. One transaction saves the ClinicalText, enqueues its graph and completes the session. A repeat (same item id and content; `available_at` and `event_time` are ignored) returns the same result. 409 `stale_generation`, 409 `bad_transition`, 422 `wrong_session`, 422 `wrong_patient` |
+| `finalize` | `POST .../{id}/finalize` | `{generation, item, usage?}` -> `{session_id, status, item_id, result_item_id, graph_id}`. One transaction saves the ClinicalText (with the session's `encounter_id` stamped on it), enqueues its graph and completes the session. A repeat (same item id and content; `available_at` and `event_time` are ignored) returns the same result. 409 `stale_generation`, 409 `bad_transition`, 422 `wrong_session`, 422 `wrong_patient`, 422 `wrong_encounter` |
 
 - `usage` is optional on every write: `audio_seconds`, `asr_seconds`, `llm_tokens_in`, `llm_tokens_out`, `tts_characters`, `asr_model`, `llm_model`, `tts_model`. Unknown keys and negative numbers are 422.
 - **Lease.** `claim` returns a generation; every later write carries it, and a wrong one is 409 `stale_generation`. The backend sets a deadline on `extracting` and fails the session when it passes.
 - **Stored policy.** `data_policy` is `local_only` unless the patient is synthetic, `MEDX_VOICE_EXTERNAL_SPEECH` is on and the environment is dev or staging. The saved item may be stricter than the session, never less strict.
-- **Dispatch carries only the session id.** `CreateAgentDispatch(agent_name="medx-intake", room="medx-voice-<session_id>", metadata='{"session_id": "vs-..."}')`, sent from the backend's outbox. Any other key in the metadata is ignored.
-- **`speaker_identity` comes from the backend:** the LiveKit identity it puts in the patient's join token. The worker takes audio (and typed answers) from that identity only, and refuses to start if the record has none.
+- **Dispatch carries only the session id.** The backend's outbox first makes the room (`CreateRoom`; livekit-server runs with room auto-create off, so nothing else can), then sends `CreateAgentDispatch(agent_name="medx-intake", room="medx-voice-<session_id>", metadata='{"session_id": "vs-..."}')`. Any other key in the metadata is ignored.
+- **Encounter.** The backend stores the patient's encounter on the session when it is created and returns it as `encounter_id`. The worker puts it on the ClinicalText, and finalize stamps it too, so the intake lands in the same T1 graph as the visit's vitals (the Compiler reads one encounter only).
+- **`speaker_identity` comes from the backend:** the LiveKit identity it puts in the patient's join token. That token may publish only a microphone (`canPublishSources: ["microphone"]`) and data (typed answers); observers' tokens are subscribe-only. The worker takes audio (and typed answers) from that identity only, and refuses to start if the record has none.
 - Error codes the worker sends with `fail`: `patient_not_joined`, `no_patient_speech`, `patient_left_silent`, `stt_unavailable`, `paxa_url_refused`, `worker_start_error`, `worker_error`.
 
 ## How a session runs
 
-1. Staff create a voice session. The backend dispatches the agent with the session id only (above).
+1. Staff create a voice session. The backend makes the room and dispatches the agent with the session id only (above).
 2. `request` (main process) accepts the job only if the metadata names a session and the room is exactly `medx-voice-<session_id>`. No backend call, no side effect.
 3. **Read and authorize** (`run_job`). The record from `read_session` must name this room, be `active`, not expired, and have a `speaker_identity`; for a `local_only` session the LiveKit and backend URLs must be on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST` (see the data-policy rule). Otherwise the job disconnects without touching anything.
 4. **Claim.** `claim` returns the lease generation. **A losing duplicate (`already_claimed`) disconnects itself and touches nothing**: it never joins, subscribes, speaks, reports or closes the room.
-5. **Join.** Only now: connect with `SUBSCRIBE_NONE`, subscribe to the speaker's audio publications only, start the ASR. If the STT may not serve the session (e.g. `local_only` and OpenThai not allowlisted), report `failed` (`stt_unavailable`) and close the room.
+5. **Join.** Only now: connect with `SUBSCRIBE_NONE`, subscribe to exactly one track, the speaker's microphone (screen-share audio or a second audio track is ignored; if the microphone is unpublished or the patient leaves, the next one they publish is taken), and start the ASR. The transport's cleanup (stop the ASR, clear queued agent audio, close the AudioSource) is also a job shutdown callback, so it runs however the job ends. If the STT may not serve the session (e.g. `local_only` and OpenThai not allowlisted), report `failed` (`stt_unavailable`) and close the room.
 6. **Conversation.** The agent greets and asks the slots in order: chief complaint, onset, severity, associated symptoms, allergies, current medicines, past history. An answer that already covers a later slot (e.g. "ปวดหัวมา 3 วัน") skips it. An empty, unsure or cut-off answer gets one re-ask, then the slot is left uncertain. Limits: `MEDX_VOICE_MAX_TURNS` (12) questions and `MEDX_VOICE_TIME_BUDGET_S` (480 s). With `MEDX_VOICE_QUESTION_HELP=1` the model may pick which remaining question comes next; it never writes what the agent says.
 7. **Turns, partials and the deadline.** A turn ends `MEDX_VOICE_TURN_SILENCE_S` after the last final. At the per-turn timeout, finals already heard count as speech, and an unfinished partial is kept **only as a partial**: saved as `[partial] ...`, never evidence for a value, and not an answer (the slot is re-asked). When the time budget cancels a turn, whatever the transport still holds (queued turns, finals, the partial) is drained into the transcript the same way.
 8. **Expiry.** The conversation stops `MEDX_VOICE_EXPIRY_MARGIN_S` (20 s) before `expires_at`, the agent says it's out of time, and the worker reports `extracting`. If `expires_at` passes anyway, the worker closes the room and ends the job; the backend marks the session `expired`.
 9. **Disconnect.** If the patient leaves, what the STT had of the unfinished answer is kept (finals as speech, the partial marked). The worker waits `MEDX_VOICE_REJOIN_GRACE_S` (15 s) for them to come back and then asks the question again; otherwise the conversation ends with what was said. No patient speech at all ends the session `failed` with a code.
-10. **Finalize.** `extracting` (with audio, ASR and TTS usage), closing line, room closed. Then extraction through the Gateway, then one `finalize` with the `ClinicalText` (`item_id` = `<session_id>-intake`). If the `extracting` reply is lost (retries run out, or `expires_at` cuts the call off), the worker re-reads the session before giving up: if the backend says `extracting` with our generation, it goes on to finalize; otherwise the transcript is discarded as before.
+10. **Finalize.** `extracting` (with audio, ASR and TTS usage), the closing line, then the worker stops listening (the ASR task is cancelled and awaited). **The agent stays in the room** while extraction and the save run: deleting the room disconnects the job, and LiveKit Agents 1.8.11 then gives the entrypoint only about 15 s before cancelling it. Extraction goes through the Gateway, limited by the backend's `extracting_deadline` (read from the session record) minus `MEDX_VOICE_EXTRACTION_SAVE_RESERVE_S` (20 s) for the save. If time runs out, the transcript is still saved, with every field empty and `extraction_failed` and `extraction_timeout` in `missing_fields`. Then one `finalize` with the `ClinicalText` (`item_id` = `<session_id>-intake`), and only then is the room deleted. The backend makes rooms with a long `departure_timeout`, so LiveKit doesn't close a room with only the agent left in it while extraction runs. If the `extracting` reply is lost (retries run out, or `expires_at` cuts the call off), the worker re-reads the session before giving up: if the backend says `extracting` with our generation, it goes on to finalize; otherwise the transcript is discarded as before.
 
 ### Extraction rules (R24 B4: never invent a value)
 
@@ -74,7 +76,7 @@ The model sees the patient's turns numbered (`[P1]`, `[P2]`...; cut-off turns ar
 - **The dialogue wins over the model.** A slot answered unsure stays `uncertain`, even if a silence followed the re-ask; a slot the patient said anything to is never relabelled `missing`; a slot with only silence keeps `missing`, and a model claim there is downgraded.
 - `uncertain` and `missing` fields stay empty and are listed in `missing_fields` as `"<field>:uncertain"` or `"<field>"`.
 
-A malformed reply (after the Gateway's one repair) or any Gateway error saves the transcript with every field empty and listed in `missing_fields`, plus `extraction_failed`. The session still completes, so the nurse gets the transcript.
+A malformed reply (after the Gateway's one repair) or any Gateway error saves the transcript with every field empty and listed in `missing_fields`, plus `extraction_failed` (and `extraction_timeout` when the deadline ran out). The session still completes, so the nurse gets the transcript.
 
 **Transcript.** Each patient line keeps the normalised text (terms.py) and, if normalisation changed it, the ASR's original next to it, so a reviewer can audit every term substitution: `patient: แพ้ penicillin ค่ะ [ASR: แพ้เพนิซิลลินค่ะ]` in `ClinicalText.text`. `utterances[]` hold the normalised text (partials prefixed `[partial]`).
 
@@ -114,8 +116,10 @@ echo 'MEDX_LIVEKIT_URL=ws://localhost:7880' >> .env
 
 There are two LiveKit URLs, and they are not the same:
 - **`MEDX_LIVEKIT_URL`** is the browser's URL, `ws://localhost:7880` (the port compose publishes on this machine). The backend hands it to the patient's client with the join token. A worker run on this machine, outside Docker, uses it too.
-- **`MEDX_LIVEKIT_INTERNAL_URL`** is the URL the backend uses for LiveKit server API calls (creating the agent dispatch, room service). Inside compose `localhost` is the backend's own container, so compose sets it to `http://livekit:7880` (only when `MEDX_LIVEKIT_API_KEY` is set; the backend refuses an internal URL without the key pair). It is not in `.env`. Unset, the backend calls `MEDX_LIVEKIT_URL`, which is right for a backend run outside Docker.
+- **`MEDX_LIVEKIT_INTERNAL_URL`** is the URL the backend uses for LiveKit server API calls (creating the room and the agent dispatch, deleting the room). Inside compose `localhost` is the backend's own container, so compose sets it to `http://livekit:7880` (only when `MEDX_LIVEKIT_API_KEY` is set; the backend refuses an internal URL without the key pair). It is not in `.env`. Unset, the backend calls `MEDX_LIVEKIT_URL`, which is right for a backend run outside Docker.
 - The compose `voice` worker shares the `livekit` container's network and uses `ws://127.0.0.1:7880`.
+- **`MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`** is shared by the backend and the worker, so in compose it must list all four: `ws://localhost:7880,http://livekit:7880,ws://127.0.0.1:7880,http://backend:8000`. That is compose's default. A backend run outside Docker needs `MEDX_LIVEKIT_URL` on it (`ws://localhost:7880`), or local_only sessions get 409 `livekit_not_allowlisted`.
+- Room auto-create is off in the compose `livekit` service (`LIVEKIT_CONFIG`), so a room exists only once the backend's outbox made it. `LIVEKIT_NODE_IP` (default `127.0.0.1`) is the address LiveKit advertises for media; for another machine see [docs/staging.md](../docs/staging.md).
 
 The secret must be at least 32 characters. `docker compose config` doesn't need the keys; `docker compose up livekit` stops with a message naming them if they are missing.
 
@@ -147,7 +151,7 @@ The worker reads `MEDX_GATEWAY_*` for extraction, like the Gateway (see [gateway
 | `openthai` | `iapp/OpenThai2.0-ASR-Streaming`, 0.64B cache-aware streaming FastConformer-RNNT, OpenMDW-1.1 | Its reference server on a machine we control (`MEDX_VOICE_OPENTHAI_URL`, default `ws://127.0.0.1:18081/v1/live`) | `local_only` sessions need the URL on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`. About 6.5 GB RAM on CPU |
 | `paxa` | Paxa STT Lite (`paxa-stt-lite-v1-preview`), per utterance | Paxa's API | `external_allowed` sessions only; needs `PAXA_API_KEY` |
 
-**Why Typhoon in-process.** Of the two local options in the brief (in-process, or a small ASR service the worker calls), in-process is simpler and keeps audio on our machines just as well: there is no extra container, port or protocol, and the audio never leaves the worker process. The model is small enough for CPU, and LiveKit Agents' `prewarm` loads it once per job process (a load failure stops the process; there is no silent fallback). Its model card shows only file transcription, so `ChunkedSTT` streams it: an energy VAD (20 ms frames, RMS threshold `MEDX_VOICE_VAD_THRESHOLD`) cuts utterances at `MEDX_VOICE_ENDPOINT_SILENCE_S` of silence; the open utterance is re-transcribed every `MEDX_VOICE_PARTIAL_INTERVAL_S` for partials and once more for the final. Re-transcribing costs more CPU than true streaming; if that is too slow, OpenThai's server or NeMo cache-aware streaming is the next step.
+**Why Typhoon in-process.** Of the two local options in the brief (in-process, or a small ASR service the worker calls), in-process is simpler and keeps audio on our machines just as well: there is no extra container, port or protocol, and the audio never leaves the worker process. The model is small enough for CPU, and LiveKit Agents' `prewarm` loads it once per job process (a load failure stops the process; there is no silent fallback). LiveKit Agents would keep up to 4 warm processes in production, each loading Typhoon, so the worker sets `MEDX_VOICE_NUM_IDLE_PROCESSES` (default 1) and reports its load as running sessions / `MEDX_VOICE_MAX_JOBS` (default 2, full at 1.0). Its model card shows only file transcription, so `ChunkedSTT` streams it: an energy VAD (20 ms frames, RMS threshold `MEDX_VOICE_VAD_THRESHOLD`) cuts utterances at `MEDX_VOICE_ENDPOINT_SILENCE_S` of silence; the open utterance is re-transcribed every `MEDX_VOICE_PARTIAL_INTERVAL_S` for partials and once more for the final. Re-transcribing costs more CPU than true streaming; if that is too slow, OpenThai's server or NeMo cache-aware streaming is the next step.
 
 **OpenThai.** Its model card runs live audio through the `serve/` FastAPI app in its repo and warns against `model.transcribe()`, so the worker is a WebSocket client of that server: it sends `{"mode": "standard", "lang": "th-TH", "latency_ms": 560}`, 16 kHz 16-bit PCM in 0.5 s chunks and `end`, and reads `partial` / `final` replies until `done`. The card doesn't spell out the reply fields, so the client reads `type` (or `event`) and `text`; check this against the server once it runs. Redirects are refused (a 3xx is an error) and no proxy is used, so audio goes to the checked URL or nowhere.
 
@@ -214,18 +218,20 @@ All optional unless marked. Names only; never commit values. An empty value coun
 | Variable | Default | Meaning |
 |---|---|---|
 | `MEDX_VOICE_AGENT_NAME` | `medx-intake` | Explicit dispatch name |
+| `MEDX_VOICE_NUM_IDLE_PROCESSES`, `MEDX_VOICE_MAX_JOBS` | 1, 2 | Warm job processes (each loads Typhoon) and sessions at once |
 | `MEDX_VOICE_ROOM_PREFIX` | `medx-voice-` | Must match the backend's `room_name()` |
 | `MEDX_VOICE_BACKEND_URL` | `http://localhost:8000` | |
 | `MEDX_VOICE_SERVICE_TOKEN` | **required** | `mxs_...` token of a `voice_agent` service account |
 | `MEDX_VOICE_MAX_TURNS`, `MEDX_VOICE_TIME_BUDGET_S` | 12, 480 | Conversation limits |
 | `MEDX_VOICE_TURN_TIMEOUT_S`, `MEDX_VOICE_JOIN_TIMEOUT_S`, `MEDX_VOICE_REJOIN_GRACE_S`, `MEDX_VOICE_EXPIRY_MARGIN_S` | 25, 120, 15, 20 | Waits, in seconds |
 | `MEDX_VOICE_EXTRACTION_PROVIDER` | `qwen3.5-9b` | Gateway Provider for extraction (and question help) |
+| `MEDX_VOICE_EXTRACTION_SAVE_RESERVE_S`, `MEDX_VOICE_EXTRACTION_FALLBACK_S` | 20, 90 | Extraction stops this long before the backend's `extracting_deadline`; the deadline assumed (from `extracting`) if it can't be read |
 | `MEDX_VOICE_QUESTION_HELP` | `false` | Let the model pick the next remaining question |
 | `MEDX_VOICE_STT` | `text` | `text`, `typhoon`, `openthai` or `paxa` |
 | `MEDX_VOICE_TYPHOON_MODEL`, `MEDX_VOICE_TYPHOON_DEVICE` | `typhoon-ai/typhoon-asr-realtime`, `cpu` | Device `cpu` or `cuda` |
 | `MEDX_VOICE_CUDA_UUID` | none | Full physical UUID of GPU 0, 1 or 2 for `cuda`. Never GPU 3 |
 | `MEDX_VOICE_OPENTHAI_URL`, `MEDX_VOICE_OPENTHAI_LATENCY_MS` | `ws://127.0.0.1:18081/v1/live`, 560 | |
-| `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST` | empty (compose: `ws://127.0.0.1:7880,http://backend:8000`) | Comma-separated base URLs of machines we control. A `local_only` session needs its LiveKit URLs and `MEDX_VOICE_BACKEND_URL` here, and a network ASR (OpenThai) too. Empty: every `local_only` session is refused |
+| `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST` | empty (compose: `ws://localhost:7880,http://livekit:7880,ws://127.0.0.1:7880,http://backend:8000`) | Comma-separated base URLs of machines we control, read by the worker and the backend. A `local_only` session needs the worker's LiveKit URLs and `MEDX_VOICE_BACKEND_URL` here, the backend's `MEDX_LIVEKIT_URL` and server API URL, and a network ASR (OpenThai) too. Empty: every `local_only` session is refused |
 | `MEDX_VOICE_VAD_THRESHOLD`, `MEDX_VOICE_ENDPOINT_SILENCE_S`, `MEDX_VOICE_PARTIAL_INTERVAL_S`, `MEDX_VOICE_TURN_SILENCE_S` | 0.015, 0.8, 0.6, 1.5 | Chunked STT and turn taking |
 | `MEDX_VOICE_TTS` | `auto` | See above |
 | `PAXA_API_KEY` | none | Paxa; synthetic `external_allowed` sessions only |
@@ -258,9 +264,22 @@ A second Codex (gpt-6.2-sol) pass found seven more; all were real and are fixed 
 
 The room URL the job connects to comes from LiveKit Agents' job info (`RunningJobInfo.url`, a private attribute of `JobContext` in 1.8.11). If a later version moves it, the worker can't see the URL and refuses every `local_only` session rather than guessing.
 
+## Review findings, 20 Nov 2026
+
+A third review found nine more. All were real and are fixed as described above:
+- **Browser egress** (P0): the backend checks `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST` before it creates or dispatches a `local_only` session or mints a token for it.
+- **Encounter** (P1): the session keeps the patient's encounter; the worker and finalize put it on the intake. `VoiceSessionRequest` in the contract has no `encounter_id`, so the backend takes the patient's current one; no contract change.
+- **Room teardown killed extraction** (P1): the room is deleted after finalize, and extraction is bounded by the backend's deadline.
+- **Dispatch recovery**: only Twirp `not_found` means "no room"; a ListDispatch timeout is checked with ListRooms; a bare 404 (Twirp's `bad_route` is a 404 too) is an error.
+- **Room auto-create**: off in livekit-server; the backend makes the room with CreateRoom before the dispatch.
+- **Tokens**: the speaker may publish the microphone only (plus data); observers stay subscribe-only.
+- **Audio**: one microphone track; cancelled STT tasks are awaited; a cut-off line clears its queued audio; cleanup is a job shutdown callback.
+- **Typhoon prewarm**: one warm process by default and a job limit.
+- **Staging** (P1): see [docs/staging.md](../docs/staging.md): the staging env file reaches the backend, the two LiveKit URLs are separate, the worker runs, and the media address is configurable.
+
 ## Not verified yet
 
-- No run against a live LiveKit server, browser or phone. The LiveKit glue (`worker.py`) is written against `livekit-agents==1.8.11`, `livekit==1.2.0` and `livekit-api==1.2.3`; the tests drive `LiveKitTransport` with fake rooms and participants and call `request()` with a fake job.
+- No run against a live LiveKit server, browser or phone. In particular, not checked live: livekit-server v1.13.11 reading `LIVEKIT_CONFIG` with `room.auto_create: false` (and that CreateDispatch then still works on the room the backend made), CreateRoom's `departure_timeout` keeping a room with only the agent open, ListDispatch's answer for a room that was never made, `canPublishSources` refusing a camera, `LIVEKIT_NODE_IP` for remote browsers, and staging's livekit-server out of `--dev`. The LiveKit glue (`worker.py`) is written against `livekit-agents==1.8.11`, `livekit==1.2.0` and `livekit-api==1.2.3`; the tests drive `LiveKitTransport` with fake rooms and participants and call `request()` with a fake job.
 - The backend endpoints in "Backend endpoints" are checked against the real backend by `backend/tests/test_voice_worker_contract.py`.
 - The `livekit` start-up check relies on the image having `/bin/sh` (its base is Alpine 3.24, checked from the image's metadata, not by running it).
 - Typhoon was not downloaded or run (by instruction). The NeMo call (`ASRModel.from_pretrained(...).transcribe([numpy_audio])`) follows the model card; check the return type on NeMo 2.7.3. `torch.cuda.get_device_properties(0).uuid` is compared without its `GPU-` prefix; check its format on the server's torch.

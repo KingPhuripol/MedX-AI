@@ -1,10 +1,10 @@
+import json
+
 import pytest
 from medx_contracts.nodes import NodeKind, ProviderKind, ReasoningTask
 
 from medx_gateway.config import GatewaySettings
 from medx_gateway.registry import (
-    GEMMA,
-    QWEN,
     AdapterKind,
     Modality,
     NodeTask,
@@ -17,58 +17,111 @@ from medx_gateway.registry import (
     tasks,
 )
 
-OWN_SETTINGS = {"qwen_base_url": "http://q/v1", "qwen_model": "m", "qwen_revision": "qwen-r1"}
+QWEN, GEMMA = "qwen3.5-9b", "gemma-4-12b"  # names in the default providers file
+OWN_ENV = {"MEDX_GATEWAY_QWEN_BASE_URL": "http://q/v1", "MEDX_GATEWAY_QWEN_MODEL": "m",
+           "MEDX_GATEWAY_QWEN_REVISION": "qwen-r1"}
 
 
-def settings(**kw) -> GatewaySettings:
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    """No MEDX_GATEWAY_* from the developer's shell leaks into these tests."""
+    import os
+    for k in list(os.environ):
+        if k.startswith("MEDX_GATEWAY_"):
+            monkeypatch.delenv(k)
+
+
+def settings(monkeypatch=None, env: dict | None = None, **kw) -> GatewaySettings:
+    for k, v in (env or {}).items():
+        monkeypatch.setenv(k, v)
     return GatewaySettings(_env_file=None, **kw)
 
 
-def test_build_registry_from_settings():
-    reg = build_registry(settings(
-        qwen_base_url="http://q/v1", qwen_api_key="k1", qwen_model="Qwen/Qwen3.5-9B", qwen_revision="qwen-2026-11-17",
-        gemma_base_url="http://g/v1", gemma_api_key="k2", gemma_model="google/gemma-4-12B-it",
-        gemma_revision="gemma-2026-11-17", user_agent="medx-test/1.0",
-    ))
+def providers_file(tmp_path, *entries) -> str:
+    path = tmp_path / "providers.json"
+    path.write_text(json.dumps({"providers": list(entries)}))
+    return str(path)
+
+
+def test_default_providers_file_reads_the_existing_env_vars(monkeypatch):
+    """The packaged file lists the team's two vLLM models, an external API and the CXR specialist, each
+    from its MEDX_GATEWAY_* variables, so an existing .env keeps working."""
+    reg = build_registry(settings(monkeypatch, {
+        **OWN_ENV, "MEDX_GATEWAY_QWEN_API_KEY": "k1", "MEDX_GATEWAY_QWEN_MODEL": "Qwen/Qwen3.5-9B",
+        "MEDX_GATEWAY_GEMMA_BASE_URL": "http://g/v1", "MEDX_GATEWAY_GEMMA_MODEL": "google/gemma-4-12B-it",
+        "MEDX_GATEWAY_GEMMA_REVISION": "gemma-2026-11-17", "MEDX_GATEWAY_USER_AGENT": "medx-test/1.0",
+    }))
     qwen = reg.get(QWEN)
     assert qwen.kind is ProviderKind.OWN_MODEL and qwen.adapter is AdapterKind.VLLM
-    assert qwen.model == "Qwen/Qwen3.5-9B" and qwen.revision == "qwen-2026-11-17"
+    assert qwen.model == "Qwen/Qwen3.5-9B" and qwen.revision == "qwen-r1"
+    assert qwen.api_key.get_secret_value() == "k1"
     assert qwen.headers == {"User-Agent": "medx-test/1.0"}
     assert qwen.extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
     assert NodeTask(kind=NodeKind.REASONING, task=ReasoningTask.DEPARTMENT) in qwen.tasks
     assert qwen.modalities == {Modality.TEXT}
     assert reg.get(GEMMA).base_url == "http://g/v1"
-    assert reg.names() == [GEMMA, QWEN]  # rules are registered with their handler, not from settings
+    assert reg.names() == [GEMMA, QWEN]  # unset external and specialist entries are skipped; rules come later
 
 
-def test_revision_is_required_for_configured_providers():
-    with pytest.raises(ValueError, match="MEDX_GATEWAY_QWEN_REVISION"):
-        build_registry(settings(qwen_base_url="http://q/v1", qwen_model="m"))
+def test_any_model_is_an_entry_not_code(tmp_path, monkeypatch):
+    """A new model (e.g. Gemma 4 31B with a LoRA adapter) is a new entry: no code change."""
+    path = providers_file(tmp_path, {
+        "name": "gemma4-31b-medx-lora", "kind": "own_model", "base_url": "${BIG_URL}", "model": "medx-lora-3",
+        "revision": "gemma-4-31b+lora-3", "api_key_env": "BIG_KEY", "params": {"temperature": 0.2},
+        "tasks": ["reader_text", "reasoning:care"],
+    })
+    reg = build_registry(settings(monkeypatch, {"BIG_URL": "http://big/v1", "BIG_KEY": "k"}, providers_file=path))
+    p = reg.get("gemma4-31b-medx-lora")
+    assert p.base_url == "http://big/v1" and p.model == "medx-lora-3" and p.extra_body == {}
+    assert p.params["temperature"] == 0.2 and p.tasks == tasks("reader_text", "reasoning:care")
+
+
+def test_revision_is_required_for_configured_providers(monkeypatch):
+    with pytest.raises(ValueError, match="revision is required"):
+        build_registry(settings(monkeypatch, {"MEDX_GATEWAY_QWEN_BASE_URL": "http://q/v1",
+                                              "MEDX_GATEWAY_QWEN_MODEL": "m"}))
     with pytest.raises(ValueError, match="revision"):
         ProviderConfig(name="a", kind=ProviderKind.OWN_MODEL, base_url="http://a", model="m")
 
 
-def test_unconfigured_providers_are_left_out():
-    reg = build_registry(settings(**OWN_SETTINGS))
+def test_unconfigured_providers_are_left_out(monkeypatch):
+    reg = build_registry(settings(monkeypatch, OWN_ENV))
     assert QWEN in reg and GEMMA not in reg
     with pytest.raises(ProviderNotFound):
         reg.get(GEMMA)
 
 
-def test_external_provider_needs_the_allowlist():
-    ext = {"external_name": "external:gpt", "external_base_url": "https://api.example.test/v1",
-           "external_model": "gpt-x", "external_api_key": "k", "external_revision": "gpt-x-2026-11"}
+def test_bad_providers_file_stops_the_gateway(tmp_path, monkeypatch):
+    with pytest.raises(ValueError, match="providers file"):
+        build_registry(settings(monkeypatch, providers_file=str(tmp_path / "missing.json")))
+    dup = {"name": "a", "kind": "own_model", "base_url": "http://a/v1", "model": "m", "revision": "r"}
+    with pytest.raises(ValueError, match="duplicate"):
+        build_registry(settings(monkeypatch, providers_file=providers_file(tmp_path, dup, dup)))
+    with pytest.raises(ValueError):
+        build_registry(settings(monkeypatch, providers_file=providers_file(tmp_path, {**dup, "api_key": "inline"})))
+
+
+EXT_ENV = {"MEDX_GATEWAY_EXTERNAL_NAME": "external:gpt", "MEDX_GATEWAY_EXTERNAL_BASE_URL": "https://api.example.test/v1",
+           "MEDX_GATEWAY_EXTERNAL_MODEL": "gpt-x", "MEDX_GATEWAY_EXTERNAL_API_KEY": "k",
+           "MEDX_GATEWAY_EXTERNAL_REVISION": "gpt-x-2026-11"}
+
+
+def test_external_provider_needs_the_allowlist(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="allowlist"):
-        build_registry(settings(**ext))
+        build_registry(settings(monkeypatch, EXT_ENV))
     with pytest.raises(ValueError, match="allowlist"):
-        build_registry(settings(**ext, external_allowlist="https://other.example.test/v1"))
-    reg = build_registry(settings(**ext, external_allowlist="https://other.example.test, https://api.example.test/v1"))
+        build_registry(settings(monkeypatch, EXT_ENV, external_allowlist="https://other.example.test/v1"))
+    reg = build_registry(settings(monkeypatch, EXT_ENV,
+                                  external_allowlist="https://other.example.test, https://api.example.test/v1"))
     p = reg.get("external:gpt")
     assert p.kind is ProviderKind.EXTERNAL_MODEL and p.adapter is AdapterKind.EXTERNAL
     assert p.extra_body == {}  # vLLM-only switches are not sent to external APIs
     assert NodeTask(kind=NodeKind.READER_CXR) not in p.tasks and p.modalities == {Modality.TEXT}
-    img = build_registry(settings(**ext, external_allowlist="https://api.example.test/v1", external_image_input=True))
-    assert NodeTask(kind=NodeKind.READER_CXR) in img.get("external:gpt").tasks
+    vision = providers_file(tmp_path, {"name": "external:vision", "kind": "external_model",
+                                       "base_url": "https://api.example.test/v1", "model": "v", "revision": "v1",
+                                       "modalities": ["text", "image_2d"]})
+    img = build_registry(settings(monkeypatch, providers_file=vision, external_allowlist="https://api.example.test/v1"))
+    assert NodeTask(kind=NodeKind.READER_CXR) in img.get("external:vision").tasks
 
 
 def test_allowlist_env_var_is_comma_separated(monkeypatch):
@@ -89,19 +142,20 @@ def test_base_url_allowed_matches_origin_and_path_prefix():
     assert not base_url_allowed(None, allow) and not base_url_allowed("https://api.example.test/v1", [])
 
 
-def test_specialist_provider_from_settings():
-    with pytest.raises(ValueError, match="SPECIALIST_REVISION"):
-        build_registry(settings(specialist_url="http://cxr.local/v1/read"))
-    reg = build_registry(settings(specialist_url="http://cxr.local/v1/read", specialist_revision="cxr-r3",
-                                  specialist_model="densenet-cxr"))
+SPEC_ENV = {"MEDX_GATEWAY_SPECIALIST_URL": "http://cxr.local/v1/read", "MEDX_GATEWAY_SPECIALIST_REVISION": "cxr-r3"}
+
+
+def test_specialist_provider_from_settings(monkeypatch):
+    with pytest.raises(ValueError, match="revision is required"):
+        build_registry(settings(monkeypatch, {"MEDX_GATEWAY_SPECIALIST_URL": "http://cxr.local/v1/read"}))
+    reg = build_registry(settings(monkeypatch, {**SPEC_ENV, "MEDX_GATEWAY_SPECIALIST_MODEL": "densenet-cxr"}))
     p = reg.get("specialist:cxr")
     assert p.kind is ProviderKind.SPECIALIST_MODEL and p.adapter is AdapterKind.SPECIALIST
     assert p.tasks == tasks("reader_cxr") and p.modalities == {Modality.IMAGE_2D}
 
 
-def test_list_providers_for_the_compiler():
-    reg = build_registry(settings(**OWN_SETTINGS, specialist_url="http://cxr.local/v1/read",
-                                  specialist_revision="cxr-r3"))
+def test_list_providers_for_the_compiler(monkeypatch):
+    reg = build_registry(settings(monkeypatch, {**OWN_ENV, **SPEC_ENV}))
     infos = {i.name: i for i in list_providers(reg)}
     q = infos[QWEN]
     assert q.kind is ProviderKind.OWN_MODEL and q.adapter is AdapterKind.VLLM and q.revision == "qwen-r1"
@@ -117,8 +171,8 @@ def test_list_providers_for_the_compiler():
     assert infos["specialist:cxr"].tasks == ["reader_cxr"] and infos["specialist:cxr"].modalities == [Modality.IMAGE_2D]
 
 
-def test_keys_never_show_in_repr():
-    s = settings(qwen_base_url="http://q/v1", qwen_api_key="super-secret-key", qwen_model="m", qwen_revision="r")
+def test_keys_never_show_in_repr(monkeypatch):
+    s = settings(monkeypatch, {**OWN_ENV, "MEDX_GATEWAY_QWEN_API_KEY": "super-secret-key"})
     assert "super-secret-key" not in repr(s)
     assert "super-secret-key" not in repr(build_registry(s).get(QWEN))
 

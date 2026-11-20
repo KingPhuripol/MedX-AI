@@ -10,8 +10,13 @@ so tests can swap it, the same way as `app.state.compile_trigger`.
   start outside dev without the LiveKit settings, so it never runs there.
 
 Two kinds of grant (api/voice.py picks): the session creator's token, with the fixed identity
-`speaker-<session_id>`, may publish (the patient's microphone is on that device); every other staff
-reader gets a subscribe-only observer token with its own identity.
+`speaker-<session_id>`, may publish its microphone only (`canPublishSources: ["microphone"]`, no camera
+or screen) and data (typed answers); every other staff reader gets a subscribe-only observer token with
+its own identity.
+
+`local_only_allowed` says whether a local_only session may get a token from this minter: true for the
+dev minter (nothing leaves the backend), and for LiveKit only when both its URLs are on
+MEDX_VOICE_LOCAL_ONLY_ALLOWLIST (`livekit_api.local_only_allowed`). It defaults to False.
 """
 
 from datetime import datetime
@@ -20,6 +25,7 @@ from typing import Protocol
 import jwt
 
 from .config import Settings
+from .livekit_api import local_only_allowed
 
 DEV_SERVER_URL = "ws://localhost:7880"
 
@@ -27,6 +33,8 @@ DEV_SERVER_URL = "ws://localhost:7880"
 class TokenMinter(Protocol):
     server_url: str
     """Where the browser connects, e.g. wss://medx.livekit.cloud."""
+    local_only_allowed: bool
+    """Whether a local_only session may use this LiveKit (both its URLs on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST)."""
 
     def mint(self, *, room: str, identity: str, now: datetime, expires_at: datetime, publish: bool) -> str:
         """A token that lets `identity` join `room` from `now` until `expires_at`; with `publish`, also
@@ -35,8 +43,9 @@ class TokenMinter(Protocol):
 
 
 class LiveKitMinter:
-    def __init__(self, server_url: str, api_key: str, api_secret: str):
+    def __init__(self, server_url: str, api_key: str, api_secret: str, *, local_only_allowed: bool = False):
         self.server_url = server_url
+        self.local_only_allowed = local_only_allowed
         self._api_key = api_key
         self._api_secret = api_secret
 
@@ -49,11 +58,14 @@ class LiveKitMinter:
             "video": {"roomJoin": True, "room": room, "canSubscribe": True, "canPublish": publish,
                       "canPublishData": publish},
         }
+        if publish:
+            claims["video"]["canPublishSources"] = ["microphone"]  # the patient's microphone, nothing else
         return jwt.encode(claims, self._api_secret, algorithm="HS256")
 
 
 class DevMinter:
     server_url = DEV_SERVER_URL
+    local_only_allowed = True  # fake tokens: no LiveKit, nothing leaves the backend
 
     def mint(self, *, room: str, identity: str, now: datetime, expires_at: datetime, publish: bool) -> str:
         return f"dev-fake-token.{room}.{identity}.{'publish' if publish else 'subscribe'}"
@@ -61,7 +73,8 @@ class DevMinter:
 
 def make_minter(settings: Settings) -> TokenMinter:
     if settings.livekit_url and settings.livekit_api_key and settings.livekit_api_secret:
-        return LiveKitMinter(settings.livekit_url, settings.livekit_api_key, settings.livekit_api_secret)
+        return LiveKitMinter(settings.livekit_url, settings.livekit_api_key, settings.livekit_api_secret,
+                             local_only_allowed=local_only_allowed(settings))
     if settings.environment != "dev":  # config.py already refuses this; keep the guard next to the fake tokens
         raise ValueError("the dev voice token minter is only for MEDX_ENVIRONMENT=dev")
     return DevMinter()

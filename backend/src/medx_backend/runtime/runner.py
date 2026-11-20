@@ -69,6 +69,7 @@ class Runtime:
         self.sessionmaker = sessionmaker
         self.runner = runner
         self.profile = profile
+        self.mode = "models"  # "rules_only" or "missing_models" (dev only), set by build_runtime; /health/ready reports it
         self.store = PostgresRunStore(sessionmaker, lease_s=lease_s)
         self.scan_s = scan_s
         self.executor = executor or ExecutorConfig()
@@ -213,23 +214,41 @@ class Runtime:
 
 def build_runtime(settings, sessionmaker: async_sessionmaker[AsyncSession], s3) -> Runtime:
     """The app's Runtime: Gateway from MEDX_GATEWAY_* (Postgres call log, S3 images), its profile, and
-    `default_registry` (the T1, T2 and T3 handlers) over the Gateway. A Gateway that can't be built from
-    its settings is logged and replaced by a rules-only one, so the backend still starts and model nodes
-    fail as unsupported."""
+    `default_registry` (the T1, T2 and T3 handlers) over the Gateway.
+
+    Fails loud: a Gateway that can't be built (bad providers file, missing revision) raises, and so does
+    no Provider serving Reader: Text and both Reasoning tasks, outside dev. Rules only (model nodes fail
+    as unsupported) is something you ask for with MEDX_RUNTIME_RULES_ONLY, never a silent fallback."""
     from medx_graph import default_registry
 
-    from .gateway import GatewayModelPort, PostgresCallSink, build_gateway, rules_only_gateway, runtime_profile
+    from .gateway import (
+        GatewayModelPort,
+        PostgresCallSink,
+        build_gateway,
+        missing_model_slots,
+        rules_only_gateway,
+        runtime_profile,
+    )
 
-    try:
-        gateway = build_gateway(sessionmaker, s3)
-    except Exception:
-        log.exception("the Model Gateway could not be built from MEDX_GATEWAY_* settings; running rules only")
+    if settings.runtime_rules_only:
+        log.warning("MEDX_RUNTIME_RULES_ONLY is on: model nodes will fail as unsupported")
         gateway = rules_only_gateway(PostgresCallSink(sessionmaker))
+    else:
+        gateway = build_gateway(sessionmaker, s3)
     profile = runtime_profile(gateway, settings.runtime_model_provider)
-    return Runtime(
+    missing = missing_model_slots(gateway, profile)
+    if missing and not settings.runtime_rules_only:
+        message = (f"no model Provider serves {', '.join(missing)}; configure the Gateway's providers "
+                   "(gateway/README.md) or set MEDX_RUNTIME_RULES_ONLY=true")
+        if not settings.dev:
+            raise RuntimeError(message)
+        log.warning("%s (dev: starting anyway, those nodes fail as unsupported)", message)
+    runtime = Runtime(
         sessionmaker, default_registry(GatewayModelPort(gateway)), profile,
         lease_s=settings.runtime_lease_seconds, scan_s=settings.runtime_scan_seconds,
         max_graphs=settings.runtime_max_graphs,
         executor=ExecutorConfig(node_deadline_s=settings.runtime_node_deadline_seconds),
         on_stop=gateway.aclose, stop_timeout_s=settings.runtime_stop_timeout_seconds,
     )
+    runtime.mode = "rules_only" if settings.runtime_rules_only else "missing_models" if missing else "models"
+    return runtime

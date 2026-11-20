@@ -27,8 +27,16 @@ Rules:
   ClinicalText saved by finalize may be stricter than the session, never less strict.
 - **Tokens.** A token is minted on every read of an active session, valid until the session
   expires; each mint is a usage row; tokens are never stored. The session's creator gets the fixed
-  identity `speaker-<session_id>` with publish rights (the patient talks on that device). Every
-  other staff reader gets a subscribe-only observer token with its own identity.
+  identity `speaker-<session_id>`, which may publish its microphone and data (the patient talks, or
+  types, on that device). Every other staff reader gets a subscribe-only observer token with its own
+  identity.
+- **local_only egress.** The patient's audio goes through LiveKit. A local_only session is created,
+  dispatched and given tokens only if both LiveKit URLs (the browser's `server_url` and the server
+  API URL) are on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST, the setting the worker checks too; otherwise 409
+  `livekit_not_allowlisted`. Without LiveKit (fake dev tokens) nothing leaves the backend.
+- **Encounter.** A session keeps the patient's encounter at creation (`encounter_id`). The worker
+  reads it, and finalize stamps it on the ClinicalText (an item naming another encounter is 422
+  `wrong_encounter`), so the intake compiles into the same graph as that visit's vitals.
 - **Dispatch.** Creation writes a `dispatch` row to `voice_outbox` in the same transaction as the
   session. The runtime's voice loop (runtime/voice.py) sends it to LiveKit's server API at
   MEDX_LIVEKIT_INTERNAL_URL (or MEDX_LIVEKIT_URL when unset) with metadata `{"session_id": ...}`
@@ -219,6 +227,7 @@ class WorkerSession(BaseModel):
     extracting_deadline: datetime | None
     language: str
     mode: VoiceMode
+    encounter_id: str | None = Field(description="The patient's encounter at creation; the intake is saved in it.")
 
 
 class UsageRow(BaseModel):
@@ -263,6 +272,15 @@ def _minter(request: Request) -> TokenMinter:
     return request.app.state.token_minter
 
 
+def _check_egress(policy: DataPolicy | str, minter: TokenMinter) -> None:
+    """A local_only session may only use a LiveKit whose URLs are on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST."""
+    if DataPolicy(policy) is DataPolicy.LOCAL_ONLY and not getattr(minter, "local_only_allowed", False):
+        raise ApiError(
+            409, "this session is local_only and the LiveKit server is not on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST "
+            "(both MEDX_LIVEKIT_URL and the server API URL must be listed)", "livekit_not_allowlisted",
+        )
+
+
 def _wake_voice_loop(request: Request) -> None:
     loop = getattr(request.app.state, "voice_loop", None)
     if loop is not None:
@@ -292,6 +310,7 @@ async def _read(
     minter = _minter(request)
     if row.status != Status.ACTIVE:
         return _out(row, minter)
+    _check_egress(row.data_policy, minter)  # no token, speaker or observer, for a LiveKit off the allowlist
     speaker = row.created_by == user.user_id
     identity = row.speaker_identity if speaker else lifecycle.observer_identity(user.user_id)
     token = minter.mint(room=room_name(row.session_id), identity=identity, now=now, expires_at=row.expires_at,
@@ -330,7 +349,8 @@ async def create_voice_session(
     """Start a voice session and return its join token.
 
     If the patient already has an active session this is 409 `active_session_exists`, and the detail
-    names that session, so a reloaded dashboard can pick it up."""
+    names that session, so a reloaded dashboard can pick it up. A local_only session with a LiveKit off
+    MEDX_VOICE_LOCAL_ONLY_ALLOWLIST is 409 `livekit_not_allowlisted`."""
     now = clock()
     if len(body.language) > MAX_LANGUAGE:
         raise ApiError(422, f"language: at most {MAX_LANGUAGE} characters", "validation_error")
@@ -342,13 +362,15 @@ async def create_voice_session(
             raise _already_active(body.patient_id, current.session_id)
 
     settings = request.app.state.settings
+    policy = session_policy(patient, settings)
+    _check_egress(policy, _minter(request))  # before anything is written: no session, no dispatch
     session_id = f"vs-{uuid4().hex[:12]}"
     row = models.VoiceSessionRow(
         session_id=session_id, patient_id=body.patient_id, mode=str(body.mode),
         language=body.language, status=str(Status.ACTIVE), created_by=user.user_id, created_at=now,
         expires_at=now + timedelta(minutes=settings.voice_session_ttl_minutes),
-        data_policy=str(session_policy(patient, settings)), speaker_identity=lifecycle.speaker_identity(session_id),
-        generation=0,
+        data_policy=str(policy), speaker_identity=lifecycle.speaker_identity(session_id),
+        generation=0, encounter_id=patient.encounter_id,
     )
     try:
         session.add(row)
@@ -419,7 +441,7 @@ def _worker_view(row: models.VoiceSessionRow) -> WorkerSession:
         session_id=row.session_id, patient_id=row.patient_id, status=row.status, data_policy=row.data_policy,
         expires_at=row.expires_at, room=room_name(row.session_id), speaker_identity=row.speaker_identity,
         generation=row.generation, extracting_deadline=row.extracting_deadline, language=row.language,
-        mode=row.mode,
+        mode=row.mode, encounter_id=row.encounter_id,
     )
 
 
@@ -562,10 +584,14 @@ def content_hash(item: Any) -> str:
 
 def _check_result_item(row: models.VoiceSessionRow, item: Any) -> None:
     """The ClinicalText must be this session's: same patient, voice_agent source naming the session,
-    and a policy at least as strict as the session's."""
+    the session's encounter (or none, and finalize stamps it), and a policy at least as strict as the
+    session's."""
     if item.patient_id != row.patient_id:
         raise ApiError(422, f"item is for patient {item.patient_id!r}, but the session is for {row.patient_id!r}",
                        "wrong_patient")
+    if item.encounter_id is not None and item.encounter_id != row.encounter_id:
+        raise ApiError(422, f"item is for encounter {item.encounter_id!r}, but the session is for "
+                       f"{row.encounter_id!r}", "wrong_encounter")
     if item.data_type != TypeName.CLINICAL_TEXT:
         raise ApiError(422, f"the session result must be a ClinicalText, not a {item.data_type}", "bad_result_item")
     if item.source.kind is not SourceKind.VOICE_AGENT or item.source.record_id != row.session_id:
@@ -593,6 +619,7 @@ async def finalize_session(
 ):
     """Save the session's ClinicalText and complete the session, in one transaction (200).
 
+    The item gets the session's encounter_id (an item naming another encounter is 422 `wrong_encounter`).
     Under the patient's lock: the item is checked, saved with its compile job, audit entry and
     `item_added` event, and the session moves active or extracting -> completed with its audit entry, usage
     row, event and `delete_room`. A replay of the same item (same id and content, time stamps aside)
@@ -619,10 +646,12 @@ async def finalize_session(
         raise ApiError(409, f"item_id {body.item.item_id!r} is already used by a different item", "id_conflict")
 
     # A live source: the server sets available_at, stamped under the patient's lock like any item (so seq,
-    # available_at and commit order agree), and every contract rule is checked again.
+    # available_at and commit order agree), and every contract rule is checked again. The session's encounter
+    # is stamped too, so the intake lands in the same graph as the visit's other items.
     stamp = store.now()
     try:
-        item = store.ITEM.validate_python(store.ITEM.dump_python(body.item, mode="json") | {"available_at": stamp})
+        item = store.ITEM.validate_python(store.ITEM.dump_python(body.item, mode="json")
+                                          | {"available_at": stamp, "encounter_id": row.encounter_id})
     except ValidationError as e:
         raise ApiError(422, f"item: {e.errors()[0]['msg']}", "validation_error") from None
     item_row = await store.add_item_row(session, item, request_hash=digest, author_id=None,

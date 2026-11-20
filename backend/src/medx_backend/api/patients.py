@@ -13,7 +13,8 @@ from fastapi import APIRouter, Depends, File, Path, Query, Request, Response, Up
 from fastapi.responses import StreamingResponse
 from medx_contracts import FileRef, MedicationListKind, NewDataItem, PatientDataItem, SourceKind, StaffRole, TypeName
 from medx_contracts.api import CheckpointStatus, ItemCreated, Patient, PatientCreate, QueueEntry, Stage
-from medx_contracts.common import Timestamp, stable_hash
+from medx_contracts.common import DataPolicy, Timestamp, stable_hash
+from medx_contracts.graph import GraphStatus
 from medx_contracts.outputs import AlertSeverity
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -128,12 +129,29 @@ async def owned_file(session: AsyncSession, patient_id: str, ref: FileRef) -> mo
 
 
 async def _check_file(session: AsyncSession, item: Any) -> None:
+    """The file is this patient's upload, and the item's data policy is no looser than any earlier item's
+    for the same file: a `local_only` image can't be re-posted as `external_allowed` to send it out
+    (Decision 12). Runs under the patient's write lock, so two posts can't race past it."""
     ref: FileRef | None = getattr(item, "file", None)
     if ref is None:
         return
     if await owned_file(session, item.patient_id, ref) is None:
         raise ApiError(
             422, "file must be uploaded first with POST /patients/{id}/files; use the FileRef it returns", "unknown_file"
+        )
+    if item.data_policy is DataPolicy.LOCAL_ONLY:
+        return
+    stricter = await session.scalar(
+        select(models.DataItem.item_id).where(
+            models.DataItem.patient_id == item.patient_id,
+            models.DataItem.data_policy == DataPolicy.LOCAL_ONLY.value,
+            models.DataItem.payload["file"]["uri"].astext == ref.uri,
+        ).limit(1)
+    )
+    if stricter is not None:
+        raise ApiError(
+            422, f"this file is already in local_only item {stricter!r}; an item with it must be local_only too",
+            "file_policy_downgrade",
         )
 
 
@@ -412,6 +430,19 @@ async def queue(
         .distinct()
     ):
         decided_roles[(pid, encounter_id)].add(StaffRole(reviewer))
+    # Critical Red-flag Alerts of graphs still running, so a patient moves up before slower model nodes
+    # finish and the checkpoint opens (Red-flag never waits on a model). Once the checkpoint waits, its
+    # own alerts count instead.
+    early_critical: dict[tuple[str, str | None], int] = defaultdict(int)
+    for pid, encounter_id, payload in await session.execute(
+        select(g.patient_id, g.encounter_id, models.Output.payload)
+        .join(models.Output, models.Output.graph_id == g.graph_id)
+        .where(~g.experiment, g.status.in_([GraphStatus.COMPILED.value, GraphStatus.RUNNING.value]),
+               models.Output.output_type == TypeName.ALERTS.value, models.Output.origin == "node")
+    ):
+        early_critical[(pid, encounter_id)] += sum(
+            a.get("severity") == AlertSeverity.CRITICAL.value for a in payload.get("alerts", [])
+        )
     last_item = dict(
         (await session.execute(
             select(models.DataItem.patient_id, func.max(models.DataItem.created_at))
@@ -455,7 +486,8 @@ async def queue(
                 waiting_for=waiting_for,
                 latest_graph_id=graph_id,
                 pending_checkpoints=len(pending),
-                critical_alerts=sum(a.severity == AlertSeverity.CRITICAL for cp in pending for a in cp.alerts),
+                critical_alerts=sum(a.severity == AlertSeverity.CRITICAL for cp in pending for a in cp.alerts)
+                + early_critical.get((p.patient_id, p.encounter_id), 0),
                 updated_at=max(t for t in times if t is not None),
             )
         )

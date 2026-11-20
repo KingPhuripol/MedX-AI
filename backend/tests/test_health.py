@@ -10,6 +10,7 @@ DOWN = Settings(
     database_url="postgresql+asyncpg://medx:medx@127.0.0.1:1/medx",
     s3_endpoint_url="http://127.0.0.1:1",
     dependency_timeout=0.5,
+    runtime_enabled=False,  # health only; the runtime has its own tests (test_runtime_startup.py)
 )
 
 
@@ -28,3 +29,4 @@ def test_ready_reports_each_dependency_down():
     assert body["status"] == "degraded"
     assert body["checks"]["database"].startswith("down")
     assert body["checks"]["storage"].startswith("down")
+    assert body["runtime"] == "off"

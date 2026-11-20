@@ -150,19 +150,40 @@ result = await run_node(gateway, node.provider, ctx, inputs, link=CallLink(node_
 node_run.gateway_call_ids = result.call_ids
 ```
 
+## Providers
+
+The model Providers are a list in a JSON file, not code. The default is
+`src/medx_gateway/providers.json`; set `MEDX_GATEWAY_PROVIDERS_FILE` to use another. Each entry:
+
+| Field | Meaning |
+|---|---|
+| `name` | The Provider name graphs pin (e.g. `qwen3.5-9b`) |
+| `kind` | `own_model` (team vLLM), `external_model` (allowlisted API, synthetic data only) or `specialist_model` (CXR Findings service) |
+| `base_url` | OpenAI-compatible base URL, or the specialist's full URL. Empty: the entry is skipped on this machine |
+| `model` | Model id sent in the request: a served model or a LoRA adapter name |
+| `revision` | Required when `base_url` is set. Change it whenever the weights, LoRA adapter or served model change, or old cached outputs are reused |
+| `api_key_env` | Name of the variable that holds the key. Never put a key in the file |
+| `tasks`, `modalities` | Optional. Defaults by kind: own models serve the text tasks, external models the external text tasks (plus `reader_cxr` if `modalities` has `image_2d`), specialists `reader_cxr` |
+| `params`, `extra_body` | Optional sampling overrides and request fields (e.g. `{"chat_template_kwargs": {"enable_thinking": false}}` for models with a thinking mode) |
+| `timeout_s`, `max_concurrency` | Optional per-Provider limits |
+
+`${VAR}` and `${VAR:-default}` in any string read the environment or `.env`. The default file reads
+the variables below, so adding a model (e.g. Gemma 4 31B or our fine-tuned LoRA) is a new entry, not a
+code change. A bad file or entry stops the Gateway from starting.
+
 ## Settings
 
 Put these in the repo-root `.env` (git-ignored). Names only; never commit values.
 
 | Variable | Meaning |
 |---|---|
-| `MEDX_GATEWAY_QWEN_BASE_URL`, `MEDX_GATEWAY_QWEN_API_KEY`, `MEDX_GATEWAY_QWEN_MODEL`, `MEDX_GATEWAY_QWEN_REVISION` | Qwen on the team's vLLM server (`own_model`, name `qwen3.5-9b`). The revision is required once the URL and model are set |
-| `MEDX_GATEWAY_GEMMA_BASE_URL`, `MEDX_GATEWAY_GEMMA_API_KEY`, `MEDX_GATEWAY_GEMMA_MODEL`, `MEDX_GATEWAY_GEMMA_REVISION` | Gemma on the team's vLLM server (`own_model`, name `gemma-4-12b`) |
+| `MEDX_GATEWAY_PROVIDERS_FILE` | The providers file (default: the packaged `providers.json`) |
+| `MEDX_GATEWAY_QWEN_BASE_URL`, `MEDX_GATEWAY_QWEN_API_KEY`, `MEDX_GATEWAY_QWEN_MODEL`, `MEDX_GATEWAY_QWEN_REVISION` | Read by the default file: Qwen on the team's vLLM server (`own_model`, name `qwen3.5-9b`) |
+| `MEDX_GATEWAY_GEMMA_BASE_URL`, `MEDX_GATEWAY_GEMMA_API_KEY`, `MEDX_GATEWAY_GEMMA_MODEL`, `MEDX_GATEWAY_GEMMA_REVISION` | Read by the default file: Gemma on the team's vLLM server (`own_model`, name `gemma-4-12b`) |
 | `MEDX_GATEWAY_USER_AGENT` | User-Agent header; the proxy in front of vLLM rejects requests without it |
-| `MEDX_GATEWAY_EXTERNAL_NAME`, `MEDX_GATEWAY_EXTERNAL_BASE_URL`, `MEDX_GATEWAY_EXTERNAL_API_KEY`, `MEDX_GATEWAY_EXTERNAL_MODEL`, `MEDX_GATEWAY_EXTERNAL_REVISION` | Optional external API (`external_model`). Synthetic / `external_allowed` data only |
+| `MEDX_GATEWAY_EXTERNAL_NAME`, `MEDX_GATEWAY_EXTERNAL_BASE_URL`, `MEDX_GATEWAY_EXTERNAL_API_KEY`, `MEDX_GATEWAY_EXTERNAL_MODEL`, `MEDX_GATEWAY_EXTERNAL_REVISION` | Read by the default file: an optional external API (`external_model`). Synthetic / `external_allowed` data only. For image input, add `"modalities": ["text", "image_2d"]` to its entry |
 | `MEDX_GATEWAY_EXTERNAL_ALLOWLIST` | Comma-separated base URLs an external Provider may use (same scheme, host and port; path at or under). Empty: no external Provider can be registered |
 | `MEDX_GATEWAY_LOCAL_ONLY_ALLOWLIST` | Comma-separated base URLs of machines the team controls: the vLLM servers (Qwen, Gemma) and the specialist. Same matching as the external allowlist. A network Provider gets `local_only` data only when its base URL matches; empty refuses all (fail closed). Rules Providers are exempt |
-| `MEDX_GATEWAY_EXTERNAL_IMAGE_INPUT` | `1`: the external API takes images and may serve Reader: CXR (synthetic images only). Default off |
 | `MEDX_GATEWAY_SPECIALIST_NAME`, `MEDX_GATEWAY_SPECIALIST_URL`, `MEDX_GATEWAY_SPECIALIST_API_KEY`, `MEDX_GATEWAY_SPECIALIST_MODEL`, `MEDX_GATEWAY_SPECIALIST_REVISION` | Optional team-hosted CXR specialist (`specialist_model`, default name `specialist:cxr`, task `reader_cxr`). The URL is the full endpoint |
 | `MEDX_GATEWAY_MAX_IMAGE_BYTES` | Largest image the Gateway attaches (default 10 MiB) |
 | `MEDX_GATEWAY_REQUIRE_PINNED_REVISION` | `1`: `dispatch()` refuses a `ProviderRef` without `model_version`. Default off |
@@ -172,7 +193,8 @@ Put these in the repo-root `.env` (git-ignored). Names only; never commit values
 | `MEDX_GATEWAY_CALL_LOG_PATH` | JSONL call log for local development (default `gateway/var/calls.jsonl`) |
 | `MEDX_GATEWAY_LIVE` | `1` runs the live smoke test |
 
-`MEDX_GATEWAY_LOG_PROMPTS` is no longer read.
+`MEDX_GATEWAY_LOG_PROMPTS` and `MEDX_GATEWAY_EXTERNAL_IMAGE_INPUT` are no longer read (the second is an
+entry's `modalities` now).
 
 ## Deliberately not done
 

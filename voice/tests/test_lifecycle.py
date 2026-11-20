@@ -537,3 +537,108 @@ async def test_a_malformed_backend_code_is_logged_as_invalid_code(caplog):
         outcome, _ = await start_job(FakeTransport(list(ANSWERS)), backend)
     assert outcome is Outcome.REFUSED
     assert "invalid_code" in caplog.text and "ปวดหัว" not in caplog.text
+
+
+# ---------------------------------------------------------------- after the conversation: stay in the room
+
+
+async def test_extraction_and_finalize_run_before_the_room_is_closed():
+    """Deleting the room ends the LiveKit job about 15 s later, so the closing line, stop listening, extraction
+    and finalize all happen first; the room is closed last."""
+    transport = FakeTransport(list(ANSWERS))
+    session, _, backend = make_session([], transport=transport, gateway=make_gateway(good_model()))
+    backend.on_finalize = lambda: transport.events.append(f"finalize(closed={transport.room.closed})")
+    assert await session.run() is Outcome.COMPLETED
+    tail = transport.events[-4:]
+    assert tail == ["say:closing", "stop_listening", "finalize(closed=0)", "close_room"]
+    assert transport.room.closed == 1
+
+
+async def test_extraction_budget_comes_from_the_backends_deadline():
+    """The worker reads `extracting_deadline` and stops extraction a reserve before it. Out of time, the transcript
+    is still saved, every field empty and flagged extraction_failed and extraction_timeout."""
+
+    class SlowGateway:
+        calls = 0
+
+        async def structured(self, *args, **kwargs):
+            SlowGateway.calls += 1
+            await asyncio.sleep(30)
+
+    backend = FakeBackend()
+    backend.extracting_s = 1.0  # the backend's deadline: 1 s after `extracting`
+    session, transport, _ = make_session(list(ANSWERS), backend=backend, gateway=SlowGateway(),  # type: ignore[arg-type]
+                                         extraction_save_reserve_s=0.5, extraction_fallback_s=60)
+    started = time.monotonic()
+    assert await session.run() is Outcome.COMPLETED
+    assert time.monotonic() - started < 3.0  # not the Gateway's own 60 s per call
+    assert SlowGateway.calls == 1
+    [item] = backend.items.values()
+    fields = item["extracted"]
+    assert "extraction_failed" in fields["missing_fields"] and "extraction_timeout" in fields["missing_fields"]
+    assert fields["chief_complaint"] is None and fields["allergies"] == []
+    assert "patient:" in item["text"]  # the transcript is kept
+    assert transport.room.closed == 1
+
+
+async def test_no_time_left_skips_extraction_but_saves_the_transcript():
+    model = good_model()
+    backend = FakeBackend()
+    backend.extracting_s = 0.1
+    session, _, _ = make_session(list(ANSWERS), backend=backend, gateway=make_gateway(model),
+                                 extraction_save_reserve_s=5.0)
+    assert await session.run() is Outcome.COMPLETED
+    assert model.requests == []
+    [item] = backend.items.values()
+    assert "extraction_timeout" in item["extracted"]["missing_fields"]
+
+
+async def test_unreadable_deadline_falls_back_to_the_configured_budget():
+    model = good_model()
+    session, _, backend = make_session(list(ANSWERS), gateway=make_gateway(model), extraction_fallback_s=60)
+    real = backend._handle
+
+    def no_reads_after_extracting(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and backend.status == "extracting":
+            return httpx.Response(404, json={"detail": "gone", "code": "not_found"})
+        return real(request)
+
+    backend._handle = no_reads_after_extracting  # type: ignore[method-assign]
+    assert await session.run() is Outcome.COMPLETED
+    assert len(model.requests) == 1
+    [item] = backend.items.values()
+    assert "extraction_timeout" not in item["extracted"]["missing_fields"]
+
+
+async def test_intake_is_saved_in_the_sessions_encounter():
+    info = session_info(encounter="enc-visit-7")
+    session, _, backend = make_session(list(ANSWERS), info=info, gateway=make_gateway(good_model()))
+    assert await session.run() is Outcome.COMPLETED
+    [item] = backend.items.values()
+    assert item["encounter_id"] == "enc-visit-7"
+    record = await backend.client().read_session(SESSION_ID)
+    assert record.encounter_id == "enc-visit-7" and record.extracting_deadline is not None
+
+
+def test_worker_keeps_few_warm_processes_and_reports_its_load():
+    import pickle
+
+    from pydantic import SecretStr
+
+    from medx_voice.config import LiveKitSettings
+    from medx_voice.worker import options
+
+    lk = LiveKitSettings(url="ws://livekit.test:7880", api_key=SecretStr("k"), api_secret=SecretStr("s" * 32))
+    opts = options(settings(), lk)
+    assert opts.num_idle_processes == 1 and opts.load_threshold == 1.0
+    server = type("Server", (), {"active_jobs": []})()
+    assert opts.load_fnc(server) == 0.0
+    server.active_jobs = [object()]
+    assert opts.load_fnc(server) == 0.5  # default MEDX_VOICE_MAX_JOBS=2
+    server.active_jobs = [object()] * 3
+    assert opts.load_fnc(server) == 1.0
+    assert pickle.loads(pickle.dumps(opts.load_fnc))(server) == 1.0  # the options are sent to job processes
+
+    opts = options(settings(num_idle_processes=0, max_jobs=4), lk)
+    server.active_jobs = [object()]
+    assert opts.num_idle_processes == 0 and opts.load_fnc(server) == 0.25

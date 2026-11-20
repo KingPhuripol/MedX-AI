@@ -11,7 +11,10 @@ local_only data past the guard. A ProviderRef's `model_version` must equal the r
 
 from __future__ import annotations
 
+import json
+import re
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -21,10 +24,7 @@ from medx_contracts.graph import ProviderRef
 from medx_contracts.nodes import NODE_LIBRARY, NodeKind, ProviderKind, ReasoningTask
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
-from .config import GatewaySettings
-
-QWEN = "qwen3.5-9b"
-GEMMA = "gemma-4-12b"
+from .config import GatewaySettings, env_values
 
 LLM_KINDS = frozenset({ProviderKind.OWN_MODEL, ProviderKind.EXTERNAL_MODEL})
 """Kinds the Gateway calls over the OpenAI-compatible chat API."""
@@ -33,7 +33,8 @@ SAMPLING_KEYS = frozenset({"temperature", "top_p", "max_tokens", "seed", "stop",
 """ProviderRef.params keys that are sent to the model. Other keys (prompt_version, extra_body, ...) are pinned by
 the ref and go into the CacheKey; the call log keeps only an allowlisted, safe subset (calllog.safe_params)."""
 
-# vLLM chat-template switch: the PoC models answer directly, without a thinking block.
+# vLLM chat-template switch for models with a thinking mode (e.g. Qwen3.5, Gemma 4): answer directly.
+# Set per Provider in the providers file (`extra_body`); kept here for tests and examples.
 NO_THINKING = {"chat_template_kwargs": {"enable_thinking": False}}
 
 
@@ -312,44 +313,98 @@ def list_providers(source: ProviderRegistry | Any) -> list[ProviderInfo]:
     return registry.list_providers()
 
 
-def _need_revision(prefix: str, revision: str | None) -> str:
-    if not revision:
-        raise ValueError(f"MEDX_GATEWAY_{prefix}_REVISION is required when the {prefix.lower()} Provider is "
-                         "configured (the weights / version string the team sets)")
-    return revision
+_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+def _substitute(value: Any, env: dict[str, str]) -> Any:
+    """`${VAR}` and `${VAR:-default}` in strings (recursively in lists and dicts)."""
+    if isinstance(value, str):
+        return _VAR.sub(lambda m: env.get(m.group(1)) or (m.group(2) or ""), value)
+    if isinstance(value, list):
+        return [_substitute(v, env) for v in value]
+    if isinstance(value, dict):
+        return {k: _substitute(v, env) for k, v in value.items()}
+    return value
+
+
+class ProviderEntry(BaseModel):
+    """One entry of the providers file. Defaults by kind: own_model serves the text tasks
+    (LLM_TEXT_TASKS), external_model the external text tasks (plus reader_cxr if it lists image_2d),
+    specialist_model reader_cxr with image_2d."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    kind: ProviderKind
+    base_url: str = ""
+    """Empty after substitution: the Provider is not configured here and is skipped."""
+    model: str | None = None
+    revision: str = ""
+    """The weights / adapter / version string the team sets; required when base_url is set. Change it
+    whenever the served model, LoRA adapter or rule set changes, or old cached outputs are reused."""
+    api_key_env: str | None = None
+    """Name of the variable holding the key (never the key itself)."""
+    tasks: list[str] | None = None
+    modalities: list[Modality] | None = None
+    params: dict[str, Any] = Field(default_factory=dict)
+    """Sampling overrides (SAMPLING_KEYS), e.g. temperature."""
+    extra_body: dict[str, Any] = Field(default_factory=dict)
+    timeout_s: float | None = None
+    max_concurrency: int | None = Field(default=None, ge=1)
+
+
+def _entry_config(e: ProviderEntry, s: GatewaySettings, env: dict[str, str]) -> ProviderConfig:
+    if not e.revision:
+        raise ValueError(f"provider {e.name!r}: revision is required when base_url is set (the weights / version "
+                         "string the team sets)")
+    modalities = frozenset(e.modalities) if e.modalities is not None else (
+        frozenset({Modality.IMAGE_2D}) if e.kind is ProviderKind.SPECIALIST_MODEL else frozenset({Modality.TEXT}))
+    if e.tasks is not None:
+        served = tasks(*e.tasks)
+    elif e.kind is ProviderKind.OWN_MODEL:
+        served = LLM_TEXT_TASKS
+    elif e.kind is ProviderKind.EXTERNAL_MODEL:
+        served = EXTERNAL_TEXT_TASKS | (tasks("reader_cxr") if Modality.IMAGE_2D in modalities else frozenset())
+    else:
+        served = tasks("reader_cxr")
+    key = env.get(e.api_key_env) if e.api_key_env else None
+    if e.kind in LLM_KINDS:
+        params = {"temperature": 0.0, "max_tokens": s.max_tokens, **e.params}
+    else:
+        params = dict(e.params)
+    return ProviderConfig(
+        name=e.name, kind=e.kind, revision=e.revision, tasks=served, modalities=modalities, base_url=e.base_url,
+        api_key=SecretStr(key) if key else None, model=e.model or None, params=params, extra_body=e.extra_body,
+        headers={"User-Agent": s.user_agent} if s.user_agent else {},
+        timeout_s=e.timeout_s or s.timeout_s, max_concurrency=e.max_concurrency or s.max_concurrency,
+    )
+
+
+def load_providers(settings: GatewaySettings | None = None) -> list[ProviderConfig]:
+    """The configured Providers from the providers file, with ${VAR} substituted. Raises ValueError for
+    a bad file or entry (the Gateway must not start half-configured)."""
+    s = settings or GatewaySettings()
+    try:
+        raw = json.loads(Path(s.providers_file).read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        raise ValueError(f"providers file {s.providers_file}: {type(e).__name__}: {e}") from e
+    env = env_values(s)
+    out: list[ProviderConfig] = []
+    for item in raw.get("providers", []):
+        entry = ProviderEntry.model_validate(_substitute(item, env))
+        if entry.base_url.strip():
+            out.append(_entry_config(entry, s, env))
+    names = [p.name for p in out]
+    if len(names) != len(set(names)):
+        raise ValueError(f"providers file {s.providers_file}: duplicate Provider names {sorted(names)}")
+    return out
 
 
 def build_registry(settings: GatewaySettings | None = None) -> ProviderRegistry:
-    """Registry from MEDX_GATEWAY_* settings. A Provider is added only when its URL (and model) are set,
-    and then its revision is required.
+    """Registry from the providers file (MEDX_GATEWAY_PROVIDERS_FILE) and the MEDX_GATEWAY_* allowlists.
 
     Rules Providers are not listed here: they are registered with their handler (Gateway.register_rule).
     """
     s = settings or GatewaySettings()
-    headers = {"User-Agent": s.user_agent} if s.user_agent else {}
-    common = {"headers": headers, "timeout_s": s.timeout_s, "max_concurrency": s.max_concurrency}
-    llm = {**common, "params": {"temperature": 0.0, "max_tokens": s.max_tokens}}
-    providers: list[ProviderConfig] = []
-    own = [(QWEN, "QWEN", s.qwen_base_url, s.qwen_api_key, s.qwen_model, s.qwen_revision),
-           (GEMMA, "GEMMA", s.gemma_base_url, s.gemma_api_key, s.gemma_model, s.gemma_revision)]
-    for name, prefix, url, key, model, revision in own:
-        if url and model:
-            providers.append(ProviderConfig(name=name, kind=ProviderKind.OWN_MODEL, revision=_need_revision(prefix, revision),
-                                            tasks=LLM_TEXT_TASKS, base_url=url, api_key=key, model=model,
-                                            extra_body=NO_THINKING, **llm))
-    if s.external_base_url and s.external_model:
-        ext_tasks, ext_modalities = EXTERNAL_TEXT_TASKS, frozenset({Modality.TEXT})
-        if s.external_image_input:
-            ext_tasks, ext_modalities = ext_tasks | tasks("reader_cxr"), ext_modalities | {Modality.IMAGE_2D}
-        providers.append(ProviderConfig(name=s.external_name, kind=ProviderKind.EXTERNAL_MODEL,
-                                        revision=_need_revision("EXTERNAL", s.external_revision), tasks=ext_tasks,
-                                        modalities=ext_modalities, base_url=s.external_base_url,
-                                        api_key=s.external_api_key, model=s.external_model, **llm))
-    if s.specialist_url:
-        providers.append(ProviderConfig(name=s.specialist_name, kind=ProviderKind.SPECIALIST_MODEL,
-                                        revision=_need_revision("SPECIALIST", s.specialist_revision),
-                                        tasks=tasks("reader_cxr"), modalities=frozenset({Modality.IMAGE_2D}),
-                                        base_url=s.specialist_url, api_key=s.specialist_api_key,
-                                        model=s.specialist_model, **common))
-    return ProviderRegistry(providers, external_allowlist=s.external_allowlist,
+    return ProviderRegistry(load_providers(s), external_allowlist=s.external_allowlist,
                             local_only_allowlist=s.local_only_allowlist)
