@@ -88,5 +88,21 @@
   "wangchan-paper-test.parquet": {
     "sha256": "74724556efc4ec6c7840cb6fcc0d44a0167c64360a455a49af118dba6ba74cfd",
     "url": "https://huggingface.co/datasets/airesearch/WangchanThaiInstruct/resolve/9099b833a1b6b9d471d7e6f4abb22bf88f318bd4/paper/test-00000-of-00001.parquet"
+  },
+  "medqa-test.parquet": {
+    "sha256": "b50b49fad2642c10ed343c6174d5ab0cb8efad434e7b66465ac471094eb57deb",
+    "url": "https://huggingface.co/datasets/bigbio/med_qa/resolve/484a6c066fe8e75c83edea0c88b5169316714fcd/med_qa_en_4options_source/test-00000-of-00001.parquet"
+  },
+  "medqa-harness-test.json": {
+    "sha256": "6104e893a8964aea725fad332aa98d64da43a1b8d210bbae0d357403a39efb10",
+    "url": "https://huggingface.co/datasets/GBaker/MedQA-USMLE-4-options-hf/resolve/17af9355ef89fba60de966eabaeba797c695f86e/test.json"
+  },
+  "medxpertqa-text-test.jsonl": {
+    "sha256": "07ea977f7e326909b51c883b65f6ad7f399fc6db07408ef3630f4e3048ec71b2",
+    "url": "https://huggingface.co/datasets/TsinghuaC3I/MedXpertQA/resolve/7e7c465a68eb2b866926bfa59c8c9d17a8daba65/Text/test.jsonl"
+  },
+  "medxpertqa-mm-test.jsonl": {
+    "sha256": "7cd16dcec75b07e8c68b3356057a1aa2ed538956df7b98e12e989c53d716030a",
+    "url": "https://huggingface.co/datasets/TsinghuaC3I/MedXpertQA/resolve/7e7c465a68eb2b866926bfa59c8c9d17a8daba65/MM/test.jsonl"
   }
 }

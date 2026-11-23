@@ -1,5 +1,6 @@
 """Verify the pinned benchmark releases and build separate input and evaluator files."""
 
+import argparse
 import csv
 import hashlib
 import io
@@ -7,12 +8,14 @@ import json
 import re
 from collections import Counter
 from pathlib import Path
+from zipfile import ZipFile
 
 import pyarrow.parquet as pq
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "source"
+MEDXPERTQA_IMAGES_SHA256 = "ca5d539b9ee18861cc73cf1dc249916e3989de6810130ed68975b43809e25500"
 counts = {}
 audits = {}
 
@@ -137,6 +140,93 @@ def language():
     )
 
 
+def clinical_qa():
+    letters = "ABCD"
+    source = pq.read_table(SOURCE / "medqa-test.parquet").to_pylist()
+    harness = json_rows("medqa-harness-test.json")
+    require(len(source) == len(harness) == 1273, "Wrong MedQA four-option test split")
+    examples = []
+    for i, (row, check) in enumerate(zip(source, harness, strict=True)):
+        uid = f"test-{i:05d}"
+        options = {option["key"]: option["value"] for option in row["options"]}
+        answer = row["answer_idx"]
+        require(
+            len(row["options"]) == len(letters)
+            and list(options) == list(letters)
+            and answer in options
+            and options[answer] == row["answer"]
+            and check["id"] == uid
+            and check["sent1"] == row["question"]
+            and check["sent2"] == ""
+            and [check[f"ending{n}"] for n in range(4)] == list(options.values())
+            and check["label"] == letters.index(answer),
+            f"MedQA source/harness mismatch at {uid}",
+        )
+        examples.append(
+            (uid, uid, {"question": row["question"], "options": options}, {"answer": answer, "options": list(letters)})
+        )
+    release("medqa-usmle-4", examples, 1273)
+    audits["medqa_usmle_4_harness_aligned"] = len(examples)
+
+    for subset, prefix, letters, expected in (("text", "Text", "ABCDEFGHIJ", 2450), ("mm", "MM", "ABCDE", 2000)):
+        examples = []
+        question_types = Counter()
+        image_counts = Counter()
+        images = set()
+        choices_differ = 0
+        panel = f"medxpertqa-{subset}"
+        for row in json_rows(f"{panel}-test.jsonl"):
+            uid, question, options, answer = (row[k] for k in ("id", "question", "options", "label"))
+            require(
+                re.fullmatch(rf"{prefix}-\d+", uid) and list(options) == list(letters) and answer in options,
+                f"Invalid MedXpertQA record {uid}",
+            )
+            _, separator, rendered = question.partition("\nAnswer Choices: ")
+            require(separator and rendered, f"Missing authored answer choices at {uid}")
+            choices_differ += rendered != " ".join(f"({k}) {v}" for k, v in options.items())
+            model_input = {"question": question, "options": options}
+            if subset == "mm":
+                refs = row["images"]
+                require(
+                    refs and all(re.fullmatch(r"MM-\d+-[a-z]\.(jpeg|png|JPG)", name) for name in refs),
+                    f"Invalid MedXpertQA image references at {uid}",
+                )
+                images.update(refs)
+                image_counts[len(refs)] += 1
+                model_input["images"] = refs
+            reference = {"answer": answer, "options": list(letters)}
+            reference.update({k: row[k] for k in ("medical_task", "body_system", "question_type")})
+            question_types[row["question_type"]] += 1
+            examples.append((uid, uid, model_input, reference))
+        release(panel, examples, expected)
+        detail = {"question_types": dict(question_types), "rendered_choices_differ_from_options": choices_differ}
+        if subset == "mm":
+            detail.update(
+                {
+                    "questions_by_image_count": {str(k): count for k, count in sorted(image_counts.items())},
+                    "unique_image_references": len(images),
+                }
+            )
+        audits[panel] = detail
+
+
+def verify_medxpertqa_images(archive):
+    with archive.open("rb") as stream:
+        require(
+            hashlib.file_digest(stream, "sha256").hexdigest() == MEDXPERTQA_IMAGES_SHA256,
+            "Wrong bytes: MedXpertQA image archive",
+        )
+    refs = {name for row in json_rows("medxpertqa-mm-test.jsonl") for name in row["images"]}
+    with ZipFile(archive) as images:
+        members = Counter(images.namelist())
+        for name in sorted(refs):
+            member = f"images/{name}"
+            require(members[member] == 1, f"Missing or repeated MedXpertQA image {name}")
+            with images.open(member) as stream, Image.open(stream) as image:
+                image.load()
+    print(f"Verified and decoded {len(refs)} MedXpertQA test images")
+
+
 def charts():
     originals = {}
     for split in ("human", "augmented"):
@@ -232,11 +322,18 @@ def imaging():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--verify-medxpertqa-images", type=Path, metavar="ARCHIVE",
+        help="verify the pinned authors' ZIP and decode all MM test images",
+    )
+    args = parser.parse_args()
     for name, item in json.loads((ROOT / "sources.lock.json").read_text()).items():
         require(hashlib.sha256((SOURCE / name).read_bytes()).hexdigest() == item["sha256"], f"Wrong bytes: {name}")
     for area in ("inputs", "keys"):
         (ROOT / area).mkdir(exist_ok=True)
     language()
+    clinical_qa()
     charts()
     imaging()
     paths = sorted(path for area in ("inputs", "keys") for path in (ROOT / area).glob("*.jsonl"))
@@ -245,6 +342,8 @@ def main():
     require(lock == expected, "Rendered files differ from panel-lock.json")
     expected_audit = json.loads((ROOT / "audit.json").read_text())
     require({"panels": counts, **audits} == expected_audit, "Cohort counts differ from audit.json")
+    if args.verify_medxpertqa_images:
+        verify_medxpertqa_images(args.verify_medxpertqa_images)
     print(json.dumps(counts))
 
 

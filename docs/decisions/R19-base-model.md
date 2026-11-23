@@ -6,7 +6,7 @@ Both candidates completed all 147 development requests through OpenRouter. Qwen 
 
 The working choice reflects the observed Thai and CXR leads. The Thai targets are synthetic and the NIH CXR labels are weak. Independent Thai and CXR evaluation, broader reasoning retention, local multimodal LoRA serving, and chest CT validation remain open. See the [benchmark plan and decision](https://app.notion.com/p/4208befbcb22811b9935e196f85f13d0) and the run report at `outputs/medx-openrouter-20261123/README.md` in the shared workspace.
 
-The [published before-and-after scorecard](../../benchmarks/standard-v1/README.md) defines the separate 10,374-item evaluation. Qwen inference on that suite is pending.
+The [published before-and-after scorecard](../../benchmarks/standard-v1/README.md) schedules 11,156 clinical items and 1,941 retention items per checkpoint. Start with MedQA USMLE, WangchanThaiInstruct Medical and MEDIQA-SYNUR. MedXpertQA Text/MM, CheXpert and CT-RATE cover harder clinical reasoning and image findings. MATH-500 and ChartQA are optional. Qwen inference on this suite and the reviewed Thai intake and Case Graph acceptance panels are pending.
 
 ## 1. Original shortlist · 12 November 2026
 
