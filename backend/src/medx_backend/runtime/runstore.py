@@ -31,6 +31,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .. import events, models, store
+from ..checkpoints import pharmacy_review_is_stale
 
 REUSABLE = (NodeStatus.DONE, NodeStatus.CACHED)
 CACHE_CANDIDATES = 20
@@ -247,9 +248,12 @@ class PostgresRunStore:
         self._same_graph(claim, run)
         async with self.sessionmaker() as s, s.begin():
             await self._fence(s, claim)
+            patient_id, experiment = await self._graph(s, run.graph_id)
+            if not experiment:
+                await store.lock_patient(s, patient_id)
             self._copy(await self._lock_run(s, run), run)  # the checkpoint run before the graph row, like decide()
             await self._set_status(s, run.graph_id, GraphStatus.WAITING_CONFIRMATION)
-            await self._node_updated(s, run, waiting=True)
+            await self._node_updated(s, run, waiting=not await pharmacy_review_is_stale(s, run.graph_id))
             await self._still_live(s, claim)
 
     # ------------------------------------------------------------ giving up on a graph

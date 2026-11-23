@@ -11,7 +11,8 @@ from medx_contracts.outputs import MedicationIssueType
 from test_handlers_t2_t3 import intake, order, prior
 
 from medx_graph.nodes import pharma
-from medx_graph.nodes.fest import screen_medications
+from medx_graph.nodes.fest import FestIndex, ProductMapping, screen_medications
+from medx_graph.nodes.ingredient_routes import IngredientRoutes
 from medx_graph.nodes.tmt import Catalogue
 
 AMOX = ("101", "amoxicillin")
@@ -184,6 +185,25 @@ def test_home_pair_limit_preserves_screening_for_orders(catalogue):
     home = [FestScreeningRow(row_id=f"home-{i}", medication=selected) for i in range(MAX_SCREEN_ROWS)]
     report = screen_medications(catalogue, ordered + home, None, home_row_ids={r.row_id for r in home})
     assert len(report.pairs) == 1 + len(ordered) * len(home)
+
+
+def test_equivalent_routes_do_not_hide_a_distinct_fest_mapping(catalogue):
+    order_drug = MedicationEntry(
+        name="Amox Test A", code="201", code_system="tmt", tmt_release=catalogue.release, route="oral",
+    )
+    home_drug = order_drug.model_copy(update={"name": "Amox Test B", "code": "202", "route": "by mouth"})
+    inputs = [order(order_drug), home_review((home_drug, "taking", True))]
+    no_fest, _ = pharma._screening_rows(inputs, catalogue)
+    assert len(no_fest) == 1
+    mapping = ProductMapping("complete", "mapped", "tablet", "53", dict([AMOX]), frozenset({"J01CA04"}))
+    fest = FestIndex("fixture", "sha", "fixture", "mapping-sha", "fingerprint", {"202": mapping}, {}, {},
+                     frozenset(), IngredientRoutes("fixture", {}, {}, {}, {}, {}))
+    with_fest, home_ids = pharma._screening_rows(inputs, catalogue, fest)
+    assert len(with_fest) == 2 and home_ids == {"review:0"}
+
+    incompatible = order(order_drug.model_copy(update={"route": "ophthalmic"}))
+    issues, _ = pharma.reconcile([incompatible, inputs[1], intake(), history("confirmed_none")], catalogue)
+    assert any(i.rule_id == "pharma.expected_order_substitution" for i in issues)
 
 
 def test_staff_allergy_uses_exact_tmt_ingredient_and_cites_history(catalogue):

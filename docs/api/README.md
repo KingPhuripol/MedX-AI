@@ -284,7 +284,7 @@ curl -s $B/graphs/g-demo-t1/snapshot -H "$A" | jq '.items | length'
 | `GET /patients/{patient_id}/confirmations` | `read_patient` | → `list[ConfirmedResult]` by `available_at` | 200, 404 |
 
 - `status` is `waiting` (default) or `decided`. Without `patient_id` you get every patient's checkpoints.
-- Once an encounter has a `HomeMedicationReview`, a newer T3 job retires its older pending pharmacist checkpoints. Decided reviews remain in the timeline.
+- A newer T3 job for the encounter retires its older pending pharmacist checkpoints. Decided reviews remain in the timeline.
 - A checkpoint id is `{graph_id}:{node_id}`, e.g. `g-demo-t1:nurse_check`.
 - A checkpoint's `outputs` are every output that reaches it along an edge, Red-flag `Alerts` included. `alerts` repeats the alerts on their own.
 - **Decision rules (C1):** exactly one review per output shown (422 `reviews_mismatch`). `confirm` and `reject` have no `edited_output`. `edit` sends a copy with a new `output_id`, the same `output_type` and the same `graph_id` and `node_id` (422 `bad_edit`; 409 `id_conflict` if the id exists). The server stores the edit as `edit-` + that `output_id` (unchanged if it already starts with `edit-`), so a staff edit can never take an id a node will generate (`o-...`); the ConfirmedResult's `final_output` has the stored id. `GET /patients/{patient_id}/confirmations` lists live decisions only; decisions on experiment graphs are left out. Admins can't decide (403 `forbidden`); the wrong clinical role gets 403 `wrong_reviewer`.

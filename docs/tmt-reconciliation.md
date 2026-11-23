@@ -107,7 +107,7 @@ calls for an order for a medicine the patient is taking.
 T3 uses the latest review in the current encounter. A subsequent full review refreshes T3 if
 orders already exist. The previous pending checkpoint leaves the live queue, while its graph
 and outputs remain available. An uncertain medicine appears as unchecked. A clear formulation
-match with the same documented route counts once in the pair screen. New evidence after the
+match with the same route and equivalent FEST mapping counts once in the pair screen. New evidence after the
 home review remains visible for confirmation. A possible omission requires an explicit
 expectation and a resolvable medication identity. Ingredient overlap raises a substitution
 question. The pharmacist records their decision in the refreshed report.

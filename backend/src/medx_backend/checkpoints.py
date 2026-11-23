@@ -87,17 +87,12 @@ def shown_outputs(graph: CaseGraph, node_id: str, outputs_by_node: dict[str, lis
 
 def _stale_pharmacy_review():
     """A pending live T3 review must cover the latest orders and home medication review."""
-    graph, item, job = models.Graph, models.DataItem, models.CompileJob
+    graph, job = models.Graph, models.CompileJob
     origin = aliased(models.CompileJob)
     origin_seq = select(origin.trigger_seq).where(origin.graph_id == graph.graph_id).correlate(graph).scalar_subquery()
     return (
         ~graph.experiment
         & (graph.reviewer_role == StaffRole.PHARMACIST)
-        & exists().where(
-            item.patient_id == graph.patient_id,
-            item.encounter_id.is_not_distinct_from(graph.encounter_id),
-            item.data_type == TypeName.HOME_MEDICATION_REVIEW,
-        )
         & exists().where(
             job.patient_id == graph.patient_id,
             job.encounter_id.is_not_distinct_from(graph.encounter_id),
@@ -108,6 +103,12 @@ def _stale_pharmacy_review():
             ),
         )
     )
+
+
+async def pharmacy_review_is_stale(session: AsyncSession, graph_id: str) -> bool:
+    return bool(await session.scalar(select(models.Graph.graph_id).where(
+        models.Graph.graph_id == graph_id, _stale_pharmacy_review(),
+    )))
 
 
 async def views(
@@ -247,9 +248,7 @@ async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: m
         raise ApiError(409, "this checkpoint was already decided; the first decision wins", "already_decided")
     if run.status != NodeStatus.WAITING_CONFIRMATION:
         raise ApiError(409, f"checkpoint is not waiting for a decision (node is {run.status})", "not_waiting")
-    if await session.scalar(select(models.Graph.graph_id).where(
-        models.Graph.graph_id == graph_id, _stale_pharmacy_review(),
-    )):
+    if await pharmacy_review_is_stale(session, graph_id):
         raise ApiError(409, "Use the newer pharmacy report for this encounter.", "stale_pharmacy_review")
 
     all_runs = (await session.scalars(select(models.NodeRunRow).where(models.NodeRunRow.graph_id == graph_id))).all()

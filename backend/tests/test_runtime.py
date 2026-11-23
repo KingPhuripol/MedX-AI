@@ -1042,3 +1042,26 @@ def test_home_review_refreshes_only_this_visit_and_retires_stale_checkpoint(clie
     meds = next(o for o in latest["outputs"] if o["output_type"] == "MedicationIssues")
     assert set(meds["cites"]) == {"home-order", "home-order-add", "home-second"}
     assert decide(client, pharmacist, latest["checkpoint_id"], latest["outputs"]).status_code == 201
+
+
+def test_replaced_order_retires_t3_and_suppresses_stale_waiting_event(client, db_rows):
+    doctor = login(client, "doctor-demo")
+    pharmacist = login(client, "pharmacist-demo")
+    pid = new_patient(client, doctor)
+    first = base(pid, "first-order", "MedicationList", list_kind="new_order", entries=[{"name": "amoxicillin"}])
+    original = post(client, doctor, first)
+    runtime = make_runtime(client, runner=default_registry(FakeModel()))
+    client.portal.call(runtime.drain)
+    [old] = waiting(client, pharmacist, pid)
+    assert old["graph_id"] == original
+
+    second = first | {"item_id": "second-order", "supersedes_item_id": first["item_id"]}
+    superseded = post(client, doctor, second)
+    newest = post(client, doctor, second | {"item_id": "latest-order", "supersedes_item_id": second["item_id"]})
+    assert decide(client, pharmacist, old["checkpoint_id"], old["outputs"]).json()["code"] == "stale_pharmacy_review"
+    client.portal.call(runtime.drain)
+    [current] = waiting(client, pharmacist, pid)
+    assert current["graph_id"] == newest
+    events = db_rows("SELECT graph_id FROM events WHERE patient_id = $1 AND type = 'checkpoint_waiting'", pid)
+    assert {event["graph_id"] for event in events} == {original, newest}
+    assert graph(client, pharmacist, superseded)["status"] == "waiting_confirmation"

@@ -61,12 +61,12 @@ from medx_contracts.outputs import Findings, FindingStatus, MedicationIssue, Med
 
 from ..ports import CallBudget, FailureKind, NodeFailure, NodeResult
 from .ddinter import DDInterIndex
-from .fest import FestIndex, screen_medications
+from .fest import FEST_ROUTES, FestIndex, screen_medications
 from .pharma_rules import ALLERGY_ALIASES, DICTIONARY_VERSION, DOSE_UNITS_TO_MG, DRUGS, Drug
 from .tmt import Catalogue, Identity, name_key
 
 PROVIDER_NAME = "rules:pharma"
-LOGIC_VERSION = "6"
+LOGIC_VERSION = "7"
 RULES_VERSION = f"logic-{LOGIC_VERSION}+{DICTIONARY_VERSION}"
 
 ISSUE_TYPE_UNCHECKED = MedicationIssueType.NOT_CHECKED
@@ -461,13 +461,19 @@ def _screen_tmt(orders: list[Line], compared: list[Line], allergies: list[tuple[
         _tmt_pair(a, b, issues, prior=True)
 
 
+def _route_key(route: str | None) -> str:
+    name = name_key(route or "")
+    return f"fest:{FEST_ROUTES[name]}" if name in FEST_ROUTES else name
+
+
 def _check_home_review(inputs: list, orders: list[Line], issues: _Issues, catalogue: Catalogue | None) -> None:
     def substances(line: Line) -> frozenset[str]:
         return frozenset(code for code, _ in line.tmt.substances) if line.tmt is not None else frozenset()
 
-    ordered = {substances(line) for line in orders}
-    unresolved_order = frozenset() in ordered
-    ordered.discard(frozenset())
+    ordered: dict[frozenset[str], set[str]] = {}
+    for order in orders:
+        ordered.setdefault(substances(order), set()).add(_route_key(order.entry.route))
+    unresolved_order = ordered.pop(frozenset(), None) is not None
     ordered_ingredients = frozenset().union(*ordered)
     order_sources = [item.item_id for item in inputs if isinstance(item, MedicationList)
                      and item.list_kind is MedicationListKind.NEW_ORDER]
@@ -494,7 +500,9 @@ def _check_home_review(inputs: list, orders: list[Line], issues: _Issues, catalo
                 issues.add(("home_use", line.ref), ISSUE_TYPE_UNCHECKED, "pharma.home_use_unsure", [line],
                            "Current use is uncertain. Verify whether this medicine overlaps the new orders.")
             ingredient_ids = substances(line)
-            if not decision.expected_order or ingredient_ids in ordered:
+            route = _route_key(line.entry.route)
+            order_routes = ordered.get(ingredient_ids, set())
+            if not decision.expected_order or (order_routes and (not route or route in order_routes or "" in order_routes)):
                 continue
             if not ingredient_ids or unresolved_order:
                 issues.add(("home_expected", line.ref), ISSUE_TYPE_UNCHECKED, "pharma.expected_order_not_checked", [line],
@@ -566,17 +574,22 @@ def rules_version(catalogue: Catalogue | None, fest: FestIndex | None = None,
     return f"logic-{LOGIC_VERSION}+{catalogue.release}:{key}"
 
 
-def _screening_rows(inputs: list, catalogue: Catalogue) -> tuple[list[FestScreeningRow], set[str]]:
+def _screening_rows(
+    inputs: list, catalogue: Catalogue, fest: FestIndex | None = None,
+) -> tuple[list[FestScreeningRow], set[str]]:
     orders = [
         FestScreeningRow(row_id=f"{item.item_id}:{i}", source_id=item.item_id, medication=entry)
         for item in inputs if isinstance(item, MedicationList) and item.list_kind is MedicationListKind.NEW_ORDER
         for i, entry in enumerate(item.entries)
     ]
-    def formulation(entry: MedicationEntry) -> tuple[str, str] | None:
+    def formulation(entry: MedicationEntry) -> tuple | None:
         selected = catalogue.selected(entry)
-        if selected and selected.gpu and selected.coverage == "complete":
-            return selected.gpu, name_key(entry.route or "")
-        return None
+        if selected is None or not selected.gpu or selected.coverage != "complete":
+            return None
+        mapped = fest.products.get(selected.tpu) if fest else None
+        mapping = (mapped.ddi_status, mapped.form, mapped.route, mapped.atcs, mapped.composition_status,
+                   frozenset(mapped.ingredients.items())) if mapped else None
+        return selected.gpu, _route_key(entry.route), mapping
 
     seen = {match for row in orders if (match := formulation(row.medication)) is not None}
     home = []
@@ -607,7 +620,7 @@ async def run_pharma(node: GraphNode, ctx: RunContext, inputs: list,
     issues, read = result
     screening = None
     if catalogue is not None:
-        rows, home_ids = _screening_rows(inputs, catalogue)
+        rows, home_ids = _screening_rows(inputs, catalogue, fest)
         screening = screen_medications(catalogue, rows, fest, ddinter, home_row_ids=home_ids)
     out = MedicationIssues(
         output_id=f"{ctx.id_prefix}-issues", graph_id=ctx.graph_id, node_id=ctx.node_id, produced_at=ctx.produced_at,
