@@ -31,9 +31,10 @@ from medx_contracts import (
 )
 from medx_contracts.api import Checkpoint, CheckpointStatus, DecisionRequest
 from medx_contracts.common import most_restrictive, stable_hash
-from sqlalchemy import select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from . import events, models, permissions, store
 from .errors import ApiError, not_found
@@ -84,6 +85,32 @@ def shown_outputs(graph: CaseGraph, node_id: str, outputs_by_node: dict[str, lis
     return list(shown.values())
 
 
+def _stale_pharmacy_review():
+    """A pending live T3 review must cover the latest orders and home medication review."""
+    graph, job = models.Graph, models.CompileJob
+    origin = aliased(models.CompileJob)
+    origin_seq = select(origin.trigger_seq).where(origin.graph_id == graph.graph_id).correlate(graph).scalar_subquery()
+    return (
+        ~graph.experiment
+        & (graph.reviewer_role == StaffRole.PHARMACIST)
+        & exists().where(
+            job.patient_id == graph.patient_id,
+            job.encounter_id.is_not_distinct_from(graph.encounter_id),
+            job.stage == "t3",
+            or_(
+                (job.cutoff > graph.assessment_time) & (origin_seq.is_(None) | (job.trigger_seq > origin_seq)),
+                (job.cutoff == graph.assessment_time) & (job.trigger_seq > origin_seq),
+            ),
+        )
+    )
+
+
+async def pharmacy_review_is_stale(session: AsyncSession, graph_id: str) -> bool:
+    return bool(await session.scalar(select(models.Graph.graph_id).where(
+        models.Graph.graph_id == graph_id, _stale_pharmacy_review(),
+    )))
+
+
 async def views(
     session: AsyncSession,
     *,
@@ -123,6 +150,7 @@ async def views(
         q = q.where(
             (models.NodeRunRow.status == NodeStatus.WAITING_CONFIRMATION) | models.CheckpointDecision.node_id.is_not(None)
         )
+    q = q.where(models.CheckpointDecision.node_id.is_not(None) | ~_stale_pharmacy_review())
     rows = (await session.execute(q.order_by(models.Graph.created_at, models.NodeRunRow.node_id))).all()
     if not rows:
         return []
@@ -220,6 +248,8 @@ async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: m
         raise ApiError(409, "this checkpoint was already decided; the first decision wins", "already_decided")
     if run.status != NodeStatus.WAITING_CONFIRMATION:
         raise ApiError(409, f"checkpoint is not waiting for a decision (node is {run.status})", "not_waiting")
+    if await pharmacy_review_is_stale(session, graph_id):
+        raise ApiError(409, "Use the newer pharmacy report for this encounter.", "stale_pharmacy_review")
 
     all_runs = (await session.scalars(select(models.NodeRunRow).where(models.NodeRunRow.graph_id == graph_id))).all()
     shown = {o.output_id: o for o in shown_outputs(graph, node_id, await store.graph_outputs(session, list(all_runs)))}

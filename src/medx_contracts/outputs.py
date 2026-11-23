@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, model_validator
 
 from .common import Contract, DataPolicy, MedicationEntry, Timestamp, TypeName, most_restrictive, require_discriminator
+from .medication_screening import FestScreeningReport
 
 
 class OutputBase(Contract):
@@ -119,26 +120,28 @@ class Alerts(OutputBase):
 
 
 class MedicationIssueType(StrEnum):
-    """In scope per proposal 3.2.4. Drug-drug interactions are out of scope (no licensed KB)."""
+    """Discrepancy types from the reconciliation rules. FEST results carry their own source and coverage."""
 
     DUPLICATE_THERAPY = "duplicate_therapy"
     DOSE_MISMATCH = "dose_mismatch"
     FREQUENCY_MISMATCH = "frequency_mismatch"
     OMISSION = "omission"
     ALLERGY_CONFLICT = "allergy_conflict"
+    NOT_CHECKED = "not_checked"
 
 
 class MedicationIssue(Contract):
     issue_type: MedicationIssueType
     rule_id: str
     drugs: list[MedicationEntry] = Field(min_length=1)
-    conflicting_sources: list[str] = Field(default_factory=list, description="item_ids of the lists that disagree.")
+    conflicting_sources: list[str] = Field(default_factory=list, description="Input item or Findings output IDs.")
     explanation: str | None = Field(default=None, description="Model-phrased explanation for the pharmacist.")
 
 
 class MedicationIssues(OutputBase):
     output_type: Literal[TypeName.MEDICATION_ISSUES] = TypeName.MEDICATION_ISSUES
     issues: list[MedicationIssue] = Field(default_factory=list)
+    fest_screening: FestScreeningReport | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 # ---------------------------------------------------------------- Reasoning

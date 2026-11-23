@@ -27,6 +27,7 @@ from .common import (
     TypeName,
     require_discriminator,
 )
+from .medication_screening import MAX_SCREEN_ROWS
 from .outputs import NodeOutput
 
 
@@ -225,6 +226,30 @@ class MRIVolume(_ImageItem):
 # ---------------------------------------------------------------- Medications
 
 
+class AllergyStatus(StrEnum):
+    PRESENT = "present"
+    CONFIRMED_NONE = "confirmed_none"
+    UNKNOWN = "unknown"
+
+
+class AllergyHistory(DataItemBase):
+    """Staff's full assessed medication allergy list. event_time dates a retrospective assessment."""
+
+    data_type: Literal[TypeName.ALLERGY_HISTORY] = TypeName.ALLERGY_HISTORY
+    status: AllergyStatus
+    allergens: list[str] = Field(default_factory=list, description="One recorded product or ingredient name per entry.")
+
+    @model_validator(mode="after")
+    def _check_history(self) -> AllergyHistory:
+        if self.source.kind is not SourceKind.STAFF_ENTRY:
+            raise ValueError("allergy history requires a staff_entry source")
+        if (self.status is AllergyStatus.PRESENT) != bool(self.allergens) or any(
+            not name.strip() for name in self.allergens
+        ):
+            raise ValueError("present history requires named allergens; confirmed_none and unknown take no allergens")
+        return self
+
+
 class MedicationListKind(StrEnum):
     PRIOR = "prior"
     """Home / pre-arrival medication list (e.g. MIMIC-IV-ED medrecon)."""
@@ -241,6 +266,51 @@ class MedicationList(DataItemBase):
     list_kind: MedicationListKind
     entries: list[MedicationEntry] = Field(default_factory=list)
     ordered_by: str | None = Field(default=None, description="Staff id, for new_order lists.")
+    supersedes_item_id: str | None = Field(
+        default=None, min_length=1, exclude_if=lambda value: value is None,
+        description="Earlier new-order list that this list replaces in the same patient encounter.",
+    )
+
+    @model_validator(mode="after")
+    def _check_supersession(self) -> MedicationList:
+        if self.supersedes_item_id is not None:
+            if self.list_kind is not MedicationListKind.NEW_ORDER:
+                raise ValueError("only a new-order list can replace an earlier order")
+            if self.supersedes_item_id == self.item_id:
+                raise ValueError("a medication list cannot replace itself")
+        return self
+
+
+class HomeMedicationUse(StrEnum):
+    TAKING = "taking"
+    ON_HOLD = "on_hold"
+    STOPPED = "stopped"
+    UNSURE = "unsure"
+
+
+class HomeMedicationDecision(Contract):
+    medication: MedicationEntry
+    current_use: HomeMedicationUse
+    expected_order: bool = Field(default=False, description="The documented plan for this encounter calls for an order.")
+
+    @model_validator(mode="after")
+    def _expected_order_is_current(self) -> HomeMedicationDecision:
+        if self.expected_order and self.current_use is not HomeMedicationUse.TAKING:
+            raise ValueError("expected_order is only for a home medicine confirmed as taking")
+        return self
+
+
+class HomeMedicationReview(DataItemBase):
+    """Staff's complete reviewed home-medication list for this encounter."""
+
+    data_type: Literal[TypeName.HOME_MEDICATION_REVIEW] = TypeName.HOME_MEDICATION_REVIEW
+    entries: list[HomeMedicationDecision] = Field(max_length=MAX_SCREEN_ROWS)
+
+    @model_validator(mode="after")
+    def _check_source(self) -> HomeMedicationReview:
+        if self.source.kind is not SourceKind.STAFF_ENTRY:
+            raise ValueError("home medication review requires a staff_entry source")
+        return self
 
 
 # ---------------------------------------------------------------- Confirmed results
@@ -324,12 +394,14 @@ class ConfirmedResult(DataItemBase):
 
 
 PatientDataItem = Annotated[
-    ClinicalText | Vitals | LabSeries | CXRImage | CTVolume | MRIVolume | MedicationList | ConfirmedResult,
+    ClinicalText | Vitals | LabSeries | CXRImage | CTVolume | MRIVolume
+    | MedicationList | AllergyHistory | HomeMedicationReview | ConfirmedResult,
     Field(discriminator="data_type"),
 ]
 
 NewDataItem = Annotated[
-    ClinicalText | Vitals | LabSeries | CXRImage | CTVolume | MRIVolume | MedicationList,
+    ClinicalText | Vitals | LabSeries | CXRImage | CTVolume | MRIVolume
+    | MedicationList | AllergyHistory | HomeMedicationReview,
     Field(discriminator="data_type"),
 ]
 """What clients may POST as new data. ConfirmedResult is only created through a checkpoint decision."""

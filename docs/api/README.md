@@ -1,6 +1,8 @@
 # MedX backend API guide
 
-For people who build the Clinical Dashboard and the Voice Agent. It describes the backend as it is on 18 Nov 2026: contract **v1.1.0**, `medx-backend` 0.1.0.
+For people who build the Clinical Dashboard and the Voice Agent. The current contract is
+**v1.5.0**. See [home medication review and screening](../tmt-reconciliation.md)
+for the catalogue and medication screening endpoints.
 
 - The contract is the source of truth for types: `src/medx_contracts/api.py` and the exported [`schemas/openapi.json`](../../schemas/openapi.json). Generate frontend types from it; don't copy them from here.
 - Who may call what is in one file: `backend/src/medx_backend/permissions.py`.
@@ -117,6 +119,7 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 404 | `compile_failed` | The graph id came from `ItemCreated` and its compile failed; `detail` gives the Compiler's reasons |
 | 409 | `id_conflict` | An `item_id` is already used by a different item, or an edited output's stored id (`edit-` + its `output_id`) already exists |
 | 409 | `already_decided` | Someone already decided this checkpoint; the first decision wins |
+| 409 | `stale_pharmacy_review` | Orders or a staff-reviewed home list changed. Open the newer pharmacy report. |
 | 409 | `not_waiting` | The checkpoint's node is not waiting for a decision |
 | 409 | `active_session_exists` | The patient already has an active voice session; `detail` names it |
 | 409 | `livekit_not_allowlisted` | The voice session is `local_only` and the LiveKit URLs (`MEDX_LIVEKIT_URL` and the server API URL) are not on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`: no session, dispatch or token |
@@ -142,6 +145,7 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 500 | `internal_error` | A bug. `detail` is only "internal server error"; report the `X-Request-ID` |
 | 422 | `regenerate_invalid` | Regenerate can't build the child graph: an unknown node, a removed node that isn't a Reader, or a Provider the profile doesn't approve for that slot or with other params. (An ablation may leave Red-flag with no input: it then raises its coverage Alert.) `detail` lists every reason |
 | 502 | `storage_error` | The file is recorded but object storage didn't return it |
+| 503 | `catalogue_unavailable` | The local TMT product catalogue could not be loaded |
 | 404, 405 | `null` | Unknown path or wrong method (framework errors have no code) |
 
 ### Request ids
@@ -167,6 +171,8 @@ Every response has an `X-Request-ID` header. Send your own (1–64 characters of
 
 The client sends these, because the types require them, but the server decides them:
 - `available_at` of live items (`staff_entry` and `voice_agent` sources) becomes the receipt time. Imported items keep their own.
+- A staff entry with an omitted or null `encounter_id` uses the patient's current encounter. An explicit encounter ID is preserved. Imported records keep their original encounter, including null.
+- To replace a new-order MedicationList, send the complete new list and its predecessor's item ID in `supersedes_item_id`. The predecessor must already exist in the same encounter and cannot have a later `available_at`. An invalid target returns 422 `invalid_order_target`. A second replacement of the same target returns 409 `order_already_replaced`.
 - `ordered_by` of a doctor's new-order MedicationList becomes the doctor's user id.
 - The author of an item is the caller (stored with the item, not in its JSON).
 - In a checkpoint decision: the ConfirmedResult's `item_id`, actor, role, times and `data_policy` (most restrictive of every output reviewed, rejections included). An edited output gets `produced_at` = now and the original's `data_policy`.
@@ -204,13 +210,13 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
 
 | Source | Who | Notes |
 |---|---|---|
-| `staff_entry` | `add_item:staff_entry`: all staff | A `MedicationList` with `list_kind: new_order` also needs `enter_new_order`: doctor only |
+| `staff_entry` | `add_item:staff_entry`: all staff | New-order `MedicationList` needs `enter_new_order` (doctor). Clinical staff can record an `AllergyHistory` or `HomeMedicationReview`. |
 | `voice_agent` | nobody here | 422 `use_voice_finalize`; the Voice Agent saves its `ClinicalText` with `POST /internal/voice/sessions/{session_id}/finalize` (`add_item:voice_agent`, scope `items:voice`) |
 | `human_checkpoint` | nobody | 422 `bad_source`; ConfirmedResults come only from a decision |
 | `mimic_*`, `ct_rate`, `brats`, `hospital`, `synthetic` | `add_item:import`: admin | Keep their own `available_at` |
 
 - Checks run in this order: path and body patient match (422 `wrong_patient`), permission (403), patient exists (404), repost (201 or 409), file reference (422 `unknown_file`).
-- A new item writes an `item_added` event. If it starts a stage (intake text or vitals: T1; a lab or image: T2; a doctor's new order: T3), a compile job is saved in the same transaction, and the runtime compiles and runs the graph in the background. `graph_id` in the response is the id that graph will get: watch for its `graph_compiled` event. It is `null` when the item starts nothing (notes, earlier medication lists, ConfirmedResults). A repost returns the same `graph_id`.
+- Each new item writes an `item_added` event. Intake text and vitals start T1, lab and image items start T2, and a new doctor order starts T3. A staff-reviewed home list also refreshes T3 when there are orders for that encounter. The compile job is saved with the item, and the runtime runs the graph in the background. Watch for its `graph_compiled` event using the returned `graph_id`. The id is `null` when the item starts no graph. A repost returns the same id.
 - The graph's Snapshot is cut at the item's `available_at`: anything posted later is never in it, even an import with an earlier `available_at`.
 - The contract checks the item itself: `data_policy` must be explicit for staff entries, MIMIC and hospital items are always `local_only`, and so on (see the root README, "Rules the types enforce").
 
@@ -278,6 +284,7 @@ curl -s $B/graphs/g-demo-t1/snapshot -H "$A" | jq '.items | length'
 | `GET /patients/{patient_id}/confirmations` | `read_patient` | → `list[ConfirmedResult]` by `available_at` | 200, 404 |
 
 - `status` is `waiting` (default) or `decided`. Without `patient_id` you get every patient's checkpoints.
+- A newer T3 job for the encounter retires its older pending pharmacist checkpoints. Decided reviews remain in the timeline.
 - A checkpoint id is `{graph_id}:{node_id}`, e.g. `g-demo-t1:nurse_check`.
 - A checkpoint's `outputs` are every output that reaches it along an edge, Red-flag `Alerts` included. `alerts` repeats the alerts on their own.
 - **Decision rules (C1):** exactly one review per output shown (422 `reviews_mismatch`). `confirm` and `reject` have no `edited_output`. `edit` sends a copy with a new `output_id`, the same `output_type` and the same `graph_id` and `node_id` (422 `bad_edit`; 409 `id_conflict` if the id exists). The server stores the edit as `edit-` + that `output_id` (unchanged if it already starts with `edit-`), so a staff edit can never take an id a node will generate (`o-...`); the ConfirmedResult's `final_output` has the stored id. `GET /patients/{patient_id}/confirmations` lists live decisions only; decisions on experiment graphs are left out. Admins can't decide (403 `forbidden`); the wrong clinical role gets 403 `wrong_reviewer`.
@@ -469,7 +476,8 @@ curl -s "$B/internal/audit?patient_id=p-demo-001&limit=5" -H "Authorization: Bea
 
 | What | State | Task (owner) |
 |---|---|---|
-| Image Readers and the Pharma Agent | Their nodes compile but run as `unsupported` (no handlers yet in `medx_graph`). A T3 checkpoint opens with the Alerts only | S1-R74 follow-up (Nui, Wan) |
+| Own-model image Readers | The CXR specialist can return Findings. The model's native image path and the CT/MRI Reader are unsupported | S1-R74 follow-up (Nui, Wan) |
+| Pharma Agent evaluation | The T3 checkpoint receives [TMT reconciliation findings](../tmt-reconciliation.md). Pharmacist validation is pending | S1-R38 |
 | Replay | No endpoint. `GET /graphs/{graph_id}/snapshot` already returns what a Replay needs as input | S1-R68 (Nui), S2-R45 |
 | Voice Agent worker | The backend side exists, dispatch included. The worker (`voice/`) is being moved to the internal endpoints; neither has run against a live LiveKit server yet | S1-R33 (Wan, Nano) |
 | Pagination | List endpoints return everything; see [mapping.md](mapping.md#lists-that-will-need-pagination) | contract change, later |

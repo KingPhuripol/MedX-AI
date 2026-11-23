@@ -342,6 +342,113 @@
       "title": "CodeSystem",
       "type": "string"
     },
+    "DDInterInteraction": {
+      "additionalProperties": false,
+      "properties": {
+        "drug_ids": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Drug Ids",
+          "type": "array"
+        },
+        "drug_names": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Drug Names",
+          "type": "array"
+        },
+        "severity": {
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "drug_ids",
+        "drug_names",
+        "severity"
+      ],
+      "title": "DDInterInteraction",
+      "type": "object"
+    },
+    "DDInterPair": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "const": "DDInter 2.0 public CSV",
+          "default": "DDInter 2.0 public CSV",
+          "title": "Source",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "potential",
+            "lookup_complete",
+            "partial",
+            "unassessed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "interactions": {
+          "items": {
+            "$ref": "#/$defs/DDInterInteraction"
+          },
+          "title": "Interactions",
+          "type": "array"
+        },
+        "unmapped_substances": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Unmapped Substances",
+          "type": "array"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        }
+      },
+      "required": [
+        "status",
+        "interactions",
+        "unmapped_substances",
+        "reasons"
+      ],
+      "title": "DDInterPair",
+      "type": "object"
+    },
     "DataPolicy": {
       "description": "Where data may be sent. Enforced by the Model Gateway (Sem1 R72).\n\nMIMIC data (PhysioNet DUA) and partner-hospital data never leave team machines,\nnot even to enterprise / zero-retention endpoints.",
       "enum": [
@@ -421,6 +528,392 @@
         "rationale"
       ],
       "title": "DepartmentSuggestion",
+      "type": "object"
+    },
+    "FestClassificationSupport": {
+      "additionalProperties": false,
+      "properties": {
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        },
+        "matches": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Matches",
+          "type": "array"
+        }
+      },
+      "required": [
+        "total",
+        "matches"
+      ],
+      "title": "FestClassificationSupport",
+      "type": "object"
+    },
+    "FestIngredientMatch": {
+      "additionalProperties": false,
+      "properties": {
+        "route": {
+          "const": "oral",
+          "default": "oral",
+          "title": "Route",
+          "type": "string"
+        },
+        "mapping_version": {
+          "title": "Mapping Version",
+          "type": "string"
+        },
+        "references": {
+          "items": {
+            "$ref": "#/$defs/ScreeningReference"
+          },
+          "title": "References",
+          "type": "array"
+        },
+        "summary_en": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Summary En"
+        },
+        "summary_th": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Summary Th"
+        },
+        "classification_support": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FestClassificationSupport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "mapping_version",
+        "references"
+      ],
+      "title": "FestIngredientMatch",
+      "type": "object"
+    },
+    "FestInteraction": {
+      "additionalProperties": false,
+      "properties": {
+        "rule_id": {
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "relevance": {
+          "title": "Relevance",
+          "type": "string"
+        },
+        "consequence": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Consequence"
+        },
+        "condition": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Condition"
+        },
+        "mechanism": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Mechanism"
+        },
+        "source_basis": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Source Basis"
+        },
+        "updated": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Updated"
+        },
+        "references": {
+          "items": {
+            "$ref": "#/$defs/ScreeningReference"
+          },
+          "title": "References",
+          "type": "array"
+        },
+        "matched_atcs": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "title": "Matched Atcs",
+          "type": "array"
+        },
+        "ingredient_route_match": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FestIngredientMatch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "rule_id",
+        "relevance",
+        "consequence",
+        "condition",
+        "mechanism",
+        "source_basis",
+        "updated",
+        "references",
+        "matched_atcs"
+      ],
+      "title": "FestInteraction",
+      "type": "object"
+    },
+    "FestScreeningReport": {
+      "additionalProperties": false,
+      "properties": {
+        "ddinter_release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ddinter Release"
+        },
+        "ddinter_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ddinter Sha256"
+        },
+        "tmt_release": {
+          "title": "Tmt Release",
+          "type": "string"
+        },
+        "fest_release": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Fest Release"
+        },
+        "fest_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Fest Sha256"
+        },
+        "mapping_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Mapping Version"
+        },
+        "mapping_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Mapping Sha256"
+        },
+        "ingredient_mapping_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Ingredient Mapping Version"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/FestScreeningRow"
+          },
+          "title": "Rows",
+          "type": "array"
+        },
+        "pairs": {
+          "items": {
+            "$ref": "#/$defs/ScreenedMedicationPair"
+          },
+          "title": "Pairs",
+          "type": "array"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unavailable Reason"
+        }
+      },
+      "required": [
+        "tmt_release",
+        "fest_release",
+        "fest_sha256",
+        "mapping_version",
+        "mapping_sha256",
+        "ingredient_mapping_version",
+        "rows",
+        "pairs"
+      ],
+      "title": "FestScreeningReport",
+      "type": "object"
+    },
+    "FestScreeningRow": {
+      "additionalProperties": false,
+      "properties": {
+        "row_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Row Id",
+          "type": "string"
+        },
+        "medication": {
+          "$ref": "#/$defs/MedicationEntry"
+        },
+        "source_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Id"
+        }
+      },
+      "required": [
+        "row_id",
+        "medication"
+      ],
+      "title": "FestScreeningRow",
       "type": "object"
     },
     "Finding": {
@@ -712,7 +1205,7 @@
             }
           ],
           "default": null,
-          "description": "Normalised code, filled by the Pharma Agent normaliser.",
+          "description": "Selected product or source-system code.",
           "title": "Code"
         },
         "code_system": {
@@ -791,6 +1284,46 @@
           ],
           "default": null,
           "title": "Raw Text"
+        },
+        "tmt_release": {
+          "anyOf": [
+            {
+              "pattern": "^TMTRF[0-9]{8}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tmt Release"
+        },
+        "label_strength": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Strength printed on the product label, separate from the patient's dose.",
+          "title": "Label Strength"
+        },
+        "dosage_form": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dosage Form"
         }
       },
       "required": [
@@ -818,7 +1351,7 @@
           "type": "array"
         },
         "conflicting_sources": {
-          "description": "item_ids of the lists that disagree.",
+          "description": "Input item or Findings output IDs.",
           "items": {
             "type": "string"
           },
@@ -848,13 +1381,14 @@
       "type": "object"
     },
     "MedicationIssueType": {
-      "description": "In scope per proposal 3.2.4. Drug-drug interactions are out of scope (no licensed KB).",
+      "description": "Discrepancy types from the reconciliation rules. FEST results carry their own source and coverage.",
       "enum": [
         "duplicate_therapy",
         "dose_mismatch",
         "frequency_mismatch",
         "omission",
-        "allergy_conflict"
+        "allergy_conflict",
+        "not_checked"
       ],
       "title": "MedicationIssueType",
       "type": "string"
@@ -906,6 +1440,17 @@
           },
           "title": "Issues",
           "type": "array"
+        },
+        "fest_screening": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FestScreeningReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -919,6 +1464,140 @@
       "title": "MedicationIssues",
       "type": "object"
     },
+    "ScreenedMedicationPair": {
+      "additionalProperties": false,
+      "properties": {
+        "fest_status": {
+          "anyOf": [
+            {
+              "enum": [
+                "potential",
+                "lookup_complete",
+                "partial",
+                "unassessed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "FEST coverage when a DDInter index is also configured.",
+          "title": "Fest Status"
+        },
+        "ddinter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DDInterPair"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "row_ids": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Row Ids",
+          "type": "array"
+        },
+        "status": {
+          "description": "Coverage across the configured interaction sources.",
+          "enum": [
+            "potential",
+            "lookup_complete",
+            "partial",
+            "unassessed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "interactions": {
+          "items": {
+            "$ref": "#/$defs/FestInteraction"
+          },
+          "title": "Interactions",
+          "type": "array"
+        },
+        "shared_substances": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Shared TMT SUBS codes and names.",
+          "title": "Shared Substances",
+          "type": "object"
+        },
+        "duplicate_status": {
+          "enum": [
+            "potential",
+            "lookup_complete",
+            "unassessed"
+          ],
+          "title": "Duplicate Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "row_ids",
+        "status",
+        "reasons",
+        "interactions",
+        "shared_substances",
+        "duplicate_status"
+      ],
+      "title": "ScreenedMedicationPair",
+      "type": "object"
+    },
+    "ScreeningReference": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Title"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Url"
+        }
+      },
+      "required": [
+        "title",
+        "url"
+      ],
+      "title": "ScreeningReference",
+      "type": "object"
+    },
     "TypeName": {
       "description": "Every type that can flow along a Case Graph edge (Table 3.1).",
       "enum": [
@@ -928,7 +1607,9 @@
         "CXRImage",
         "CTVolume",
         "MRIVolume",
+        "AllergyHistory",
         "MedicationList",
+        "HomeMedicationReview",
         "ConfirmedResult",
         "Findings",
         "ImageTokens",

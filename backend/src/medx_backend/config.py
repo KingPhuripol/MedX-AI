@@ -1,6 +1,7 @@
 """Settings, read from environment variables prefixed with MEDX_ (see .env.example at the repo root)."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, model_validator
@@ -44,6 +45,11 @@ class Settings(BaseSettings):
     s3_connect_timeout: float = Field(default=3.0, gt=0)
     s3_read_timeout: float = Field(default=30.0, gt=0, description="Seconds to wait on one socket read.")
     s3_max_attempts: int = Field(default=3, ge=1, description="Tries per S3 call, the first one included.")
+
+    # The optional local TMT catalogue is loaded once when the Case Graph runtime starts.
+    tmt_catalogue_path: Path | None = None
+    fest_data_dir: Path | None = None
+    ddinter_index_path: Path | None = None
 
     jwt_secret: str = DEV_JWT_SECRET
     jwt_ttl_minutes: int = 12 * 60

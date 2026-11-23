@@ -14,6 +14,7 @@ from pydantic import ConfigDict, Field, model_validator
 from .common import CONTRACT_VERSION, Contract, FileRef, StaffRole, Timestamp
 from .data import ConfirmedResult, Decision, NewDataItem, PatientDataItem
 from .graph import CaseGraph, GraphReason, GraphStatus, NodeRun, ProviderRef
+from .medication_screening import FestScreeningReport, MedicationScreeningRequest, TMTProductMatches
 from .outputs import Alert, NodeOutput
 from .snapshot import Snapshot
 
@@ -309,6 +310,20 @@ def build_app():
 
     @app.get("/me", response_model=User, tags=["auth"], responses=errors)
     def me():
+        todo()
+
+    @app.get("/medications/catalogue", response_model=TMTProductMatches, tags=["medications"],
+             responses={**errors, 503: {"model": Problem}})
+    def search_medications(
+        q: str = Query(min_length=1, max_length=120),
+        strength: str | None = Query(default=None, max_length=120),
+        form: str | None = Query(default=None, max_length=120),
+    ):
+        todo()
+
+    @app.post("/medications/screen", response_model=FestScreeningReport, tags=["medications"],
+              responses={**errors, 503: {"model": Problem}})
+    def screen_medications(body: MedicationScreeningRequest):
         todo()
 
     @app.get("/queue", response_model=list[QueueEntry], tags=["patients"], responses=errors)

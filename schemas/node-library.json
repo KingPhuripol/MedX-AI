@@ -90,7 +90,10 @@
     "kind": "pharma_agent",
     "description": "Compares new orders with prior and reported medications. Added when new orders exist.",
     "accepts": [
+      "AllergyHistory",
+      "ClinicalText",
       "Findings",
+      "HomeMedicationReview",
       "MedicationList"
     ],
     "produces": [

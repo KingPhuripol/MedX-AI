@@ -29,7 +29,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from medx_contracts import NodeStatus, Snapshot
+from medx_contracts import HomeMedicationReview, MedicationListKind, NodeStatus, Snapshot, TypeName
 from medx_contracts.graph import CaseGraph, GraphStatus
 from medx_graph import CompileError, GraphIdentity, ProviderProfile, Stage, compile_graph, select_stage
 from sqlalchemy import exists, func, or_, select, text, update
@@ -57,12 +57,27 @@ def new_graph_id() -> str:
     return f"g-{uuid4().hex}"
 
 
-def enqueue(session: AsyncSession, item: Any, *, seq: int, created_at: datetime) -> models.CompileJob | None:
+async def home_review_stage(session: AsyncSession, review: HomeMedicationReview) -> Stage | None:
+    """Refresh pharmacy review once this encounter has orders."""
+    orders = models.DataItem
+    has_orders = await session.scalar(select(exists().where(
+        orders.patient_id == review.patient_id,
+        orders.encounter_id.is_not_distinct_from(review.encounter_id),
+        orders.available_at <= review.available_at,
+        orders.data_type == TypeName.MEDICATION_LIST,
+        orders.payload["list_kind"].astext == MedicationListKind.NEW_ORDER,
+    )))
+    return Stage.T3 if has_orders else None
+
+
+def enqueue(
+    session: AsyncSession, item: Any, *, seq: int, created_at: datetime, stage: Stage | None = None,
+) -> models.CompileJob | None:
     """Add the compile job a newly saved item starts, if any, to the item's transaction. The caller commits.
 
     `seq` and `created_at` are the item row's; the caller holds the patient's lock (store.add_item_row).
     """
-    stage = select_stage(item)
+    stage = stage or select_stage(item)
     if stage is None:
         return None
     job = models.CompileJob(
@@ -192,10 +207,14 @@ async def compile_next(sessionmaker: async_sessionmaker[AsyncSession], profile: 
             )
             snapshot = await build_snapshot(session, job.patient_id, job.encounter_id, job.cutoff, job.trigger_seq)
             stage = Stage(job.stage)
+            home_review_trigger = any(
+                isinstance(item, HomeMedicationReview) and item.item_id == job.trigger_item_id
+                for item in snapshot.items
+            )
             try:
                 graph = compile_graph(
                     snapshot, stage, profile, GraphIdentity(graph_id=job.graph_id, created_at=store.now()),
-                    order_item_ids=[job.trigger_item_id] if stage is Stage.T3 else None,
+                    order_item_ids=[job.trigger_item_id] if stage is Stage.T3 and not home_review_trigger else None,
                 )
             except CompileError as e:
                 # A visible failure, not a silent skip: the job keeps the problems and the audit log records it.

@@ -9,6 +9,7 @@ import asyncio
 import threading
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import boto3
@@ -36,6 +37,7 @@ from medx_graph import (
     LeaseLost,
     ModelResult,
     NodeFailure,
+    default_registry,
     demo_profile,
     output_id_prefix,
     t1_registry,
@@ -951,3 +953,115 @@ def test_stop_gives_up_after_its_deadline(client, monkeypatch):
 
     assert client.portal.call(go) < 1.5
     assert any("giving up" in w for w in warnings)
+
+
+def test_order_replacement_validates_target_and_preserves_graph_history(client):
+    doctor = login(client, "doctor-demo")
+    admin = login(client, "admin-demo")
+    pid = new_patient(client, doctor)
+    foreign = new_patient(client, doctor)
+
+    def order(item_id, **fields):
+        return base(pid, item_id, "MedicationList", list_kind="new_order", entries=[{"name": "Synthetic A"}]) | fields
+
+    def replace(item_id, target, **fields):
+        return order(item_id, supersedes_item_id=target, **fields)
+
+    def rejected(body, code, status, headers=doctor):
+        reply = client.post(f"/patients/{pid}/items", headers=headers, json=body)
+        assert (reply.status_code, reply.json()["code"]) == (status, code)
+
+    before = post(client, doctor, order("initial"))
+    post(client, doctor, order("unrelated"))
+    next_order = replace("revised", "initial")
+    del next_order["encounter_id"]
+    revised = post(client, doctor, next_order)
+    assert post(client, doctor, next_order) == revised
+    final = post(client, doctor, replace("latest", "revised"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(client.post, f"/patients/{pid}/items", headers=doctor,
+                               json=replace(key, "latest")) for key in ("race-a", "race-b")]
+        assert sorted(f.result().status_code for f in futures) == [201, 409]
+    rejected(replace("stale", "initial"), "order_already_replaced", 409)
+    post(client, doctor, order("foreign", patient_id=foreign))
+    rejected(replace("cross-patient", "foreign"), "invalid_order_target", 422)
+    post(client, doctor, order("old", encounter_id="previous"))
+    rejected(replace("cross-visit", "old"), "invalid_order_target", 422)
+    post(client, doctor, intake(pid, "text"))
+    rejected(replace("wrong-type", "text"), "invalid_order_target", 422)
+    rejected(replace("missing", "absent"), "invalid_order_target", 422)
+    rejected(replace("backdated", "latest", source={"kind": "synthetic"}), "invalid_order_target", 422, admin)
+
+    client.portal.call(make_runtime(client).drain)
+    for gid, expected in [(before, ["initial"]), (revised, ["unrelated", "revised"]), (final, ["unrelated", "latest"])]:
+        node = next(n for n in graph(client, doctor, gid)["graph"]["nodes"] if n["node_id"] == "pharma")
+        assert node["input_item_ids"] == expected
+
+
+def test_home_review_refreshes_only_this_visit_and_retires_stale_checkpoint(client, monkeypatch):
+    doctor = login(client, "doctor-demo")
+    pharmacist = login(client, "pharmacist-demo")
+    admin = login(client, "admin-demo")
+    pid = new_patient(client, doctor)
+    review = base(pid, "home-first", "HomeMedicationReview", entries=[])
+    assert client.post(f"/patients/{pid}/items", json=review, headers=admin).status_code == 403
+    assert post(client, pharmacist, review) is None
+    original = post(client, doctor, base(
+        pid, "home-order", "MedicationList", list_kind="new_order", entries=[{"name": "amoxicillin"}],
+    ))
+    runtime = make_runtime(client, runner=default_registry(FakeModel()))
+    client.portal.call(runtime.drain)
+    [old] = waiting(client, pharmacist, pid)
+    assert old["graph_id"] == original
+    assert post(client, pharmacist, review | {"item_id": "historic-review", "encounter_id": "historic"}) is None
+    assert waiting(client, pharmacist, pid) == [old]
+
+    updated = review | {"item_id": "home-second", "entries": [
+        {"medication": {"name": "historical medicine"}, "current_use": "unsure"},
+    ]}
+    original_cutoff = datetime.fromisoformat(graph(client, doctor, original)["graph"]["assessment_time"])
+    with monkeypatch.context() as clock:
+        clock.setattr(store, "now", lambda: original_cutoff)
+        refreshed = post(client, pharmacist, updated)
+    assert refreshed and post(client, pharmacist, updated) == refreshed
+    assert waiting(client, pharmacist, pid) == []
+    rejected = decide(client, pharmacist, old["checkpoint_id"], old["outputs"])
+    assert (rejected.status_code, rejected.json()["code"]) == (409, "stale_pharmacy_review")
+    client.portal.call(runtime.drain)
+    [current] = waiting(client, pharmacist, pid)
+    assert current["graph_id"] == refreshed
+    result = next(o for o in current["outputs"] if o["output_type"] == "MedicationIssues")
+    assert set(result["cites"]) == {"home-order", "home-second"}
+    assert "pharma.home_use_unsure" in {issue["rule_id"] for issue in result["issues"]}
+    additional = post(client, doctor, base(
+        pid, "home-order-add", "MedicationList", list_kind="new_order", entries=[{"name": "simvastatin"}],
+    ))
+    client.portal.call(runtime.drain)
+    [latest] = waiting(client, pharmacist, pid)
+    assert latest["graph_id"] == additional
+    meds = next(o for o in latest["outputs"] if o["output_type"] == "MedicationIssues")
+    assert set(meds["cites"]) == {"home-order", "home-order-add", "home-second"}
+    assert decide(client, pharmacist, latest["checkpoint_id"], latest["outputs"]).status_code == 201
+
+
+def test_replaced_order_retires_t3_and_suppresses_stale_waiting_event(client, db_rows):
+    doctor = login(client, "doctor-demo")
+    pharmacist = login(client, "pharmacist-demo")
+    pid = new_patient(client, doctor)
+    first = base(pid, "first-order", "MedicationList", list_kind="new_order", entries=[{"name": "amoxicillin"}])
+    original = post(client, doctor, first)
+    runtime = make_runtime(client, runner=default_registry(FakeModel()))
+    client.portal.call(runtime.drain)
+    [old] = waiting(client, pharmacist, pid)
+    assert old["graph_id"] == original
+
+    second = first | {"item_id": "second-order", "supersedes_item_id": first["item_id"]}
+    superseded = post(client, doctor, second)
+    newest = post(client, doctor, second | {"item_id": "latest-order", "supersedes_item_id": second["item_id"]})
+    assert decide(client, pharmacist, old["checkpoint_id"], old["outputs"]).json()["code"] == "stale_pharmacy_review"
+    client.portal.call(runtime.drain)
+    [current] = waiting(client, pharmacist, pid)
+    assert current["graph_id"] == newest
+    events = db_rows("SELECT graph_id FROM events WHERE patient_id = $1 AND type = 'checkpoint_waiting'", pid)
+    assert {event["graph_id"] for event in events} == {original, newest}
+    assert graph(client, pharmacist, superseded)["status"] == "waiting_confirmation"

@@ -17,16 +17,20 @@ registration with task None covers every task. A node with no handler fails as `
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from functools import partial
 
 from medx_contracts.graph import GraphNode
 from medx_contracts.model_io import RunContext
 from medx_contracts.nodes import NodeKind, ProviderKind, ReasoningTask
 
 from ..ports import CallBudget, FailureKind, ModelPort, NodeFailure, NodeResult
+from .ddinter import DDInterIndex
+from .fest import FestIndex
 from .image import CXRReaderHandler, ct_mri_unsupported, own_image_unsupported
 from .model import ModelHandler
 from .pharma import run_pharma
 from .red_flag import run_red_flag
+from .tmt import Catalogue
 from .vitals import run_vitals_labs
 
 Handler = Callable[[GraphNode, RunContext, list, CallBudget], Awaitable[NodeResult | NodeFailure]]
@@ -77,7 +81,9 @@ def t2_registry(model: ModelPort) -> HandlerRegistry:
     return reg
 
 
-def default_registry(model: ModelPort) -> HandlerRegistry:
+def default_registry(model: ModelPort, *, catalogue: Catalogue | None = None,
+                     fest: FestIndex | None = None, ddinter: DDInterIndex | None = None) -> HandlerRegistry:
     reg = t2_registry(model)
-    reg.register(NodeKind.PHARMA_AGENT, ProviderKind.RULES, run_pharma)
+    handler = partial(run_pharma, catalogue=catalogue, fest=fest, ddinter=ddinter)
+    reg.register(NodeKind.PHARMA_AGENT, ProviderKind.RULES, handler)
     return reg

@@ -11,11 +11,16 @@ from .common import (
     TypeName,
 )
 from .data import (
+    AllergyHistory,
+    AllergyStatus,
     ClinicalText,
     ConfirmedResult,
     CTVolume,
     CXRImage,
     Decision,
+    HomeMedicationDecision,
+    HomeMedicationReview,
+    HomeMedicationUse,
     IntakeFields,
     LabResult,
     LabSeries,

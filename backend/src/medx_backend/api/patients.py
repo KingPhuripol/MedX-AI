@@ -5,13 +5,24 @@ import hashlib
 import logging
 from collections import defaultdict
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, File, Path, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
-from medx_contracts import FileRef, MedicationListKind, NewDataItem, PatientDataItem, SourceKind, StaffRole, TypeName
+from medx_contracts import (
+    FileRef,
+    HomeMedicationReview,
+    MedicationList,
+    MedicationListKind,
+    NewDataItem,
+    PatientDataItem,
+    SourceKind,
+    StaffRole,
+    TypeName,
+)
 from medx_contracts.api import CheckpointStatus, ItemCreated, Patient, PatientCreate, QueueEntry, Stage
 from medx_contracts.common import DataPolicy, Timestamp, stable_hash
 from medx_contracts.graph import GraphStatus
@@ -155,6 +166,29 @@ async def _check_file(session: AsyncSession, item: Any) -> None:
         )
 
 
+async def _check_supersession(session: AsyncSession, item: MedicationList) -> None:
+    """Validate the predecessor while the writer holds this patient's lock."""
+    target = await session.get(models.DataItem, item.supersedes_item_id)
+    if (
+        target is None
+        or target.patient_id != item.patient_id
+        or target.encounter_id != item.encounter_id
+        or target.data_type != TypeName.MEDICATION_LIST
+        or target.payload.get("list_kind") != MedicationListKind.NEW_ORDER
+        or target.available_at > item.available_at
+    ):
+        raise ApiError(422, "the replaced item must be an earlier new order in this encounter", "invalid_order_target")
+    d = models.DataItem
+    replacement = await session.scalar(
+        select(d.item_id).where(
+            d.patient_id == item.patient_id, d.encounter_id == item.encounter_id,
+            d.data_type == TypeName.MEDICATION_LIST, d.payload["supersedes_item_id"].astext == target.item_id,
+        ).limit(1)
+    )
+    if replacement is not None:
+        raise ApiError(409, "this order list has already been replaced", "order_already_replaced")
+
+
 @router.post(
     "/patients/{patient_id}/items",
     response_model=ItemCreated,
@@ -186,19 +220,32 @@ async def add_item(
         # One path only, so a saved intake can't be left on a failed session (api/voice.py).
         raise ApiError(422, "voice_agent items are saved with POST /internal/voice/sessions/{id}/finalize",
                        "use_voice_finalize")
-    await store.get_patient(session, patient_id)
+    patient = await store.get_patient(session, patient_id)
     request_hash = stable_hash(body)
 
+    # Serialize replacement checks and re-posts with other writes to this patient.
+    await store.lock_patient(session, patient_id)
     existing = await session.get(models.DataItem, body.item_id)
     if existing is not None:
         return await _repost(session, existing, request_hash)
 
     # The patient's write lock before the time stamp, so seq order, available_at order and commit order agree.
-    await store.lock_patient(session, patient_id)
     now = store.now()
+    if isinstance(body, HomeMedicationReview):
+        visit = body.encounter_id if body.encounter_id is not None else patient.encounter_id
+        records = models.DataItem
+        previous = await session.scalar(select(func.max(records.available_at)).where(
+            records.patient_id == patient_id,
+            records.encounter_id.is_not_distinct_from(visit),
+            records.data_type == TypeName.HOME_MEDICATION_REVIEW,
+        ))
+        if previous is not None and previous >= now:
+            now = previous + timedelta(microseconds=1)
     item = body
     if body.source.kind in LIVE_SOURCES:
         update: dict[str, Any] = {"available_at": now.isoformat()}
+        if body.source.kind is SourceKind.STAFF_ENTRY and body.encounter_id is None:
+            update["encounter_id"] = patient.encounter_id
         if (
             body.source.kind is SourceKind.STAFF_ENTRY
             and body.data_type == TypeName.MEDICATION_LIST
@@ -207,6 +254,8 @@ async def add_item(
             update["ordered_by"] = actor.user_id  # check_item allows new orders only from a doctor
         # Re-validate after the server sets its fields, so every contract rule still holds.
         item = store.ITEM.validate_python(store.ITEM.dump_python(body, mode="json") | update)
+    if isinstance(item, MedicationList) and item.supersedes_item_id is not None:
+        await _check_supersession(session, item)
     await _check_file(session, item)
 
     service = actor if isinstance(actor, models.ServiceAccount) else None
@@ -221,7 +270,8 @@ async def add_item(
     )
     try:
         await session.flush()  # the item first: a duplicate id fails here, and the job points to it
-        job = jobs.enqueue(session, item, seq=row.seq, created_at=now)  # same transaction: it can't be lost
+        stage = await jobs.home_review_stage(session, item) if isinstance(item, HomeMedicationReview) else None
+        job = jobs.enqueue(session, item, seq=row.seq, created_at=now, stage=stage)
         await events.item_added(session, item)
         await session.commit()
     except IntegrityError as e:

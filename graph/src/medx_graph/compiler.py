@@ -22,7 +22,15 @@ from enum import StrEnum
 
 from medx_contracts.api import RegenerateRequest
 from medx_contracts.common import Contract, StaffRole, TypeName
-from medx_contracts.data import ClinicalText, MedicationList, MedicationListKind, TextKind
+from medx_contracts.data import (
+    AllergyHistory,
+    AllergyStatus,
+    ClinicalText,
+    HomeMedicationReview,
+    MedicationList,
+    MedicationListKind,
+    TextKind,
+)
 from medx_contracts.graph import CaseGraph, Edge, GraphNode, GraphReason, ProviderRef, check_graph
 from medx_contracts.nodes import NODE_LIBRARY, NodeKind, ProviderKind, ReasoningTask, produces
 from medx_contracts.snapshot import Snapshot
@@ -200,8 +208,10 @@ def compile_graph(
     - intake text, vitals, labs and images come from the Snapshot's encounter only, so
       an earlier visit's labs are not read as current evidence;
     - T2 Reader: Text also reads this encounter's ConfirmedResults (the T1 decision);
-    - T3 reads the triggering order list (`order_item_ids`; default: every new-order list of
-      this encounter), all prior medication lists and this encounter's patient-reported lists.
+    - T3 reads every active new-order list in this encounter and its latest HomeMedicationReview.
+      Later medication lists and intake text remain evidence for review. Before staff review,
+      it uses prior lists and this encounter's patient-reported lists.
+      A replacement only takes effect in a Snapshot containing it.
 
     A Snapshot without an encounter (`encounter_id` None) reads only items that have no encounter
     either, so it never pulls in another visit's data or ConfirmedResults. Its graph also never
@@ -270,17 +280,39 @@ def _select_nodes(
         meds = [i for i in snapshot.items if isinstance(i, MedicationList)]
         orders = [i for i in meds if i.list_kind is MedicationListKind.NEW_ORDER and i.item_id in current_ids]
         if order_item_ids is not None:
-            # The triggering orders must be among them. Earlier new orders of the encounter stay in,
-            # so a duplicate split over two orders is found (the contract has no order status or
-            # supersession yet, so a replaced order still counts).
+            # Check the trigger, retaining unrelated active orders so duplicates across lists are found.
             unknown = set(order_item_ids) - {i.item_id for i in orders}
             if unknown:
                 raise CompileError([f"order items are not new-order lists of this encounter: {sorted(unknown)}"])
+        superseded = {order.supersedes_item_id for order in orders if order.supersedes_item_id is not None}
+        orders = [order for order in orders if order.item_id not in superseded]
         if not orders:
             raise CompileError(["T3 needs at least one new-order medication list in the Snapshot"])
         prior = [i for i in meds if i.list_kind is MedicationListKind.PRIOR]
         reported = [i for i in meds if i.list_kind is MedicationListKind.PATIENT_REPORTED and i.item_id in current_ids]
-        add("pharma", NodeKind.PHARMA_AGENT, ids(orders) + ids(prior) + ids(reported))
+        review = max(
+            (i for i in current if isinstance(i, HomeMedicationReview)),
+            key=lambda i: (i.available_at, i.item_id), default=None,
+        )
+        home = [review] if review is not None else prior + reported
+        if review is not None:
+            home += [
+                i for i in (*prior, *reported, *text)
+                if i.encounter_id == review.encounter_id and i.available_at >= review.available_at
+            ]
+        histories = [i for i in snapshot.items if isinstance(i, AllergyHistory)]
+        selected = []
+        if histories:
+            def assessed(item: AllergyHistory):
+                return item.event_time or item.available_at
+
+            latest = max(map(assessed, histories))
+            definitive = [i for i in histories if i.status is not AllergyStatus.UNKNOWN]
+            last_definitive = max(map(assessed, definitive), default=None)
+            selected = [i for i in histories if assessed(i) == latest or (
+                i.status is not AllergyStatus.UNKNOWN and assessed(i) == last_definitive
+            )]
+        add("pharma", NodeKind.PHARMA_AGENT, ids(orders) + ids(home) + ids(selected))
     else:
         add("reasoning", NodeKind.REASONING, [], task=TASK[stage])
 
