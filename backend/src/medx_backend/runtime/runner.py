@@ -37,6 +37,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .. import models
+from ..pharmacy import PharmacyReferences, load_pharmacy
 from .jobs import DONE, compile_next, retry_backoff
 from .runstore import PostgresRunStore
 
@@ -212,7 +213,8 @@ class Runtime:
             await asyncio.gather(*list(self.tasks.values()), return_exceptions=True)
 
 
-def build_runtime(settings, sessionmaker: async_sessionmaker[AsyncSession], s3) -> Runtime:
+def build_runtime(settings, sessionmaker: async_sessionmaker[AsyncSession], s3, *,
+                  references: PharmacyReferences | None = None) -> Runtime:
     """The app's Runtime: Gateway from MEDX_GATEWAY_* (Postgres call log, S3 images), its profile, and
     `default_registry` (the T1, T2 and T3 handlers) over the Gateway.
 
@@ -230,12 +232,20 @@ def build_runtime(settings, sessionmaker: async_sessionmaker[AsyncSession], s3) 
         runtime_profile,
     )
 
+    refs = references if references is not None else load_pharmacy(settings)
+    catalogue, fest, ddinter = refs.catalogue, refs.fest, refs.ddinter
+    if catalogue is not None:
+        log.info("Pharma Agent catalogue: %s (%s)", catalogue.release, catalogue.fingerprint[:12])
+    if fest is not None:
+        log.info("Pharma Agent FEST archive: %s (%s)", fest.release, fest.fingerprint[:12])
+    if ddinter is not None:
+        log.info("Pharma Agent DDInter export: %s (%s)", ddinter.release, ddinter.sha256[:12])
     if settings.runtime_rules_only:
         log.warning("MEDX_RUNTIME_RULES_ONLY is on: model nodes will fail as unsupported")
-        gateway = rules_only_gateway(PostgresCallSink(sessionmaker))
+        gateway = rules_only_gateway(PostgresCallSink(sessionmaker), catalogue=catalogue, fest=fest, ddinter=ddinter)
     else:
-        gateway = build_gateway(sessionmaker, s3)
-    profile = runtime_profile(gateway, settings.runtime_model_provider)
+        gateway = build_gateway(sessionmaker, s3, catalogue=catalogue, fest=fest, ddinter=ddinter)
+    profile = runtime_profile(gateway, settings.runtime_model_provider, catalogue=catalogue, fest=fest, ddinter=ddinter)
     missing = missing_model_slots(gateway, profile)
     if missing and not settings.runtime_rules_only:
         message = (f"no model Provider serves {', '.join(missing)}; configure the Gateway's providers "
@@ -244,7 +254,8 @@ def build_runtime(settings, sessionmaker: async_sessionmaker[AsyncSession], s3) 
             raise RuntimeError(message)
         log.warning("%s (dev: starting anyway, those nodes fail as unsupported)", message)
     runtime = Runtime(
-        sessionmaker, default_registry(GatewayModelPort(gateway)), profile,
+        sessionmaker, default_registry(GatewayModelPort(gateway), catalogue=catalogue, fest=fest, ddinter=ddinter),
+        profile,
         lease_s=settings.runtime_lease_seconds, scan_s=settings.runtime_scan_seconds,
         max_graphs=settings.runtime_max_graphs,
         executor=ExecutorConfig(node_deadline_s=settings.runtime_node_deadline_seconds),

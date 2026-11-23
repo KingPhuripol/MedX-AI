@@ -8,10 +8,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from medx_contracts.api import Event
 
 from . import __version__, db, errors, live, logs, storage, voice_tokens
-from .api import audit, auth, checkpoints, events, graphs, health, patients, voice
+from .api import audit, auth, checkpoints, events, graphs, health, medications, patients, voice
 from .compile_trigger import no_compile
 from .config import Settings, get_settings
 from .middleware import REQUEST_ID_HEADER, RequestContext, SecurityHeaders
+from .pharmacy import load_pharmacy
 from .runtime.gateway import rules_only_gateway, runtime_profile
 from .runtime.runner import build_runtime
 from .runtime.voice import build_voice_loop
@@ -27,6 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.settings = settings
+        app.state.pharmacy = load_pharmacy(settings)
         app.state.engine = db.make_engine(settings)
         app.state.sessionmaker = db.make_sessionmaker(app.state.engine)
         app.state.s3 = storage.make_client(settings)
@@ -47,12 +49,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.voice_loop = build_voice_loop(settings, app.state.sessionmaker)
             app.state.voice_loop.start()
         if settings.runtime_enabled:
-            app.state.runtime = build_runtime(settings, app.state.sessionmaker, app.state.s3)
+            app.state.runtime = build_runtime(settings, app.state.sessionmaker, app.state.s3,
+                                              references=app.state.pharmacy)
             app.state.graph_profile = app.state.runtime.profile
             app.state.compile_trigger = app.state.runtime.trigger
             app.state.runtime.start()
         else:
-            app.state.graph_profile = runtime_profile(rules_only_gateway())
+            catalogue, fest = app.state.pharmacy.catalogue, app.state.pharmacy.fest
+            app.state.graph_profile = runtime_profile(rules_only_gateway(), catalogue=catalogue, fest=fest,
+                                                       ddinter=app.state.pharmacy.ddinter)
         try:
             yield
         finally:
@@ -88,7 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(SecurityHeaders, hsts=not settings.dev)
     errors.install(app)
-    for module in (health, auth, patients, graphs, checkpoints, events, voice, audit):
+    for module in (health, auth, patients, graphs, checkpoints, events, voice, audit, medications):
         app.include_router(module.router)
     _add_event_schema(app)
     return app

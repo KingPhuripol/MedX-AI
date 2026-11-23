@@ -50,7 +50,8 @@ services:
       MEDX_DOCS_ENABLED: ${MEDX_DOCS_ENABLED:-false}
     # Migrate, then serve. No demo seed (it refuses outside dev anyway) and no --reload.
     command: ["sh", "-c", "alembic upgrade head && exec uvicorn medx_backend.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=${MEDX_FORWARDED_ALLOW_IPS:-127.0.0.1}"]
-    volumes: !reset []
+    volumes: !override
+      - ${MEDX_TMT_DATA_DIR:-./data/pharma}:/app/data/pharma:ro
     restart: unless-stopped
 
   # LiveKit out of dev mode. LIVEKIT_NODE_IP is the address remote browsers reach for media (the machine's LAN or

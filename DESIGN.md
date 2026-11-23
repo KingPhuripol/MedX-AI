@@ -44,7 +44,7 @@ One patient visit goes through three stages. Each stage gets its own Case Graph:
 | C7 | Voice sessions have a status lifecycle | Voice Agent + Dashboard owners |
 | C8 | Department stays a free string for now | Team (blocked on D9) |
 | C9 | CT-RATE and BraTS default to `local_only` | Wan |
-| C10 | Drug–drug interactions stay out of scope | Team; fix schedule rows |
+| C10 | Local FEST and DDInter drug–drug interaction screening for selected TMT products | Team, pharmacist validation |
 | C11 | Alerts go to every checkpoint; one checkpoint and reviewer per stage | Team |
 | C12 | Stored records are append-only | Backend owner |
 
@@ -145,11 +145,15 @@ The Executor sets `data_policy` from the inputs. It never uses `cites`, because 
 
 **Why.** The safe default costs nothing; forgetting to set it can't leak data. Proposal question D11 (which data allows the Provider-swap experiment) depends on that licence check.
 
-### C10. Drug–drug interactions stay out of scope
+### C10. Local drug–drug interaction screening
 
-**Decision.** `MedicationIssueType` has no DDI type, because the decisions log rules it out: there is no licensed drug database.
-
-**Action.** Schedule rows S1-R37 and S2-R32 still mention DDI. Reword them to "duplicate / dose / frequency / omission / allergy".
+**Revised 23 Nov 2026.** Port the MedRec TH product matcher and offline FEST screening. The
+backend resolves explicitly selected active TMT products to versioned FEST ATCs and shows
+potential rules and coverage in `MedicationIssues.fest_screening`. It also checks exact
+TMT ingredient names against the locally indexed DDInter public CSV export. The report retains
+each source's findings and coverage. Clinical staff record the allergy history and the pharmacist
+reviews conflicts, source conditions and actual exposure at T3.
+See [TMT matching and medication screening](docs/tmt-reconciliation.md).
 
 ### C11. Alerts go to every checkpoint; one checkpoint and reviewer per stage
 

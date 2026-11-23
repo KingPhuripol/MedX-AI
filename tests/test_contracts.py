@@ -870,9 +870,9 @@ def test_contract_1_1_0_additions():
     from medx_contracts.api import build_app
     from medx_contracts.common import CONTRACT_VERSION
 
-    assert CONTRACT_VERSION == "1.1.1"
+    assert CONTRACT_VERSION == "1.5.0"
     spec = build_app().openapi()
-    assert spec["info"]["version"] == "1.1.1"
+    assert spec["info"]["version"] == CONTRACT_VERSION
     download = spec["paths"]["/patients/{patient_id}/files/{sha256}"]["get"]
     assert {"200", "304", "404"} <= set(download["responses"])
     assert list(download["responses"]["200"]["content"]) == ["application/octet-stream"]
@@ -889,3 +889,42 @@ def test_contract_1_1_0_additions():
     events = spec["paths"]["/events"]["get"]
     names = {p["name"]: p["in"] for p in events["parameters"]}
     assert names == {"patient_id": "query", "Last-Event-ID": "header"}
+
+
+def test_new_order_replacement_is_additive_and_keeps_old_serialization():
+    from medx_contracts.data import MedicationList
+    from medx_contracts.examples import journey_items
+
+    order = next(item for item in journey_items() if item.item_id == "it-new-orders")
+    old_payload = order.model_dump(mode="json")
+    assert "supersedes_item_id" not in old_payload
+    assert MedicationList.model_validate(old_payload).model_dump(mode="json") == old_payload
+    new_payload = {**old_payload, "supersedes_item_id": "earlier-order"}
+    assert MedicationList.model_validate(new_payload).model_dump(mode="json") == new_payload
+    with pytest.raises(ValidationError, match="cannot replace itself"):
+        MedicationList.model_validate({**new_payload, "supersedes_item_id": order.item_id})
+    with pytest.raises(ValidationError, match="only a new-order list"):
+        MedicationList.model_validate({**new_payload, "list_kind": "prior"})
+
+
+@pytest.mark.parametrize(("status", "allergens"), [
+    ("present", []), ("present", [" "]), ("unknown", ["amoxicillin"]), ("confirmed_none", ["amoxicillin"]),
+])
+def test_structured_allergy_history_rejects_contradictory_entries(status, allergens):
+    with pytest.raises(ValidationError, match="present history requires named allergens"):
+        TypeAdapter(NewDataItem).validate_python({
+            "data_type": "AllergyHistory", "patient_id": "p", "item_id": "h", "available_at": T3_TIME,
+            "source": {"kind": "staff_entry"}, "data_policy": "local_only", "status": status, "allergens": allergens,
+        })
+
+
+def test_home_medication_review_keeps_expectation_explicit():
+    body = {
+        "data_type": "HomeMedicationReview", "patient_id": "p", "item_id": "h", "available_at": T3_TIME,
+        "source": {"kind": "staff_entry"}, "data_policy": "local_only",
+        "entries": [{"medication": {"name": "Medicine A"}, "current_use": "taking"}],
+    }
+    assert TypeAdapter(NewDataItem).validate_python(body).entries[0].expected_order is False
+    entry = body["entries"][0] | {"expected_order": True, "current_use": "unsure"}
+    with pytest.raises(ValidationError, match="confirmed as taking"):
+        TypeAdapter(NewDataItem).validate_python(body | {"entries": [entry]})

@@ -44,7 +44,7 @@
             }
           ],
           "default": null,
-          "description": "Normalised code, filled by the Pharma Agent normaliser.",
+          "description": "Selected product or source-system code.",
           "title": "Code"
         },
         "code_system": {
@@ -123,6 +123,46 @@
           ],
           "default": null,
           "title": "Raw Text"
+        },
+        "tmt_release": {
+          "anyOf": [
+            {
+              "pattern": "^TMTRF[0-9]{8}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tmt Release"
+        },
+        "label_strength": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Strength printed on the product label, separate from the patient's dose.",
+          "title": "Label Strength"
+        },
+        "dosage_form": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dosage Form"
         }
       },
       "required": [
@@ -150,7 +190,7 @@
           "type": "array"
         },
         "conflicting_sources": {
-          "description": "item_ids of the lists that disagree.",
+          "description": "Input item or Findings output IDs.",
           "items": {
             "type": "string"
           },
@@ -180,13 +220,14 @@
       "type": "object"
     },
     "MedicationIssueType": {
-      "description": "In scope per proposal 3.2.4. Drug-drug interactions are out of scope (no licensed KB).",
+      "description": "Discrepancy types from the reconciliation rules. FEST results carry their own source and coverage.",
       "enum": [
         "duplicate_therapy",
         "dose_mismatch",
         "frequency_mismatch",
         "omission",
-        "allergy_conflict"
+        "allergy_conflict",
+        "not_checked"
       ],
       "title": "MedicationIssueType",
       "type": "string"

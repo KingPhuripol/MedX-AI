@@ -8,6 +8,7 @@ from datetime import timedelta
 import pytest
 from conftest import EXT_TEXT, EXT_VISION, SYN, cxr, identity, items_t1, lab, profile_with, snap, vitals
 from medx_contracts import examples as ex
+from medx_contracts.api import RegenerateRequest
 from medx_contracts.common import Source, SourceKind, TypeName
 from medx_contracts.data import ClinicalText, MedicationList, MedicationListKind, TextKind
 from medx_contracts.graph import ProviderRef
@@ -20,6 +21,7 @@ from medx_graph import (
     ProviderProfile,
     Stage,
     compile_graph,
+    compile_regeneration,
     demo_profile,
     select_stage,
     stage_of,
@@ -226,3 +228,35 @@ def test_chief_complaint_and_intake_both_read_by_reader_text():
                       source=SYN, kind=TextKind.CHIEF_COMPLAINT, text="synthetic complaint")
     graph = compile_at([*items_t1(), cc])
     assert graph.node("read_text").input_item_ids == ["it-cc", "it-intake"]
+
+
+def test_t3_replacement_chain_only_applies_as_items_become_available():
+    items = ex.journey_items()
+    initial = next(i for i in items if i.item_id == "it-new-orders")
+    later = ex.T3_TIME + timedelta(minutes=1)
+    latest = later + timedelta(minutes=1)
+    unrelated = initial.model_copy(update={"item_id": "unrelated"})
+    second = initial.model_copy(update={"item_id": "second", "supersedes_item_id": initial.item_id,
+                                        "available_at": later})
+    third = second.model_copy(update={"item_id": "third", "supersedes_item_id": second.item_id,
+                                      "available_at": latest})
+    for at, active in [(ex.T3_TIME, initial), (later, second), (latest, third)]:
+        g = compile_at([*items, unrelated, second, third], Stage.T3, at=at, order_item_ids=[active.item_id])
+        assert set(g.node("pharma").input_item_ids) == {active.item_id, "unrelated", "it-home-meds"}
+        snapshot = snap([*items, unrelated, second, third], at)
+        child = compile_regeneration(g, snapshot, RegenerateRequest(remove_node_ids=["read_text"]),
+                                     demo_profile(), identity("child", at))
+        assert child.node("pharma").input_item_ids == g.node("pharma").input_item_ids
+
+
+def test_t3_history_is_patient_wide_and_ordered_by_assessment_as_of_the_order():
+    from medx_contracts import AllergyHistory
+
+    base = {"patient_id": ex.PATIENT, "encounter_id": "previous", "source": {"kind": "staff_entry"},
+                "data_policy": "local_only", "available_at": ex.T3_TIME}
+    positive = AllergyHistory(**base, item_id="known", event_time=ex.T2_TIME, status="present", allergens=["x"])
+    late_old = AllergyHistory(**base, item_id="backfilled", event_time=ex.T1_TIME, status="confirmed_none")
+    unknown = AllergyHistory(**base, item_id="current", status="unknown")
+    future = positive.model_copy(update={"item_id": "future", "available_at": ex.T3_TIME + timedelta(minutes=1)})
+    graph = compile_at([*ex.journey_items(), positive, late_old, future, unknown], Stage.T3, at=ex.T3_TIME)
+    assert graph.node("pharma").input_item_ids == ["it-new-orders", "it-home-meds", "current", "known"]

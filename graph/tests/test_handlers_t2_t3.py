@@ -338,7 +338,7 @@ def test_dose_rules():
                       prior(med("Simvastatin", 20))])
     assert [(r, t) for r, t, _ in rules(out)] == [
         ("pharma.dose_out_of_range", MedicationIssueType.DOSE_MISMATCH),
-        ("pharma.dose_unchecked", MedicationIssueType.DOSE_MISMATCH),
+        ("pharma.dose_unchecked", MedicationIssueType.NOT_CHECKED),
         ("pharma.dose_differs_from_list", MedicationIssueType.DOSE_MISMATCH),
     ]
     assert out.issues[2].conflicting_sources == ["it-order", "it-prior"]
@@ -446,7 +446,7 @@ def test_the_dictionary_is_small_versioned_labelled_and_consistent():
     assert 15 <= len(pharma_rules.DRUGS) <= 25
     assert (pharma_rules.DICTIONARY_NAME, pharma_rules.DICTIONARY_VERSION) == ("pharma_rules", "synthetic-0.1")
     assert "NOT CLINICALLY VALIDATED" in pharma_rules.__doc__
-    assert not hasattr(pharma_rules, "INTERACTIONS")  # DESIGN.md C10: no drug-drug interactions
+    assert not hasattr(pharma_rules, "INTERACTIONS")  # FEST uses a separate versioned reference.
     for d in pharma_rules.DRUGS.values():
         assert 0 < d.dose_mg[0] <= d.dose_mg[1]
 

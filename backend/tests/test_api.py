@@ -403,3 +403,20 @@ def test_seeded_cxr_points_to_a_real_file(client, s3):
     bucket, _, key = ref["uri"].removeprefix("s3://").partition("/")
     data = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
     assert data.startswith(b"\x89PNG") and hashlib.sha256(data).hexdigest() == ref["sha256"]
+
+
+def test_clinical_staff_records_allergy_snapshot(client):
+    nurse, admin = (login(client, user) for user in ("nurse-demo", "admin-demo"))
+    item = {
+        "data_type": "AllergyHistory", "item_id": "it-allergy-history", "patient_id": PATIENT,
+        "source": {"kind": "staff_entry"}, "data_policy": "local_only", "available_at": T0.isoformat(),
+        "status": "present", "allergens": ["amoxicillin"],
+    }
+    url = f"/patients/{PATIENT}/items"
+    assert client.post(url, json=item, headers=admin).status_code == 403
+    response = client.post(url, json=item, headers=nurse)
+    assert response.status_code == 201
+    assert response.json()["graph_id"] is None
+    saved = next(i for i in client.get(f"/patients/{PATIENT}/timeline", headers=nurse).json()
+                 if i["item_id"] == item["item_id"])
+    assert saved["allergens"] == ["amoxicillin"] and recent(saved["available_at"])

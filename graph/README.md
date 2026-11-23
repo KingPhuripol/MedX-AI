@@ -37,16 +37,18 @@ Tests use synthetic data, an in-memory store and a fake model. They make no netw
 Rules handlers refuse (`unsupported`) a Provider whose name or version is not their own, so the
 CacheKey always names the rule set or dictionary that produced the output.
 
-**Pharma Agent rules.** The encounter's new-order lists (the triggering one and earlier ones; the
-contract has no order status yet, so a replaced order still counts) are compared with each other,
+**Pharma Agent rules.** The encounter's active new-order lists are compared with each other,
 with the prior and patient-reported lists, and with the medications and allergies in the intake
 Findings. Dispensed lists are context only (contract `MedicationListKind`) and are not compared.
+With a [local TMT catalogue](../docs/tmt-reconciliation.md), the rules compare exact
+substance IDs and documented regimens for the same generic unit. The checks below describe the
+bundled synthetic fallback.
 Allergy text loses its reaction ("amoxicillin (rash)", "penicillin: hives"), and an entry whose name
 and generic name are different dictionary drugs is checked against allergies for both (Augmentin with
 generic name amoxicillin is the combination). Issues: `pharma.duplicate.same_ingredient` / `.same_class` (duplicate_therapy),
 `pharma.allergy_conflict` (ingredient, class or allergy group; `.name` for an unknown drug whose name
-holds the allergy term), `pharma.dose_out_of_range`, `pharma.dose_unchecked`
-(no dose, or not mg / g / mcg) and `pharma.dose_differs_from_list` (dose_mismatch), and
+holds the allergy term), `pharma.dose_out_of_range` and `pharma.dose_differs_from_list` (dose_mismatch),
+`pharma.dose_unchecked` (no dose, or not mg / g / mcg), and
 `pharma.not_in_dictionary` (an ordered drug) / `.compared` (a drug on a compared list): a drug the
 dictionary does not know is always reported, never passed silently. Checks the rules could not make
 are reported too: `pharma.identity_unclear`, `pharma.allergy_not_in_dictionary` (e.g. a food
@@ -58,13 +60,16 @@ from (MedicationList item ids, and the Reader: Text Findings output id for intak
 allergies); the output cites every list and Findings it read. An order with no issues still gives
 a `MedicationIssues` with an empty list. Every issue goes to the pharmacist at `pharmacist_check`.
 
-There are no drug-drug interaction checks: DESIGN.md C10 keeps them out of scope (no licensed
-drug database). Unchecked items have no issue type in the contract, so they use
-`ISSUE_TYPE_UNCHECKED` (omission, defined in `pharma.py`); tell them apart by `rule_id`.
+Contract v1.5.0 returns local FEST and DDInter public CSV pair screening under
+`MedicationIssues.fest_screening`. Each pair retains the original findings and coverage from
+each source. The separate reconciliation findings cite patient items and intake evidence.
+The pharmacist reviews the staff-recorded allergy history and any unchecked or conflicting entries.
+T3 uses the latest reviewed home list for that encounter. Medicines confirmed as taking are
+included alongside new orders. The omission rule uses the care plan's explicit order expectation.
 
 ## Dictionaries and rule sets
 
-All are SYNTHETIC, NOT CLINICALLY VALIDATED, written for the demo and the tests. The rules
+The bundled dictionaries are synthetic and require clinical review. The rules
 handlers' Provider `model_version` names both the rule logic (`LOGIC_VERSION`) and the data version,
 so changing either means a new CacheKey.
 
@@ -72,7 +77,8 @@ so changing either means a new CacheKey.
 |---|---|---|---|
 | Red-flag rules | `nodes/red_flag.py` | `synthetic-0.1` | 12 vital-sign thresholds |
 | Vitals ranges and lab fallback ranges | `nodes/vitals.py` (`VITAL_RANGES`, `LAB_RANGES`) | Provider `logic-3+labs-synthetic-0.1` | 6 vitals; 10 common adult labs by name and unit, used only when a result has no flag and no range of its own |
-| Drug dictionary | `nodes/pharma_rules.py` | `pharma_rules synthetic-0.1`, Provider `logic-2+synthetic-0.1` | 25 drugs (ingredients, one therapeutic class, allergy groups, aliases, per-dose mg range), allergy aliases; no interaction pairs (C10) |
+| Drug dictionary | `nodes/pharma_rules.py` | `pharma_rules synthetic-0.1`, Provider `logic-6+synthetic-0.1` | 25 synthetic drug records with names, ingredients, allergy groups, and per-dose ranges |
+| Local TMT catalogue | `data/pharma/tmt-catalogue.json` | Provider pins release and catalogue SHA-256 | Active Thai trade units, generic units, and exact TMT substance IDs |
 
 `rules:vitals` was `synthetic-0.1`, then `synthetic-0.2` (lab fallback table); `rules:pharma` was
 `synthetic-0.1`. Both moved to `logic-N+<data version>` on 18 Nov 2026.
@@ -203,12 +209,7 @@ runs as finished once the checkpoint is decided.
 - CT/MRI Readers (3D deferred by design) and the own model's image Encoder (ImageTokens): their
   nodes compile but run as `unsupported` with the reason.
 - An own-model (LLM) Pharma Agent: only the rules Provider has a handler.
-- Unknown-drug issues borrow the omission type until the contract adds one (see "Pharma Agent
-  rules"). Interactions stay out per DESIGN.md C10 unless the team revisits it.
-- Confirmed allergies: the T3 Reader: Text reads the intake only, so allergies confirmed at an
-  earlier checkpoint reach the Pharma Agent only if the intake Findings carry them.
-- Frequency mismatch and omission (a prior drug missing from the orders) rules; route-specific dose
-  ranges; brand and Thai drug names beyond the few aliases in the dictionary.
+- Route-specific dose range checks and pharmacist-reviewed allergy cross-reactivity rules.
 - The dictionaries need a pharmacist's and the clinical advisor's review before any use beyond
   synthetic data. Red-flag rules read raw vitals only; rules on Reader Findings (symptoms) wait for
   the clinical advisor (proposal D8/D16).
@@ -242,5 +243,5 @@ lab results are marked; rules versions name logic and data. Skipped on purpose:
   it builds `read_types` from the one image, so a bad entry needs another producer.
 - Dispensed lists stay out of reconciliation: the contract marks them context only. A team question
   if the pharmacist wants them compared.
-- Earlier orders' own issues show again at a later T3 checkpoint, and a replaced order counts as
-  active, until the contract has an order status.
+- Earlier active orders are checked again at each T3 checkpoint. An order list named by
+  `supersedes_item_id` drops out once its replacement enters the Snapshot.

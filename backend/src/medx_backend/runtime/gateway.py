@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+from functools import partial
 from typing import Any
 
 from botocore.client import BaseClient
@@ -43,6 +44,9 @@ from medx_graph import (
 )
 from medx_graph.compiler import slot
 from medx_graph.nodes import pharma, red_flag, vitals
+from medx_graph.nodes.ddinter import DDInterIndex
+from medx_graph.nodes.fest import FestIndex
+from medx_graph.nodes.tmt import Catalogue
 from sqlalchemy import update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -180,7 +184,8 @@ def _rule(handler, name: str, version: str):
     return run
 
 
-def register_rules(gateway: Gateway) -> None:
+def register_rules(gateway: Gateway, *, catalogue: Catalogue | None = None,
+                   fest: FestIndex | None = None, ddinter: DDInterIndex | None = None) -> None:
     """Register the graph's rules handlers on the Gateway (rules:vitals, rules:redflag and rules:pharma).
 
     The Executor runs them in process through `medx_graph.default_registry`; registering them here lists
@@ -191,8 +196,10 @@ def register_rules(gateway: Gateway) -> None:
     gateway.register_rule(red_flag.PROVIDER_NAME,
                           _rule(red_flag.run_red_flag, red_flag.PROVIDER_NAME, red_flag.RULE_SET_VERSION),
                           revision=red_flag.RULE_SET_VERSION, tasks_=[NodeKind.RED_FLAG.value])
-    gateway.register_rule(pharma.PROVIDER_NAME, _rule(pharma.run_pharma, pharma.PROVIDER_NAME, pharma.RULES_VERSION),
-                          revision=pharma.RULES_VERSION, tasks_=[NodeKind.PHARMA_AGENT.value])
+    version = pharma.rules_version(catalogue, fest, ddinter)
+    pharma_handler = partial(pharma.run_pharma, catalogue=catalogue, fest=fest, ddinter=ddinter)
+    gateway.register_rule(pharma.PROVIDER_NAME, _rule(pharma_handler, pharma.PROVIDER_NAME, version),
+                          revision=version, tasks_=[NodeKind.PHARMA_AGENT.value])
 
 
 MODEL_SLOTS: list[tuple[NodeKind, ReasoningTask | None]] = [
@@ -203,7 +210,9 @@ MODEL_SLOTS: list[tuple[NodeKind, ReasoningTask | None]] = [
 ]
 
 
-def runtime_profile(gateway: Gateway, model_provider: str | None = None) -> ProviderProfile:
+def runtime_profile(gateway: Gateway, model_provider: str | None = None, *,
+                    catalogue: Catalogue | None = None, fest: FestIndex | None = None,
+                    ddinter: DDInterIndex | None = None) -> ProviderProfile:
     """The profile the runtime compiles with, from what the Gateway serves.
 
     Text and Reasoning slots get `model_provider` (default: the first own-model Provider; an
@@ -232,7 +241,11 @@ def runtime_profile(gateway: Gateway, model_provider: str | None = None) -> Prov
             approved[key] = others
     if model_provider is not None and not any(p.name == model_provider for p in providers):
         log.warning("MEDX_RUNTIME_MODEL_PROVIDER names a Provider the Gateway does not serve")
-    return profile_from_providers("runtime", providers, defaults, approved=approved, base=dict(demo_profile().defaults))
+    base = dict(demo_profile().defaults)
+    pharma_slot = slot(NodeKind.PHARMA_AGENT)
+    version = pharma.rules_version(catalogue, fest, ddinter)
+    base[pharma_slot] = base[pharma_slot].model_copy(update={"model_version": version})
+    return profile_from_providers("runtime", providers, defaults, approved=approved, base=base)
 
 
 # The slots a T1/T2 graph can't do without. Reader: CXR may be missing (imaging runs as unsupported).
@@ -246,18 +259,20 @@ def missing_model_slots(gateway: Gateway, profile: ProviderProfile) -> list[str]
 
 
 def build_gateway(sessionmaker: async_sessionmaker[AsyncSession], s3: BaseClient,
-                  settings: GatewaySettings | None = None, **kw: Any) -> Gateway:
+                  settings: GatewaySettings | None = None, *, catalogue: Catalogue | None = None,
+                  fest: FestIndex | None = None, ddinter: DDInterIndex | None = None, **kw: Any) -> Gateway:
     """The Gateway from MEDX_GATEWAY_* settings, logging to Postgres and reading images from S3."""
     gateway = Gateway.from_settings(settings, sink=PostgresCallSink(sessionmaker),
                                     file_resolver=S3FileResolver(sessionmaker, s3), **kw)
-    register_rules(gateway)
+    register_rules(gateway, catalogue=catalogue, fest=fest, ddinter=ddinter)
     return gateway
 
 
-def rules_only_gateway(sink: Any = None) -> Gateway:
+def rules_only_gateway(sink: Any = None, *, catalogue: Catalogue | None = None,
+                       fest: FestIndex | None = None, ddinter: DDInterIndex | None = None) -> Gateway:
     """A Gateway with only the graph's rules Providers (no model Provider, no network)."""
     from medx_gateway import MemoryCallSink, ProviderRegistry
 
     gateway = Gateway(ProviderRegistry([]), sink or MemoryCallSink())
-    register_rules(gateway)
+    register_rules(gateway, catalogue=catalogue, fest=fest, ddinter=ddinter)
     return gateway

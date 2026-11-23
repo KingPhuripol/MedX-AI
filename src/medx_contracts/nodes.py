@@ -145,7 +145,10 @@ NODE_LIBRARY: dict[NodeKind, NodeSpec] = {
         NodeSpec(
             kind=NodeKind.PHARMA_AGENT,
             description="Compares new orders with prior and reported medications. Added when new orders exist.",
-            accepts=frozenset({TypeName.MEDICATION_LIST, TypeName.FINDINGS}),
+            accepts=frozenset({
+                TypeName.MEDICATION_LIST, TypeName.HOME_MEDICATION_REVIEW, TypeName.ALLERGY_HISTORY,
+                TypeName.CLINICAL_TEXT, TypeName.FINDINGS,
+            }),
             produces=frozenset({TypeName.MEDICATION_ISSUES}),
             providers=frozenset({ProviderKind.OWN_MODEL, ProviderKind.RULES}),
         ),

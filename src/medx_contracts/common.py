@@ -15,7 +15,7 @@ from typing import Any
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-CONTRACT_VERSION = "1.1.1"
+CONTRACT_VERSION = "1.5.0"
 
 Timestamp = AwareDatetime
 """All times must carry a timezone. Naive datetimes are rejected."""
@@ -37,7 +37,9 @@ class TypeName(StrEnum):
     CXR_IMAGE = "CXRImage"
     CT_VOLUME = "CTVolume"
     MRI_VOLUME = "MRIVolume"
+    ALLERGY_HISTORY = "AllergyHistory"
     MEDICATION_LIST = "MedicationList"
+    HOME_MEDICATION_REVIEW = "HomeMedicationReview"
     CONFIRMED_RESULT = "ConfirmedResult"
 
     # Node outputs
@@ -59,7 +61,9 @@ DATA_ITEM_TYPES: frozenset[TypeName] = frozenset(
         TypeName.CXR_IMAGE,
         TypeName.CT_VOLUME,
         TypeName.MRI_VOLUME,
+        TypeName.ALLERGY_HISTORY,
         TypeName.MEDICATION_LIST,
+        TypeName.HOME_MEDICATION_REVIEW,
         TypeName.CONFIRMED_RESULT,
     }
 )
@@ -172,13 +176,19 @@ class MedicationEntry(Contract):
 
     name: str = Field(description="Name as written in the source (brand, generic, Thai or English).")
     generic_name: str | None = None
-    code: str | None = Field(default=None, description="Normalised code, filled by the Pharma Agent normaliser.")
+    code: str | None = Field(default=None, description="Selected product or source-system code.")
     code_system: CodeSystem | None = None
     dose_value: float | None = Field(default=None, ge=0)
     dose_unit: str | None = None
     route: str | None = None
     frequency: str | None = Field(default=None, examples=["BID", "q8h", "วันละ 2 ครั้ง"])
     raw_text: str | None = None
+    tmt_release: str | None = Field(default=None, pattern=r"^TMTRF[0-9]{8}$", exclude_if=lambda value: value is None)
+    label_strength: str | None = Field(
+        default=None, max_length=120, exclude_if=lambda value: value is None,
+        description="Strength printed on the product label, separate from the patient's dose.",
+    )
+    dosage_form: str | None = Field(default=None, max_length=120, exclude_if=lambda value: value is None)
 
 
 class ImageFormat(StrEnum):

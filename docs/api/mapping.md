@@ -15,6 +15,8 @@ Every route is also covered by `test_routes_need_auth.py` (401 without a valid t
 | `POST /auth/login` | `TokenResponse` | `api/auth.py:login` | anyone; 5 failures / 5 min per username and IP | S1-R61, S2-R48 | built | test_api, test_auth, test_security, test_ops |
 | `GET /me` | `User` | `api/auth.py:me` | any staff (`current_user`) | S1-R61 | built | test_api, test_auth |
 | `GET /queue` | `list[QueueEntry]` | `api/patients.py:queue` | `read_patient`: all staff | S1-R62 | built | test_api |
+| `GET /medications/catalogue` | `TMTProductMatches` | `api/medications.py:search_medications` | `read_patient`: all staff | — | built | test_contract, test_routes_need_auth, graph/test_fest |
+| `POST /medications/screen` | `FestScreeningReport` | `api/medications.py:screen_medications` | `read_patient`: all staff | — | built | test_contract, test_routes_need_auth, graph/test_fest |
 | `POST /patients` | `Patient` | `api/patients.py:create_patient` | `create_patient`: nurse, doctor, admin | S1-R62 | built | test_api |
 | `GET /patients/{patient_id}` | `Patient` | `api/patients.py:get_patient` | `read_patient`: all staff | S1-R62 | built | test_api |
 | `GET /patients/{patient_id}/timeline` | `list[PatientDataItem]` | `api/patients.py:timeline` | `read_patient`: all staff | S1-R62 | built | test_api, test_files |
@@ -55,10 +57,12 @@ From `permissions.py:RULES` and `KIND_SCOPES`. ✓ = allowed. Services can only 
 
 | Action | Nurse | Doctor | Pharmacist | Admin | `voice_agent` service | `case_graph` service |
 |---|---|---|---|---|---|---|
-| `read_patient` (patients, timeline, graphs, Snapshots, checkpoints, confirmations, queue, file download) | ✓ | ✓ | ✓ | ✓ | | |
+| `read_patient` (patients, timeline, graphs, Snapshots, checkpoints, confirmations, queue, file download, medication catalogue and screening) | ✓ | ✓ | ✓ | ✓ | | |
 | `create_patient` | ✓ | ✓ | | ✓ | | |
 | `add_item:staff_entry` | ✓ | ✓ | ✓ | ✓ | | |
 | `enter_new_order` (MedicationList `new_order`) | | ✓ | | | | |
+| `record_allergy_history` (AllergyHistory) | ✓ | ✓ | ✓ | | | |
+| `record_home_medication_review` (HomeMedicationReview) | ✓ | ✓ | ✓ | | | |
 | `add_item:import` (dataset and synthetic sources) | | | | ✓ | | |
 | `add_item:voice_agent` (ClinicalText only, through finalize) | | | | | ✓ `items:voice` | |
 | `upload_file` | ✓ | ✓ | ✓ | ✓ | | |
@@ -81,7 +85,7 @@ Tables are in `models.py`; migrations in `backend/migrations/versions/`. Contrac
 | `User` | `users`: user_id, username, display_name, role, password_hash, active | seed, admin CLI | `POST /auth/login`, `GET /me`, every auth check |
 | (none) service account | `service_accounts`: service_id, name, kind, scopes, key_hash, active | admin CLI | every request with an `mxs_` token |
 | `Patient`, `PatientCreate` | `patients`: patient_id, display_name, sex, age_years, encounter_id, synthetic, created_by; internal `external_speech_ok` (not in the contract) | `POST /patients`, seed; `external_speech_ok` only by the seed and `admin allow-external-speech` | `GET /patients/{patient_id}`, `GET /queue`, every patient lookup |
-| `PatientDataItem` (all 8 types, `ConfirmedResult` included) | `data_items`: payload, item_id, patient_id, data_type, source_kind, data_policy, event_time, available_at, request_hash, author_id or author_service_id, `seq` (per-patient save order, assigned under the patient's advisory lock; compile jobs cut their Snapshot at the trigger's seq) | `POST /patients/{patient_id}/items` (not `voice_agent`), voice finalize (the intake ClinicalText), `POST /checkpoints/{checkpoint_id}/decision` (the ConfirmedResult), seed | timeline, confirmations, `GET /queue` (decided roles), voice finalize (replay check) |
+| `PatientDataItem` (including `ConfirmedResult`) | `data_items`: payload, item_id, patient_id, data_type, source_kind, data_policy, event_time, available_at, request_hash, author_id or author_service_id, `seq` (per-patient save order, assigned under the patient's advisory lock; compile jobs cut their Snapshot at the trigger's seq) | `POST /patients/{patient_id}/items` (not `voice_agent`), voice finalize (the intake ClinicalText), `POST /checkpoints/{checkpoint_id}/decision` (the ConfirmedResult), seed | timeline, confirmations, `GET /queue` (decided roles), voice finalize (replay check) |
 | `FileRef` | `files`: uri, patient_id, sha256, content_type, size_bytes, uploaded_by; bytes in S3 at `patients/{patient_id}/{sha256}` | `POST /patients/{patient_id}/files`, seed | `GET /patients/{patient_id}/files/{sha256}`, `POST .../items` (`unknown_file` check) |
 | `CaseGraph`, `Snapshot`, `GraphSummary` | `graphs`: graph, snapshot, version, parent_graph_id, reason, status, assessment_time, snapshot_hash | seed; Compiler later (S1-R65); a decision sets `status` to `completed` | `/patients/{patient_id}/graphs`, `/graphs/{graph_id}`, `/graphs/{graph_id}/snapshot`, checkpoints, queue |
 | `NodeRun` | `node_runs`: graph_id, node_id, status, cache_key, output_ids, gateway_call_ids, started_at, finished_at, error | seed; Executor later (S1-R66); a decision sets the checkpoint run to `done` | `GET /graphs/{graph_id}`, checkpoints, queue |

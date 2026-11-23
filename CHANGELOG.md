@@ -1,5 +1,27 @@
 # Changelog
 
+## Contract 1.5.0
+
+- A staff-reviewed home list records current use and whether the encounter's care plan expects an order.
+- T3 checks new orders against confirmed current home medicines and flags missing expected orders. Saving a revised home list refreshes the live pharmacy review.
+
+## Contract 1.4.0
+
+- The medication screening API and T3 report include local DDInter public CSV findings alongside FEST when the index is installed.
+- Clinical staff can record an assessed medication allergy history. T3 checks exact TMT ingredient overlap and reports unknown or conflicting evidence.
+
+## Contract 1.3.0
+
+- Staff can search active TMT formulations and screen selected medication pairs against FEST.
+- Medication entries can preserve the catalogue release, label strength and dosage form.
+- T3 can return a structured FEST report with the matched reference release, rules and pair coverage.
+
+## Contract 1.2.0
+
+- Medication issues can report `not_checked` for gaps in review coverage. Existing issue types remain readable.
+- A new-order medication list can replace an earlier list in the same encounter through `supersedes_item_id`.
+  Lists without a replacement link retain their previous serialized form.
+
 ## Unreleased
 
 Contract changes are listed under 1.1.0 below.
