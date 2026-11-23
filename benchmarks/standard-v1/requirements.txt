@@ -1,0 +1,4 @@
+huggingface_hub==1.24.0
+numpy==2.5.1
+Pillow==12.3.0
+pyarrow==25.0.0

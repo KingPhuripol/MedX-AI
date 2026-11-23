@@ -1,0 +1,56 @@
+{
+  "panels": {
+    "wangchan-medical": {
+      "items": 1714,
+      "groups": 1714
+    },
+    "synur": {
+      "items": 199,
+      "groups": 199
+    },
+    "belebele-th": {
+      "items": 900,
+      "groups": 488
+    },
+    "mgsm-th": {
+      "items": 250,
+      "groups": 250
+    },
+    "mgsm-en": {
+      "items": 250,
+      "groups": 250
+    },
+    "math500": {
+      "items": 500,
+      "groups": 500
+    },
+    "ifeval-en": {
+      "items": 541,
+      "groups": 541
+    },
+    "chartqa": {
+      "items": 2500,
+      "groups": 1509
+    },
+    "chexpert-frontal": {
+      "items": 518,
+      "groups": 500
+    },
+    "ct-rate-v2": {
+      "items": 3002,
+      "groups": 1304
+    }
+  },
+  "wangchan_task_counts": {
+    "Summarization": 359,
+    "Open QA": 336,
+    "Closed QA": 347,
+    "Multiple choice": 304,
+    "Classification": 368
+  },
+  "chartqa_by_split": {
+    "human_test": 1250,
+    "augmented_test": 1250
+  },
+  "ct_bytes": 502710802552
+}

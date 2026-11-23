@@ -1,0 +1,22 @@
+{
+  "inputs/belebele-th.jsonl": "589aaa0918def346b9fae6aeef8725ec1616fff29124492d3ee6c43a370af574",
+  "inputs/chartqa.jsonl": "9d07f96427782d28701e080a1d2a347b4d3e31c43284eaf93d09a30009ac4dd5",
+  "inputs/chexpert-frontal.jsonl": "eb6509031717a845b85f8e4a8a6cf39e50bd56352eba43d8cbcffc5e832f65a8",
+  "inputs/ct-rate-v2.jsonl": "00e81f1fa5e3f76145e4fa819923d1e3bea22e587423815f19641f7515dc2687",
+  "inputs/ifeval-en.jsonl": "d78a9e25bfa54f8f5e929600df7e86c481b2e82571643227fef03fba5e53d329",
+  "inputs/math500.jsonl": "684d676065f88142598099c23b8713be9312e119ed33877bb742a6a4966f2e93",
+  "inputs/mgsm-en.jsonl": "fc00050b91a8b92378b83ac2acbb7b07fd35002c3b049eaf76d6af2b7c8027aa",
+  "inputs/mgsm-th.jsonl": "7fdf70ee04d5a587599bf96c29b3f6db86c9d2f7cd326af4c6f69403a1df2019",
+  "inputs/synur.jsonl": "d02ed167885ee9562c06c060d15521303b78fdfc6c7c20e101fd07742a304e4e",
+  "inputs/wangchan-medical.jsonl": "198a8497faa352e7df5c0079e0b24fe350ae96b4390c4643baa41011d5adbca9",
+  "keys/belebele-th.jsonl": "9ec3d378183503cb00428567ec35434171ba931a833c4643c00d24e0a093765f",
+  "keys/chartqa.jsonl": "cbdfe525587b667d7683243af43279e084389d26ab4710f204af808925e3ed84",
+  "keys/chexpert-frontal.jsonl": "6f8b024b13f144dbb3fdca74ab8d43de62e46ddf299614b107f8bc49ed90f5fa",
+  "keys/ct-rate-v2.jsonl": "7b31abfe2e593aca6188a7d51eaa4cf0b0aa6d497e1cc6658a5a7f61bd2c49af",
+  "keys/ifeval-en.jsonl": "06af5bade10eb06430371f0d5c0c82bbe29ead4780732b70f2391d86a8c3a937",
+  "keys/math500.jsonl": "78edf1016f209e7b755415f661868da5670c6bc734159118a89576cb71c2fcf4",
+  "keys/mgsm-en.jsonl": "9845801ca255079d68edfd8c136428663b8053136f3b3c011fa46a5170b92b43",
+  "keys/mgsm-th.jsonl": "ce66626180f4515c06afabd0040460e5b6382b288bee07cc1a9f9ca8a4c4a056",
+  "keys/synur.jsonl": "1a7daf36ecaed642592799f32eca5090b1a18b3fb85793aa23e8063db70de8d6",
+  "keys/wangchan-medical.jsonl": "3a25176a8c193c929ec2bf1f876613da2335780e621eed47ef512f99e58ea08f"
+}

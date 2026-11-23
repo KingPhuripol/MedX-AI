@@ -1,0 +1,92 @@
+{
+  "math500-test.jsonl": {
+    "sha256": "35dc41080a3680858b27fa7e0533d2d547825316fc5dafe5d316f4ccc5a06132",
+    "url": "https://media.githubusercontent.com/media/openai/prm800k/7ecc794703b2877f63226f2477a49b34f9b25163/prm800k/math_splits/test.jsonl"
+  },
+  "belebele-th.jsonl": {
+    "sha256": "d668fa174428e09ed03b47028cb30f6fd0032017fc4b1b589c242f15bc8a73e3",
+    "url": "https://huggingface.co/datasets/facebook/belebele/resolve/7899cdfa4e1e0d733fd77c848e2c273cb1d32be2/data/tha_Thai.jsonl"
+  },
+  "chartqa-augmented.json": {
+    "sha256": "9df43a15e93ecb8496c3e5dc23f6a733cfeccac838ab41126ab56576b9305de1",
+    "url": "https://raw.githubusercontent.com/vis-nlp/ChartQA/044eabfc306abfe9340c5741f0093aefc5973d06/ChartQA%20Dataset/test/test_augmented.json"
+  },
+  "chartqa-human.json": {
+    "sha256": "5fba61b508a96b85cd5906bb14adfc1ba552bdcf88ac568ed6e2f79dcf0460b7",
+    "url": "https://raw.githubusercontent.com/vis-nlp/ChartQA/044eabfc306abfe9340c5741f0093aefc5973d06/ChartQA%20Dataset/test/test_human.json"
+  },
+  "chartqa-score.py": {
+    "sha256": "ea4baca21f6ae86a7f56686d42ca2cbdc37e8d06604759c38af898f23240f821",
+    "url": "https://raw.githubusercontent.com/EvolvingLMMs-Lab/lmms-eval/af2c49e8c8b75c982edbe556be54cacfcffaad6c/lmms_eval/tasks/chartqa/utils.py"
+  },
+  "chartqa-test.parquet": {
+    "sha256": "165263505f2998aba65d819b44be832edecd92d676fee2c030645f784cd55d06",
+    "url": "https://huggingface.co/datasets/lmms-lab-encoder/ChartQA/resolve/9e63b7df1592a1c2158e735cc1725454aef0d6d9/data/test-00000-of-00001.parquet"
+  },
+  "chexpert-frontal-index.jsonl": {
+    "sha256": "50907d0ce7835baab9d388ea446c4fa9ef9b2814303d37d28fd81ac385100b67",
+    "url": "https://raw.githubusercontent.com/NVIDIA-Medtech/NV-Reason-CXR/83a4d51c9fbbff68156a5f01796f04e26519b6ad/datalists/grpo.jsonl"
+  },
+  "chexpert-test.csv": {
+    "sha256": "307325997d3260cf2a08b7d6314bb5707391fa255cf83cd9427f6d49b15867c0",
+    "url": "https://raw.githubusercontent.com/rajpurkarlab/cheXpert-test-set-labels/a03eb3438ca55c28eb4379dd0dd09e3b38c0c414/groundtruth.csv"
+  },
+  "chexpert-yww211.csv": {
+    "sha256": "18645ac8ab3e58d2f22ba1109f8a0fff99fbc0c5208dd7a38a0cb68c6123e38f",
+    "url": "https://raw.githubusercontent.com/rajpurkarlab/cheXpert-test-set-labels/a03eb3438ca55c28eb4379dd0dd09e3b38c0c414/example_models/predictions/standard/yww211_predictions.csv"
+  },
+  "ct-correction.md": {
+    "sha256": "bb2654532cf27cc281d42ba6d111b460f10d691005a02fca3dd101158d274ffd",
+    "url": "https://huggingface.co/datasets/ibrahimhamamci/CT-RATE/resolve/546640db5d4674f6e6b36d40d2cfcd57c8b39e21/dataset/data_correction_note.md"
+  },
+  "ct-fixed-inventory.json": {
+    "sha256": "fa9265dee347100834fb741e768663c95152603543ad45601c6bde7dc1d96a33",
+    "tree": "dataset/valid_fixed",
+    "repo": "ibrahimhamamci/CT-RATE",
+    "revision": "546640db5d4674f6e6b36d40d2cfcd57c8b39e21"
+  },
+  "ct-labels.csv": {
+    "sha256": "2356c549da0398dd8bc8d8b007fc78c5c4e489d8b54049b8bbc122a11d429b22",
+    "url": "https://huggingface.co/datasets/ibrahimhamamci/CT-RATE/resolve/546640db5d4674f6e6b36d40d2cfcd57c8b39e21/dataset/multi_abnormality_labels/valid_predicted_labels.csv"
+  },
+  "ct-metadata.csv": {
+    "sha256": "7ae04aaf59e946f8805c940697820f8fd97b56b9634cadd725269b3f6ed9cae1",
+    "url": "https://huggingface.co/datasets/ibrahimhamamci/CT-RATE/resolve/546640db5d4674f6e6b36d40d2cfcd57c8b39e21/dataset/metadata/validation_metadata.csv"
+  },
+  "ct-non-chest.txt": {
+    "sha256": "07d3e3ddbb1588a8288050d470b977ef12f472842f433fa38b12f5082f74eca4",
+    "url": "https://huggingface.co/datasets/ibrahimhamamci/CT-RATE/resolve/546640db5d4674f6e6b36d40d2cfcd57c8b39e21/dataset/metadata/no_chest_valid.txt"
+  },
+  "ifeval-en.jsonl": {
+    "sha256": "6a85310ca8ce15eff755aa08a3a4ff931c7e273e7515ebb3c492ea85fd8288f2",
+    "url": "https://huggingface.co/datasets/google/IFEval/resolve/966cd89545d6b6acfd7638bc708b98261ca58e84/ifeval_input_data.jsonl"
+  },
+  "mgsm-en.tsv": {
+    "sha256": "50021d0f28cc957edcb44e7806425b1c7fbd648ddcb9e0a8ec689d10e57d40fa",
+    "url": "https://raw.githubusercontent.com/google-research/url-nlp/452a21ad3dae5668c06ceeac21ff073e1e40f9be/mgsm/mgsm_en.tsv"
+  },
+  "mgsm-exemplars.py": {
+    "sha256": "239dda1557bb2ba76b71e5ef744ddd0b454da0b453e5f8b909498ceff690a919",
+    "url": "https://raw.githubusercontent.com/google-research/url-nlp/452a21ad3dae5668c06ceeac21ff073e1e40f9be/mgsm/exemplars.py"
+  },
+  "mgsm-th.tsv": {
+    "sha256": "f3932dc5ad8e9d0ea82b017adc1e1461dd647af861e7166d6741986602a0cfd6",
+    "url": "https://raw.githubusercontent.com/google-research/url-nlp/452a21ad3dae5668c06ceeac21ff073e1e40f9be/mgsm/mgsm_th.tsv"
+  },
+  "synur-schema.json": {
+    "sha256": "db5667b5510f1eb02c808aad93e23f99015b0491215c083c29a0ad56cb5d56bb",
+    "url": "https://huggingface.co/datasets/microsoft/SYNUR/resolve/c7f79af4dcc8e5fb175c40cef0592d85a76bf11c/synur_schema.json"
+  },
+  "synur-score.py": {
+    "sha256": "480323ec3a996f11dd1f0af38f95f334573d999fc2dcee61de4dbeab65166c73",
+    "url": "https://raw.githubusercontent.com/abachaa/MEDIQA-SYNUR-2026/7087d0a78d225fcc432fb3d3048f7fb10c48bcd3/mediqa_synur_eval_script.py"
+  },
+  "synur-test.jsonl": {
+    "sha256": "458242abaf7f583b4205253d908ba0338406aebbb75da32b48ed435b25734120",
+    "url": "https://huggingface.co/datasets/microsoft/SYNUR/resolve/c7f79af4dcc8e5fb175c40cef0592d85a76bf11c/data/mediqa_synur_test-00000-of-00001.jsonl"
+  },
+  "wangchan-paper-test.parquet": {
+    "sha256": "74724556efc4ec6c7840cb6fcc0d44a0167c64360a455a49af118dba6ba74cfd",
+    "url": "https://huggingface.co/datasets/airesearch/WangchanThaiInstruct/resolve/9099b833a1b6b9d471d7e6f4abb22bf88f318bd4/paper/test-00000-of-00001.parquet"
+  }
+}

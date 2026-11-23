@@ -1,17 +1,24 @@
 # R19 · Base model selection and zero-shot baseline plan
 
-Date: 2026-11-12. Status: decision from published evidence only. No benchmark was run (no GPU yet).
-Constraints come from `ReportProposal/docs/08`, `07`, `14` and `01`. "Unverified" means I could not confirm it from a primary source.
+**Decision confirmed 23 November 2026.** Use **Qwen3.8-27B** as the MedX backbone for the next development experiments, including the shared LoRA pilot and the Primus CT connector. Retain Gemma 4 31B-it as the paired zero-shot reference and MedGemma 27B-it as the medical backup.
 
-## 1. Decision
+Both candidates completed all 147 development requests through OpenRouter. Qwen matched 196/313 Thai intake facts vs. 188/313 for Gemma and reached 46.24% five-finding frontal CXR macro-F1 vs. 41.75%. Counting uncertain findings as positive gives 43.79% vs. 41.99%. Qwen returned raw JSON on 67/73 synthetic requests vs. 0/73 for Gemma. After parsing, Gemma passed 33/33 Case Graph schemas vs. 32/33 for Qwen.
+
+The working choice reflects the observed Thai and CXR leads. The Thai targets are synthetic and the NIH CXR labels are weak. Independent Thai and CXR evaluation, broader reasoning retention, local multimodal LoRA serving, and chest CT validation remain open. See the [benchmark plan and decision](https://app.notion.com/p/4208befbcb22811b9935e196f85f13d0) and the run report at `outputs/medx-openrouter-20261123/README.md` in the shared workspace.
+
+The [published before-and-after scorecard](../../benchmarks/standard-v1/README.md) defines the separate 10,374-item evaluation. Qwen inference on that suite is pending.
+
+## 1. Original shortlist · 12 November 2026
+
+This section records the initial screening based on published evidence. Constraints come from `ReportProposal/docs/08`, `07`, `14` and `01`.
 
 | Role | Model |
 |---|---|
-| **Primary** | **Gemma 4 31B-it** (dense, Apache 2.0) |
+| **Provisional lead at screening** | **Gemma 4 31B-it** (dense, Apache 2.0) |
 | **Backup** | **MedGemma 27B-it** (multimodal, Health AI Developer Foundations terms) |
 | **Dev model** (laptop / free Colab) | **Gemma 4 E4B-it** (4-bit). Alternate for CXR wiring: MedGemma 1.5 4B-it |
 
-The primary is provisional. The first job on the GPU is a head-to-head zero-shot run of primary, backup and Qwen3.8-27B (section 3). Switch if the primary loses by the margins in section 3.
+The original plan called for a zero-shot comparison of the provisional lead, backup and Qwen3.8-27B. The completed development comparison covered Gemma and Qwen.
 
 **Primary: Gemma 4 31B-it.** Released 31 Mar 2026 under Apache 2.0, so there is no flow-down clause to carry into our fine-tuned adapters. It takes text and images, handles structured JSON output and system prompts natively, and has a ~550M vision encoder. The card reports MedXpertQA-MM 61.3% for 31B, a hard medical image-text test. Google says it covers 140+ languages with 35+ out of the box. That is the best Thai prospect among the big candidates, but Thai is not named on the card (unverified for Thai clinical text). vLLM served it on day 0. LoRA support for Gemma 4 has a linked vLLM PR (#39291) whose merge status I could not confirm (unverified). It is close to the ~27B target in the proposal (30.7B). There is no medical-specific training and no published CXR/MIMIC score (unverified), which is why the backup stays alive.
 
@@ -19,7 +26,7 @@ The primary is provisional. The first job on the GPU is a head-to-head zero-shot
 
 **Dev model: Gemma 4 E4B-it.** Same family, chat template and vLLM code path as the primary, Apache 2.0, small enough for a laptop (4-bit) or a free Colab T4. Use it to wire the Gateway, JSON schema, `cites`, abstention and LoRA hot-swap. Its quality does not matter. If the team wants a medical flavour for CXR wiring, MedGemma 1.5 4B-it (Jan 2026, Gemma 3 based, HAI terms) is the alternate. Do not read any accuracy result from the dev model as evidence for the 27-31B choice.
 
-**Not chosen, and why.**
+**Other candidates considered at screening.**
 - **Qwen3.8-27B** (Aug 2026, Apache 2.0, native image+video, 262K context). Not the primary on paper, but a **required contender in the section 3 benchmark** (team decision, 2026-11-12). Strong general model, but its card lists no Thai or medical benchmark, and it uses a hybrid Gated DeltaNet architecture. Vision LoRA in vLLM is listed as complete for "Qwen VL series", but I found nothing confirming adapters on this specific hybrid model (unverified). It is the best Apache alternative if Gemma 4 LoRA serving turns out broken. It also had the lowest score in one Thai-to-SNOMED comparison (Qwen 3 generation, not 3.8).
 - **Lingshu-32B** (MIT, Qwen2.5-VL based, Jun 2025). Still top-tier on medical VQA in an Apr 2026 benchmark, but it is a year old, about 33B, and I found no Lingshu successor. It stays a reference, not a base.
 - **Typhoon.** No Typhoon vision-language chat model newer than Typhoon2-Vision (Qwen2-VL based, 2024). 2026 releases are Typhoon OCR (Qwen2.5-VL 3B/7B, then a 2B V1.5), Typhoon Translate 4B (Gemma 3) and Typhoon 2.1 Gemma (Gemma 3 12B). I found no Gemma 4 or Qwen3.5 based Typhoon (unverified, the SCB 10X Hugging Face page was not checked directly). Use Typhoon models only as Thai reference points or tool models (OCR, translation), not as the base.
@@ -50,7 +57,7 @@ Rule of thumb for planning: one 80 GB card is the minimum for BF16 serving of a 
 - 3D CT later: MedGemma 1.5 4B handles 3D through up to 85 slices (~21,760 tokens) [11]. Our plan is a custom encoder feeding embeddings into the backbone. Whether vLLM accepts raw image embeddings for Gemma 4 or MedGemma is unverified (already an open point in doc 08).
 - Contamination: MedGemma was trained on MIMIC-CXR (so use official test splits, per doc 01). Gemma 4 has no such disclosure (unverified).
 
-## 3. Zero-shot baseline plan (when compute arrives)
+## 3. Original zero-shot baseline plan and held-out evaluation
 
 Purpose: the "Base Model before fine-tuning" row of Table 3.2 in `14-evaluation.md`, and the primary vs backup decision. Same prompts, same decoding (greedy), same vLLM version for every model. No fine-tuning.
 
@@ -67,6 +74,15 @@ Purpose: the "Base Model before fine-tuning" row of Table 3.2 in `14-evaluation.
 - CT/MRI: out of scope for this baseline. CT-RATE and CT-CHAT comparison comes with the 3D encoder.
 
 **Decision rule (proposal, to be agreed):** keep Gemma 4 31B unless another candidate is better on CXR Macro-F1, RadGraph F1 or the Thai set with non-overlapping 95% CIs, or Gemma 4 fails the LoRA smoke test and the other passes. Between Gemma 4 31B and Qwen3.8-27B (both Apache 2.0), a clear Thai win counts as much as a CXR win, since Thai is the bigger unknown. If results are close, prefer the Apache model.
+
+### Evaluation protocol update, 23 November 2026
+
+For the first backbone comparison, select on development patients. Reserve the official MIMIC-CXR test patients for a final comparison of the selected checkpoint and prespecified baselines.
+
+- Use one matched frontal view and a multi-label prompt. The primary CXR endpoint is positive-class macro-F1 for atelectasis, cardiomegaly, consolidation, edema and pleural effusion. Report per-finding scores and eligible patient counts. Score report generation separately as a secondary endpoint when paired references are verified. This follows the finding comparison in [NV-Reason-CXR, section 4.2](https://arxiv.org/html/2510.23968v1).
+- Prioritize grounded Thai intake in a close Thai-versus-CXR trade-off among candidates that meet the serving, retention and minimum imaging criteria. Use paired patient-level differences on development, inspect errors and expand the sample if the comparison is inconclusive. Agree on numerical margins before examining candidate scores.
+
+The [working benchmark and dataset plan](https://app.notion.com/p/4208befbcb22811b9935e196f85f13d0) records proposed cohort sizes and training mixtures.
 
 ## 4. Risks and open points
 

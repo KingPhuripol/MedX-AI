@@ -17,6 +17,8 @@ The source of truth is `ReportProposal/docs/03`–`07` (proposal v9.6, Table 3.1
 
 The libraries for the backend, frontend and Case Graph runtime, and the repo layout, are in **[docs/decisions/stack.md](docs/decisions/stack.md)**.
 
+The [before-and-after model benchmark](benchmarks/standard-v1/README.md) defines the frozen evaluation cohorts, scoring protocols and rebuild commands for the selected Qwen backbone.
+
 ## Use it
 
 ```bash
