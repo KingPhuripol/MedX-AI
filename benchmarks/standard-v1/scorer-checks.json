@@ -1,0 +1,57 @@
+{
+  "synur_oracle": 1.0,
+  "synur_empty": 0.0,
+  "chexpert-frontal": {
+    "oracle": 1.0,
+    "all_missing": 0.0,
+    "identity_delta_ci95": [
+      0,
+      0
+    ],
+    "n": 518
+  },
+  "ct-rate-v2": {
+    "oracle": 1.0,
+    "all_missing": 0.0,
+    "identity_delta_ci95": [
+      0,
+      0
+    ],
+    "n": 3002
+  },
+  "chartqa_oracle": 2500,
+  "stanford_yww211_released_study_macro_auroc": 0.9231290478611818,
+  "medqa-usmle-4": {
+    "n": 1273,
+    "oracle": 1.0,
+    "all_missing": 0.0,
+    "all_malformed": 0.0,
+    "constant_A_correct": 353,
+    "identity_delta_ci95": [
+      0.0,
+      0.0
+    ]
+  },
+  "medxpertqa-text": {
+    "n": 2450,
+    "oracle": 1.0,
+    "all_missing": 0.0,
+    "all_malformed": 0.0,
+    "constant_A_correct": 241,
+    "identity_delta_ci95": [
+      0.0,
+      0.0
+    ]
+  },
+  "medxpertqa-mm": {
+    "n": 2000,
+    "oracle": 1.0,
+    "all_missing": 0.0,
+    "all_malformed": 0.0,
+    "constant_A_correct": 399,
+    "identity_delta_ci95": [
+      0.0,
+      0.0
+    ]
+  }
+}

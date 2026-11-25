@@ -1,0 +1,92 @@
+{
+  "panels": {
+    "wangchan-medical": {
+      "items": 1714,
+      "groups": 1714
+    },
+    "synur": {
+      "items": 199,
+      "groups": 199
+    },
+    "belebele-th": {
+      "items": 900,
+      "groups": 488
+    },
+    "mgsm-th": {
+      "items": 250,
+      "groups": 250
+    },
+    "mgsm-en": {
+      "items": 250,
+      "groups": 250
+    },
+    "math500": {
+      "items": 500,
+      "groups": 500
+    },
+    "ifeval-en": {
+      "items": 541,
+      "groups": 541
+    },
+    "chartqa": {
+      "items": 2500,
+      "groups": 1509
+    },
+    "chexpert-frontal": {
+      "items": 518,
+      "groups": 500
+    },
+    "ct-rate-v2": {
+      "items": 3002,
+      "groups": 1304
+    },
+    "medqa-usmle-4": {
+      "items": 1273,
+      "groups": 1273
+    },
+    "medxpertqa-text": {
+      "items": 2450,
+      "groups": 2450
+    },
+    "medxpertqa-mm": {
+      "items": 2000,
+      "groups": 2000
+    }
+  },
+  "wangchan_task_counts": {
+    "Summarization": 359,
+    "Open QA": 336,
+    "Closed QA": 347,
+    "Multiple choice": 304,
+    "Classification": 368
+  },
+  "chartqa_by_split": {
+    "human_test": 1250,
+    "augmented_test": 1250
+  },
+  "ct_bytes": 502710802552,
+  "medqa_usmle_4_harness_aligned": 1273,
+  "medxpertqa-text": {
+    "question_types": {
+      "Reasoning": 1861,
+      "Understanding": 589
+    },
+    "rendered_choices_differ_from_options": 2
+  },
+  "medxpertqa-mm": {
+    "question_types": {
+      "Reasoning": 1446,
+      "Understanding": 554
+    },
+    "rendered_choices_differ_from_options": 0,
+    "questions_by_image_count": {
+      "1": 1581,
+      "2": 236,
+      "3": 59,
+      "4": 22,
+      "5": 78,
+      "6": 24
+    },
+    "unique_image_references": 2852
+  }
+}
