@@ -86,20 +86,31 @@ def shown_outputs(graph: CaseGraph, node_id: str, outputs_by_node: dict[str, lis
 
 
 def _stale_pharmacy_review():
-    """A pending live T3 review must cover the latest orders and home medication review."""
-    graph, job = models.Graph, models.CompileJob
+    """A pending live T3 review must cover the latest orders, home medication review and allergy history.
+
+    T3 reads allergy histories from every visit, so an allergy saved after the review's trigger makes it
+    stale whatever encounter either belongs to (the refresh compiles only the patient's current visit).
+    """
+    graph, job, item = models.Graph, models.CompileJob, models.DataItem
     origin = aliased(models.CompileJob)
     origin_seq = select(origin.trigger_seq).where(origin.graph_id == graph.graph_id).correlate(graph).scalar_subquery()
     return (
         ~graph.experiment
         & (graph.reviewer_role == StaffRole.PHARMACIST)
-        & exists().where(
-            job.patient_id == graph.patient_id,
-            job.encounter_id.is_not_distinct_from(graph.encounter_id),
-            job.stage == "t3",
-            or_(
-                (job.cutoff > graph.assessment_time) & (origin_seq.is_(None) | (job.trigger_seq > origin_seq)),
-                (job.cutoff == graph.assessment_time) & (job.trigger_seq > origin_seq),
+        & or_(
+            exists().where(
+                job.patient_id == graph.patient_id,
+                job.encounter_id.is_not_distinct_from(graph.encounter_id),
+                job.stage == "t3",
+                or_(
+                    (job.cutoff > graph.assessment_time) & (origin_seq.is_(None) | (job.trigger_seq > origin_seq)),
+                    (job.cutoff == graph.assessment_time) & (job.trigger_seq > origin_seq),
+                ),
+            ),
+            exists().where(
+                item.patient_id == graph.patient_id,
+                item.data_type == TypeName.ALLERGY_HISTORY.value,
+                item.seq > origin_seq,
             ),
         )
     )

@@ -6,7 +6,7 @@
   "parent_graph_id": null,
   "reason": "new_data",
   "assessment_time": "2026-11-12T11:15:00+07:00",
-  "snapshot_hash": "f372f4af6a8fa71dd51bf9d8b717ee8f922e83442ed3ea994936f07b0816ea50",
+  "snapshot_hash": "4b937aa81280aa1adabf538a63a898765731ba96e970651ae524c77fde58b4d5",
   "created_at": "2026-11-12T11:15:00+07:00",
   "nodes": [
     {
@@ -36,7 +36,8 @@
         "deterministic": true
       },
       "input_item_ids": [
-        "it-vitals"
+        "it-vitals",
+        "it-intake"
       ],
       "task": null,
       "reviewer_role": null

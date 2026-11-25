@@ -132,12 +132,16 @@ exposure, patient applicability and the source conditions.
    entry is included the next time T3 runs, such as after a replacement order or a revised
    home review.
 
-**Open issue on `main` at `a8bbae0`.** Saving a new allergy after T3 opens emits
-`item_added` and returns `graph_id: null`. The earlier report can still be signed.
-An order replacement or a revised full home review instead creates a new T3 and rejects
-sign-off on the previous pending report with `409 stale_pharmacy_review`. The
+**A new allergy refreshes T3 (fixed 25 Nov 2026).** Saving an `AllergyHistory` after the
+orders starts a new T3, just like an order replacement or a revised full home review. T3 reads
+allergy histories from every visit, so an allergy recorded under an earlier visit refreshes the
+patient's current visit (the one with orders) too, and every pending pharmacy review of the patient
+that predates the allergy becomes stale, whichever visit it belongs to.
+The save returns the new `graph_id`, the earlier pending report leaves the worklist, and signing
+it returns `409 stale_pharmacy_review`. Before this fix the allergy save started nothing and the
+earlier report, which didn't know the allergy, could still be signed. The
 [synthetic visit walkthrough](clinical-front-door-walkthrough.md#t3--the-pharmacist-reviews-a-proposed-prescription)
-shows the difference.
+shows the flow.
 
 The synthetic integration case selected clarithromycin and simvastatin from TMT and recorded
 clarithromycin in the allergy history. Both sources flagged the pair, DDInter reported

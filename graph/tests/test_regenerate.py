@@ -54,7 +54,7 @@ def test_reader_removal_is_an_ablation_and_rewires():
     child = regen(parent, snapshot, profile, remove_node_ids=["read_vitals"])
     assert child.reason is GraphReason.ABLATION and child.removed_node_ids == ["read_vitals"]
     assert "read_vitals" not in {e.source for e in child.edges}
-    assert child.node("red_flag").input_item_ids == ["it-vitals"]  # safety still reads raw vitals
+    assert child.node("red_flag").input_item_ids == ["it-vitals", "it-intake"]  # safety still reads raw inputs
     assert ("red_flag", "nurse_check", TypeName.ALERTS) in edges(child)
 
 

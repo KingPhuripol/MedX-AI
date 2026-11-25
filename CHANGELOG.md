@@ -1,5 +1,15 @@
 # Changelog
 
+## Contract 1.6.0
+
+- The Red-flag Node accepts ClinicalText. The Compiler gives it the encounter's chief complaint and
+  intake conversation, so `rules:redflag synthetic-0.2` can raise symptom Alerts from what the patient said
+  (chest pain, stroke signs, severe breathing difficulty, loss of consciousness, seizure, severe bleeding,
+  airway swelling, suicidal thoughts) and a shock index Alert (heart rate / systolic BP >= 1.0). The rules
+  read the saved text only, never a model's extraction. They are synthetic and need the clinical advisor's
+  review (proposal D16). No payload field changed.
+- A new allergy history refreshes the live pharmacy review (T3) the same way a revised home list does.
+
 ## Contract 1.5.0
 
 - A staff-reviewed home list records current use and whether the encounter's care plan expects an order.
@@ -22,9 +32,9 @@
 - A new-order medication list can replace an earlier list in the same encounter through `supersedes_item_id`.
   Lists without a replacement link retain their previous serialized form.
 
-## Unreleased
+## Repository changes, 12–18 Nov 2026
 
-Contract changes are listed under 1.1.0 below.
+Changes outside the contract from the first weeks (CI, backend, docs). Contract changes are listed under their own versions.
 
 - CI on GitHub Actions: ruff, pytest, and a check that `schemas/` matches the code.
 - `schemas/node-library.json` now lists `accepts` / `produces` / `providers` in sorted order, so the export is the same on every run.

@@ -29,6 +29,7 @@
         "produced_at": "2026-11-12T09:11:00+07:00",
         "cites": [
           "it-vitals",
+          "it-intake",
           "o-t1-text",
           "o-t1-vitals"
         ],

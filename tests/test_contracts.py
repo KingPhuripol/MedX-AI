@@ -870,7 +870,7 @@ def test_contract_1_1_0_additions():
     from medx_contracts.api import build_app
     from medx_contracts.common import CONTRACT_VERSION
 
-    assert CONTRACT_VERSION == "1.5.0"
+    assert CONTRACT_VERSION == "1.6.0"
     spec = build_app().openapi()
     assert spec["info"]["version"] == CONTRACT_VERSION
     download = spec["paths"]["/patients/{patient_id}/files/{sha256}"]["get"]
@@ -928,3 +928,16 @@ def test_home_medication_review_keeps_expectation_explicit():
     entry = body["entries"][0] | {"expected_order": True, "current_use": "unsure"}
     with pytest.raises(ValidationError, match="confirmed as taking"):
         TypeAdapter(NewDataItem).validate_python(body | {"entries": [entry]})
+
+
+def test_contract_1_6_0_red_flag_accepts_clinical_text():
+    """1.6.0: Red-flag reads the patient's own words (symptom rules), still from rules Providers only."""
+    from medx_contracts.nodes import NODE_LIBRARY
+
+    spec = NODE_LIBRARY[NodeKind.RED_FLAG]
+    assert TypeName.CLINICAL_TEXT in accepts(NodeKind.RED_FLAG, ProviderKind.RULES)
+    assert {TypeName.FINDINGS, TypeName.VITALS} <= spec.accepts
+    assert spec.providers == frozenset({ProviderKind.RULES}) and spec.mandatory
+    for graph, snap in (demo_t1_graph(), demo_t2_graph(), demo_t3_graph()):
+        assert graph.node("red_flag").input_item_ids == ["it-vitals", "it-intake"]
+        assert check_graph(graph, snap) == []

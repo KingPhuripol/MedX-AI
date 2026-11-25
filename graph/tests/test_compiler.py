@@ -107,7 +107,7 @@ def test_red_flag_is_fed_only_by_raw_vitals_and_rules_readers():
                        profile=profile)
     edges = shape(graph)[1]
     assert {s for s, t, _ in edges if t == "red_flag"} == {"read_vitals", "read_labs"}  # rules only
-    assert graph.node("red_flag").input_item_ids == ["it-vitals"]
+    assert graph.node("red_flag").input_item_ids == ["it-vitals", "it-intake"]  # raw vitals and patient words
     for nid in ("read_cxr_it-cxr-a", "read_cxr_it-cxr-b"):
         assert (nid, "reasoning", TypeName.FINDINGS) in edges
 
@@ -144,7 +144,7 @@ def test_missing_vitals_leaves_red_flag_without_input_but_still_in_the_graph():
     items = [i for i in items_t1() if i.item_id != "it-vitals"]
     graph = compile_at(items)
     assert [n.node_id for n in graph.nodes] == ["read_text", "red_flag", "reasoning", "nurse_check"]
-    assert graph.node("red_flag").input_item_ids == []
+    assert graph.node("red_flag").input_item_ids == ["it-intake"]  # the raw intake, for the symptom rules
     assert not [e for e in graph.edges if e.target == "red_flag"]
     assert has_alert_edge(graph)
 

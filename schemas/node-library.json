@@ -74,6 +74,7 @@
     "kind": "red_flag",
     "description": "Checks danger signs with predefined rules. Mandatory in every graph.",
     "accepts": [
+      "ClinicalText",
       "Findings",
       "Vitals"
     ],

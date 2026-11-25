@@ -2,7 +2,7 @@
 
 The Voice Agent (S1-R33) runs the patient intake conversation in a LiveKit room, fills the contract's `IntakeFields` (DESIGN.md C3), saves the conversation as a `ClinicalText` and moves the voice session along its lifecycle (C7). It is a LiveKit Agents worker. Speech choices follow [docs/decisions/R32-asr-tts.md](../docs/decisions/R32-asr-tts.md); libraries follow [docs/decisions/stack.md](../docs/decisions/stack.md).
 
-**Status:** first version, 18 Nov 2026, reworked the same day after two Codex reviews (see "Review findings, 18 Nov 2026"), and again on 20 Nov 2026 after a third (see "Review findings, 20 Nov 2026"). Tests use fakes only. It has not run against a live LiveKit server, a real Typhoon model, Paxa or the backend's new internal endpoints yet (see "Not verified yet").
+**Status:** first version, 18 Nov 2026, reworked the same day after two Codex reviews (see "Review findings, 18 Nov 2026"), and again on 20 Nov 2026 after a third (see "Review findings, 20 Nov 2026"). Unit tests use fakes. On 23 Nov 2026 it ran against a live LiveKit server, live Paxa speech and the real backend in a staging-profile test (see "Not verified yet"); Typhoon and live-model extraction have not run yet.
 
 ## The data-policy rule
 

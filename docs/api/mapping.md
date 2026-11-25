@@ -1,6 +1,6 @@
 # Contract ↔ backend ↔ tasks ↔ roles
 
-What maps to what in the MedX backend, as of 18 Nov 2026 (contract v1.1.0). How to call each endpoint is in [README.md](README.md).
+What maps to what in the MedX backend, as of 25 Nov 2026 (contract v1.6.0; `backend/tests/test_docs.py` keeps Tables 1 and 2 complete). How to call each endpoint is in [README.md](README.md).
 
 Paths: backend code is under `backend/src/medx_backend/`, backend tests under `backend/tests/`, the contract under `src/medx_contracts/`. Task IDs are in the Notion "Tasks" database. `backend/tests/test_docs.py` fails if a contract or internal endpoint is missing from Table 1 or 2.
 

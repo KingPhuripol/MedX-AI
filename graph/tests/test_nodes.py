@@ -41,7 +41,8 @@ def test_red_flag_on_the_demo_vitals():
     (alerts,) = res.outputs
     assert alerts.rule_set_version == red_flag.RULE_SET_VERSION
     assert [(a.rule_id, a.severity) for a in alerts.alerts] == [
-        ("vitals.spo2_lt_92", AlertSeverity.WARNING), ("vitals.rr_ge_24", AlertSeverity.WARNING)]
+        ("vitals.spo2_lt_92", AlertSeverity.WARNING), ("vitals.rr_ge_24", AlertSeverity.WARNING),
+        ("coverage.no_intake_text", AlertSeverity.INFO)]
     assert alerts.alerts[0].evidence == ["it-vitals"] and alerts.cites == ["it-vitals"]
     assert check_output(alerts, [demo_vitals()]) == []
 
@@ -54,7 +55,7 @@ def test_red_flag_fires_only_the_most_severe_rule_per_direction():
 
 def test_red_flag_without_vitals_says_so():
     (alerts,) = run(red_flag.run_red_flag, NodeKind.RED_FLAG, []).outputs
-    assert [a.rule_id for a in alerts.alerts] == ["coverage.no_vitals"]
+    assert [a.rule_id for a in alerts.alerts] == ["coverage.no_vitals", "coverage.no_intake_text"]
     assert alerts.alerts[0].severity is AlertSeverity.INFO
 
 

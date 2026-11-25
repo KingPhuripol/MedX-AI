@@ -3,7 +3,7 @@
 The [Clinical Front Door walkthrough](../clinical-front-door-walkthrough.md) follows a nurse, doctor and pharmacist through a synthetic visit and identifies each API call, event and model-backed step.
 
 For people who build the Clinical Dashboard and the Voice Agent. The current contract is
-**v1.5.0**. See [home medication review and screening](../tmt-reconciliation.md)
+**v1.6.0**. See [home medication review and screening](../tmt-reconciliation.md)
 for the catalogue and medication screening endpoints.
 
 - The contract is the source of truth for types: `src/medx_contracts/api.py` and the exported [`schemas/openapi.json`](../../schemas/openapi.json). Generate frontend types from it; don't copy them from here.
@@ -121,7 +121,7 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 404 | `compile_failed` | The graph id came from `ItemCreated` and its compile failed; `detail` gives the Compiler's reasons |
 | 409 | `id_conflict` | An `item_id` is already used by a different item, or an edited output's stored id (`edit-` + its `output_id`) already exists |
 | 409 | `already_decided` | Someone already decided this checkpoint; the first decision wins |
-| 409 | `stale_pharmacy_review` | Orders or a staff-reviewed home list changed. Open the newer pharmacy report. |
+| 409 | `stale_pharmacy_review` | Orders, a staff-reviewed home list or the allergy history changed. Open the newer pharmacy report. |
 | 409 | `not_waiting` | The checkpoint's node is not waiting for a decision |
 | 409 | `active_session_exists` | The patient already has an active voice session; `detail` names it |
 | 409 | `livekit_not_allowlisted` | The voice session is `local_only` and the LiveKit URLs (`MEDX_LIVEKIT_URL` and the server API URL) are not on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`: no session, dispatch or token |

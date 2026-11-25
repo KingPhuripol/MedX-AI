@@ -52,7 +52,8 @@
         "deterministic": true
       },
       "input_item_ids": [
-        "it-vitals"
+        "it-vitals",
+        "it-intake"
       ],
       "task": null,
       "reviewer_role": null

@@ -6,6 +6,7 @@ app's sessionmaker and drive it on the app's event loop (`client.portal`), like 
 """
 
 import asyncio
+import json
 import threading
 import time
 from collections import defaultdict
@@ -736,6 +737,53 @@ def test_a_critical_red_flag_moves_the_patient_up_before_the_checkpoint_opens(cl
         client.portal.call(finish)
 
 
+def test_a_symptom_red_flag_reaches_the_queue_and_checkpoint_while_models_stall(client, db_rows):
+    """Red-flag synthetic-0.2: the patient's own words raise a critical Alert without waiting for any model."""
+    nurse = login(client, "nurse-demo")
+    calm = new_patient(client, nurse)
+    post(client, nurse, intake(calm, "rt-calm"))
+    pid = new_patient(client, nurse)
+    words = base(pid, "rt-cp", "ClinicalText", kind="chief_complaint", language="en",
+                 text="Synthetic: crushing chest pain since this morning, no fever.")
+    post(client, nurse, words)
+    post(client, nurse, vitals(pid, spo2=98, heart_rate=80, sbp=125))
+    hold = asyncio.Event()
+    model = FakeModel({"read_text": [hold, hold, hold], "reasoning": [hold, hold, hold]})
+    rt = make_runtime(client, model)
+
+    async def until_alert():
+        for _ in range(100):
+            await rt.tick()
+            async with client.app.state.sessionmaker() as s:
+                payloads = await s.scalars(
+                    select(models.Output.payload).join(models.Graph, models.Graph.graph_id == models.Output.graph_id)
+                    .where(models.Output.output_type == "Alerts", models.Graph.patient_id == pid)
+                )
+                found = [a for p in payloads for a in p["alerts"] if a["rule_id"] == "symptom.chest_pain"]
+                if found:
+                    return found
+            await asyncio.sleep(0.05)
+        return []
+
+    try:
+        [alert, *_] = client.portal.call(until_alert)
+        assert alert["severity"] == "critical" and alert["evidence"] == ["rt-cp"]
+        order = [(e["patient"]["patient_id"], e["critical_alerts"]) for e in client.get("/queue", headers=nurse).json()]
+        assert (pid, 1) in order and order.index((pid, 1)) < [p for p, _ in order].index(calm)
+    finally:
+        async def finish():
+            hold.set()
+            await rt.drain()
+        client.portal.call(finish)
+    # Once the models finish, every graph waiting for the nurse carries the same Alert to the checkpoint.
+    waiting = db_rows("SELECT graph_id FROM graphs WHERE patient_id = $1 AND status = 'waiting_confirmation'", pid)
+    assert waiting
+    for g in waiting:
+        [row] = db_rows("SELECT payload FROM outputs WHERE graph_id = $1 AND output_type = 'Alerts'", g["graph_id"])
+        payload = row["payload"] if isinstance(row["payload"], dict) else json.loads(row["payload"])
+        assert "symptom.chest_pain" in [a["rule_id"] for a in payload["alerts"]]
+
+
 def test_queue_prefers_the_graph_with_the_later_trigger_not_the_later_compile(client, db_rows):
     """P1-2: g1 (earlier data) compiled after g2; the nurse's queue entry still points at g2."""
     nurse = login(client, "nurse-demo")
@@ -1069,6 +1117,68 @@ def test_home_review_refreshes_only_this_visit_and_retires_stale_checkpoint(clie
     meds = next(o for o in latest["outputs"] if o["output_type"] == "MedicationIssues")
     assert set(meds["cites"]) == {"home-order", "home-order-add", "home-second"}
     assert decide(client, pharmacist, latest["checkpoint_id"], latest["outputs"]).status_code == 201
+
+
+def test_new_allergy_refreshes_t3_and_retires_stale_checkpoint(client):
+    """An allergy recorded after T3 opens must reach the pharmacist: the old report can't be signed."""
+    doctor = login(client, "doctor-demo")
+    nurse = login(client, "nurse-demo")
+    pharmacist = login(client, "pharmacist-demo")
+    pid = new_patient(client, doctor)
+
+    def allergy(item_id, **fields):
+        return base(pid, item_id, "AllergyHistory", status="present", allergens=["penicillin"]) | fields
+
+    assert post(client, nurse, allergy("allergy-before-orders")) is None  # no orders yet: nothing to refresh
+    original = post(client, doctor, base(
+        pid, "allergy-order", "MedicationList", list_kind="new_order", entries=[{"name": "amoxicillin"}],
+    ))
+    runtime = make_runtime(client, runner=default_registry(FakeModel()))
+    client.portal.call(runtime.drain)
+    [old] = waiting(client, pharmacist, pid)
+    assert old["graph_id"] == original
+    # An allergy recorded under another visit still reaches this visit's T3 (the Compiler reads every visit's).
+    other_visit = post(client, nurse, allergy("allergy-other-visit", encounter_id="historic", allergens=["sulfa"]))
+    assert other_visit and waiting(client, pharmacist, pid) == []
+    stale = decide(client, pharmacist, old["checkpoint_id"], old["outputs"])
+    assert (stale.status_code, stale.json()["code"]) == (409, "stale_pharmacy_review")
+    client.portal.call(runtime.drain)
+    [old] = waiting(client, pharmacist, pid)
+    assert old["graph_id"] == other_visit
+    node = next(n for n in graph(client, pharmacist, other_visit)["graph"]["nodes"] if n["node_id"] == "pharma")
+    assert "allergy-other-visit" in node["input_item_ids"]
+
+    latest = allergy("allergy-after-orders", allergens=["penicillin", "sulfa"])
+    refreshed = post(client, nurse, latest)
+    assert refreshed and post(client, nurse, latest) == refreshed
+    assert waiting(client, pharmacist, pid) == []
+    rejected = decide(client, pharmacist, old["checkpoint_id"], old["outputs"])
+    assert (rejected.status_code, rejected.json()["code"]) == (409, "stale_pharmacy_review")
+    client.portal.call(runtime.drain)
+    [current] = waiting(client, pharmacist, pid)
+    assert current["graph_id"] == refreshed
+    node = next(n for n in graph(client, pharmacist, refreshed)["graph"]["nodes"] if n["node_id"] == "pharma")
+    assert {"allergy-order", "allergy-after-orders"} <= set(node["input_item_ids"])
+    assert decide(client, pharmacist, current["checkpoint_id"], current["outputs"]).status_code == 201
+
+
+def test_new_allergy_makes_every_pending_pharmacy_review_of_the_patient_stale(client):
+    """T3 reads allergies from every visit, so a pending review in another visit can't be signed either."""
+    doctor = login(client, "doctor-demo")
+    nurse = login(client, "nurse-demo")
+    pharmacist = login(client, "pharmacist-demo")
+    pid = new_patient(client, doctor)
+    order = {"list_kind": "new_order", "entries": [{"name": "amoxicillin"}]}
+    post(client, doctor, base(pid, "old-visit-order", "MedicationList", encounter_id="historic", **order))
+    post(client, doctor, base(pid, "this-visit-order", "MedicationList", **order))
+    runtime = make_runtime(client, runner=default_registry(FakeModel()))
+    client.portal.call(runtime.drain)
+    pending = waiting(client, pharmacist, pid)
+    assert len(pending) == 2
+    assert post(client, nurse, base(pid, "late-allergy", "AllergyHistory", status="present", allergens=["penicillin"]))
+    for review in pending:
+        r = decide(client, pharmacist, review["checkpoint_id"], review["outputs"])
+        assert (r.status_code, r.json()["code"]) == (409, "stale_pharmacy_review")
 
 
 def test_replaced_order_retires_t3_and_suppresses_stale_waiting_event(client, db_rows):

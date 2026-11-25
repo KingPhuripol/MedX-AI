@@ -28,7 +28,7 @@ Tests use synthetic data, an in-memory store and a fake model. They make no netw
 | Reader: Text | own / external model | `model.ModelHandler` | through the `ModelPort` (Gateway) |
 | Reasoning (department, care) | own / external model | `model.ModelHandler` | `rule_abstention()` runs first in the Executor (C2) |
 | Reader: Vitals & Labs | rules `rules:vitals` | `vitals.run_vitals_labs` | vitals table; labs use the item's flag or range, else `LAB_RANGES` |
-| Red-flag | rules `rules:redflag` | `red_flag.run_red_flag` | raw vitals only |
+| Red-flag | rules `rules:redflag` | `red_flag.run_red_flag` | raw vitals, the chief complaint and the intake conversation (`red_flag_symptoms`) |
 | Reader: CXR | specialist / external model | `image.CXRReaderHandler` | one CXRImage through the `ModelPort`; the Gateway's specialist adapter returns a `ReaderResponse`, image bytes come through its FileResolver. Checks `read_types == [CXRImage]` (and an ImageTokens' `read_type` / `source_item_id`); empty `cites` become the image id |
 | Reader: CXR | own model | `image.own_image_unsupported` | `unsupported`: the Encoder (ImageTokens) path is not served yet |
 | Reader: CT/MRI | any | `image.ct_mri_unsupported` | `unsupported`: 3D is deferred by design |
@@ -60,7 +60,7 @@ from (MedicationList item ids, and the Reader: Text Findings output id for intak
 allergies); the output cites every list and Findings it read. An order with no issues still gives
 a `MedicationIssues` with an empty list. Every issue goes to the pharmacist at `pharmacist_check`.
 
-Contract v1.5.0 returns local FEST and DDInter public CSV pair screening under
+Contract v1.5.0 and later return local FEST and DDInter public CSV pair screening under
 `MedicationIssues.fest_screening`. Each pair retains the original findings and coverage from
 each source. The separate reconciliation findings cite patient items and intake evidence.
 The pharmacist reviews the staff-recorded allergy history and any unchecked or conflicting entries.
@@ -75,7 +75,7 @@ so changing either means a new CacheKey.
 
 | Data | Where | Version | Content |
 |---|---|---|---|
-| Red-flag rules | `nodes/red_flag.py` | `synthetic-0.1` | 12 vital-sign thresholds |
+| Red-flag rules | `nodes/red_flag.py`, `nodes/red_flag_symptoms.py` | `synthetic-0.2` | 12 vital-sign thresholds, a shock index (HR / SBP >= 1.0 in one Vitals item) and 8 symptom rules in Thai and English |
 | Vitals ranges and lab fallback ranges | `nodes/vitals.py` (`VITAL_RANGES`, `LAB_RANGES`) | Provider `logic-3+labs-synthetic-0.1` | 6 vitals; 10 common adult labs by name and unit, used only when a result has no flag and no range of its own |
 | Drug dictionary | `nodes/pharma_rules.py` | `pharma_rules synthetic-0.1`, Provider `logic-7+synthetic-0.1` | 25 synthetic drug records with names, ingredients, allergy groups, and per-dose ranges |
 | Local TMT catalogue | `data/pharma/tmt-catalogue.json` | Provider pins release and catalogue SHA-256 | Active Thai trade units, generic units, and exact TMT substance IDs |
@@ -107,12 +107,29 @@ Pharma Agent; Red-flag sends Alerts to Reasoning and **straight to the checkpoin
 sends CaseSummary, its main result and Abstention to the checkpoint; the Pharma Agent sends
 MedicationIssues to it.
 
-**Red-flag reads only deterministic inputs:** its raw Vitals items and Findings from rules Readers
-(`read_vitals`, `read_labs`). Model Readers are not wired into it, so a stalled or failed model
-never delays or removes the Alerts. With no vitals and no rules Reader at all, `check_graph()`
+**Red-flag reads only deterministic inputs:** its raw Vitals items, the encounter's raw chief
+complaint and intake conversation (contract 1.6.0), and Findings from rules Readers (`read_vitals`,
+`read_labs`). It never reads `ClinicalText.extracted`. Model Readers are not wired into it, so a
+stalled or failed model never delays or removes the Alerts. With no vitals and no rules Reader at all, `check_graph()`
 still needs Red-flag to have an input, so the Compiler keeps the model Readers' Findings edges
 into it; the Executor neither waits for nor reads them, Red-flag runs on no input and says so in
 a `coverage.no_vitals` Alert, and the checkpoint opens.
+
+**Symptom rules (synthetic-0.2, 25 Nov 2026).** `red_flag_symptoms.py` matches a starter lexicon
+in Thai and English: chest pain, stroke signs, severe breathing difficulty, loss of consciousness
+or sudden confusion, seizure, severe bleeding, tongue or throat swelling, and suicidal thoughts.
+It reads a chief complaint's text and the labelled turns of an intake conversation. A clear report
+from the patient is CRITICAL. An uncertain or past mention, a relative's report, or a short "yes"
+to an agent's question about the symptom is a WARNING. A denial in the same clause ("ไม่มีอาการ
+เจ็บหน้าอก", "no chest pain"), another person ("my mother") or a hypothetical ("if") raises
+nothing. One Alert per rule cites every item that raised it. INFO coverage Alerts say when there
+was no intake text, or none the rules can read (only unlabelled transcript, or `[partial]` turns).
+Each occurrence is judged on its own words: a time or doubt cue stops at the next symptom phrase,
+and a negation that may cover a list ("no fever and chest pain") gives a WARNING, not silence. A
+"yes" counts only as a whole reply ("ใช่ค่ะ", "yes, I do"). Graphs pinned to `synthetic-0.1` still
+run the 12 thresholds alone, so graphs compiled before the upgrade finish, recover and regenerate.
+Known gaps: ASR errors, synonyms not in the lexicon, caregiver reports without a speaker label.
+The lexicon and severities need the clinical advisor's review (proposal D16).
 
 T1 and T3 compiled from `medx_contracts.examples` match `demo_t1_graph()` and `demo_t3_graph()`
 except for that: the examples (Figure 3.2) wire `read_text -> red_flag`, ours do not, because
@@ -214,8 +231,9 @@ runs as finished once the checkpoint is decided.
 - An own-model (LLM) Pharma Agent: only the rules Provider has a handler.
 - Route-specific dose range checks and pharmacist-reviewed allergy cross-reactivity rules.
 - The dictionaries need a pharmacist's and the clinical advisor's review before any use beyond
-  synthetic data. Red-flag rules read raw vitals only; rules on Reader Findings (symptoms) wait for
-  the clinical advisor (proposal D8/D16).
+  synthetic data. Red-flag's symptom rules read the raw intake text with a synthetic lexicon
+  (synthetic-0.2); the clinical advisor still has to approve the rules (proposal D8/D16).
+- Red-flag scores that need data the contract lacks (NEWS2, GCS: supplemental oxygen, consciousness).
 Done since: the T2 and T3 handlers above (image Readers, lab fallback ranges, the rules Pharma
 Agent), and the backend runs `default_registry` and registers `rules:pharma` on the Gateway, 18 Nov
 2026. Before that: the backend wiring (`backend/src/medx_backend/runtime/`: compile jobs, the Postgres
@@ -248,3 +266,22 @@ lab results are marked; rules versions name logic and data. Skipped on purpose:
   if the pharmacist wants them compared.
 - Earlier active orders are checked again at each T3 checkpoint. An order list named by
   `supersedes_item_id` drops out once its replacement enters the Snapshot.
+
+## Review notes, 25 Nov 2026 (Red-flag synthetic-0.2)
+
+Codex gpt-6.2-sol designed the symptom rules and reviewed the build twice. Fixed: denials that
+span a verb ("ไม่ได้คิดฆ่าตัวตาย") or cover a list ("no chest pain or throat swelling"); a negation
+that may cover a list ("no fever and chest pain") now gives a WARNING; "another person" needs the
+patient not to be the subject after it ("พ่อพาผมมาเพราะผมเจ็บหน้าอก" alerts, "แม่ผมเจ็บหน้าอก"
+doesn't); every occurrence is judged, nested Thai phrases aren't judged twice, and time cues stop at
+the next symptom; English and Thai are matched separately in mixed text; "yes" must be the whole
+reply; graphs pinned to `synthetic-0.1` still run; the queue counts cached Red-flag Alerts and each
+critical rule once per visit; an allergy from any visit refreshes T3 and makes every older pending
+pharmacy review stale.
+
+Skipped on purpose:
+- NEWS2 and GCS: the contract's Vitals has no supplemental oxygen or consciousness level, so a score
+  would rest on guesses.
+- A backend test for a cached Red-flag Alert reaching the queue: building a running graph whose
+  Red-flag is a cache hit takes a decided earlier graph with identical inputs; the query change is
+  small and the uncached path is tested.

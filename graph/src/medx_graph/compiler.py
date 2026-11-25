@@ -36,6 +36,8 @@ from medx_contracts.nodes import NODE_LIBRARY, NodeKind, ProviderKind, Reasoning
 from medx_contracts.snapshot import Snapshot
 from pydantic import Field, model_validator
 
+from .nodes import red_flag_symptoms
+
 
 class CompileError(ValueError):
     """The graph could not be built or failed validation. `problems` lists every reason."""
@@ -273,8 +275,11 @@ def _select_nodes(
             for item_id in ids(of(t)):
                 add(image_reader_id(prefix, item_id), kind, [item_id])
 
+    # Red-flag reads raw vitals and the patient's own words (chief complaint, intake conversation) directly,
+    # never a Reader's output, so a slow or failed model can't delay or hide an Alert.
+    symptom_text = [i for i in text if i.kind in red_flag_symptoms.TEXT_KINDS]
     nodes.append(GraphNode(node_id="red_flag", kind=NodeKind.RED_FLAG,
-                           provider=profile.provider(NodeKind.RED_FLAG), input_item_ids=ids(vitals)))
+                           provider=profile.provider(NodeKind.RED_FLAG), input_item_ids=ids([*vitals, *symptom_text])))
 
     if stage is Stage.T3:
         meds = [i for i in snapshot.items if isinstance(i, MedicationList)]

@@ -416,7 +416,7 @@ def test_clinical_staff_records_allergy_snapshot(client):
     assert client.post(url, json=item, headers=admin).status_code == 403
     response = client.post(url, json=item, headers=nurse)
     assert response.status_code == 201
-    assert response.json()["graph_id"] is None
+    assert response.json()["graph_id"] is not None  # the demo encounter has new orders, so T3 refreshes
     saved = next(i for i in client.get(f"/patients/{PATIENT}/timeline", headers=nurse).json()
                  if i["item_id"] == item["item_id"])
     assert saved["allergens"] == ["amoxicillin"] and recent(saved["available_at"])

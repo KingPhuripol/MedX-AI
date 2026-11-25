@@ -137,7 +137,7 @@ NODE_LIBRARY: dict[NodeKind, NodeSpec] = {
         NodeSpec(
             kind=NodeKind.RED_FLAG,
             description="Checks danger signs with predefined rules. Mandatory in every graph.",
-            accepts=frozenset({TypeName.FINDINGS, TypeName.VITALS}),
+            accepts=frozenset({TypeName.FINDINGS, TypeName.VITALS, TypeName.CLINICAL_TEXT}),
             produces=frozenset({TypeName.ALERTS}),
             providers=frozenset({ProviderKind.RULES}),
             mandatory=True,

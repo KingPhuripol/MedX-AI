@@ -163,7 +163,7 @@ def demo_t1_graph() -> tuple[CaseGraph, Snapshot]:
                 provider=ProviderRef(kind=ProviderKind.RULES, name="rules:vitals"),
                 input_item_ids=["it-vitals"],
             ),
-            GraphNode(node_id="red_flag", kind=NodeKind.RED_FLAG, provider=RULES, input_item_ids=["it-vitals"]),
+            GraphNode(node_id="red_flag", kind=NodeKind.RED_FLAG, provider=RULES, input_item_ids=["it-vitals", "it-intake"]),
             GraphNode(node_id="reasoning", kind=NodeKind.REASONING, provider=OWN, task=ReasoningTask.DEPARTMENT),
             GraphNode(
                 node_id="nurse_check",
@@ -207,7 +207,7 @@ def demo_t1_outputs() -> dict[str, object]:
             findings=[Finding(label="low SpO2", detail="91%", evidence=["it-vitals"])], **common,
         ),
         "red_flag": Alerts(
-            output_id="o-t1-alerts", node_id="red_flag", cites=["it-vitals", "o-t1-text", "o-t1-vitals"],
+            output_id="o-t1-alerts", node_id="red_flag", cites=["it-vitals", "it-intake", "o-t1-text", "o-t1-vitals"],
             rule_set_version="0.1",
             alerts=[Alert(rule_id="vitals.spo2_lt_92", severity=AlertSeverity.WARNING, message="SpO2 91%",
                           evidence=["it-vitals"])],
@@ -285,7 +285,7 @@ def demo_t2_graph() -> tuple[CaseGraph, Snapshot]:
                       provider=ProviderRef(kind=ProviderKind.RULES, name="rules:vitals"),
                       input_item_ids=["it-vitals", "it-cbc"]),
             GraphNode(node_id="read_cxr", kind=NodeKind.READER_CXR, provider=OWN, input_item_ids=["it-cxr"]),
-            GraphNode(node_id="red_flag", kind=NodeKind.RED_FLAG, provider=RULES, input_item_ids=["it-vitals"]),
+            GraphNode(node_id="red_flag", kind=NodeKind.RED_FLAG, provider=RULES, input_item_ids=["it-vitals", "it-intake"]),
             GraphNode(node_id="reasoning", kind=NodeKind.REASONING, provider=OWN, task=ReasoningTask.CARE),
             GraphNode(node_id="doctor_check", kind=NodeKind.HUMAN_CHECKPOINT, provider=_human(StaffRole.DOCTOR),
                       reviewer_role=StaffRole.DOCTOR),
@@ -322,7 +322,7 @@ def demo_t3_graph() -> tuple[CaseGraph, Snapshot]:
         created_at=T3_TIME,
         nodes=[
             GraphNode(node_id="read_text", kind=NodeKind.READER_TEXT, provider=OWN, input_item_ids=["it-intake"]),
-            GraphNode(node_id="red_flag", kind=NodeKind.RED_FLAG, provider=RULES, input_item_ids=["it-vitals"]),
+            GraphNode(node_id="red_flag", kind=NodeKind.RED_FLAG, provider=RULES, input_item_ids=["it-vitals", "it-intake"]),
             GraphNode(node_id="pharma", kind=NodeKind.PHARMA_AGENT,
                       provider=ProviderRef(kind=ProviderKind.RULES, name="rules:pharma", model_version="0.1"),
                       input_item_ids=["it-new-orders", "it-home-meds"]),

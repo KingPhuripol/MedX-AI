@@ -270,8 +270,8 @@ async def add_item(
     )
     try:
         await session.flush()  # the item first: a duplicate id fails here, and the job points to it
-        stage = await jobs.home_review_stage(session, item) if isinstance(item, HomeMedicationReview) else None
-        job = jobs.enqueue(session, item, seq=row.seq, created_at=now, stage=stage)
+        refresh = await jobs.pharmacy_refresh_stage(session, item)
+        job = jobs.enqueue(session, item, seq=row.seq, created_at=now, refresh=refresh)
         await events.item_added(session, item)
         await session.commit()
     except IntegrityError as e:
@@ -482,16 +482,21 @@ async def queue(
         decided_roles[(pid, encounter_id)].add(StaffRole(reviewer))
     # Critical Red-flag Alerts of graphs still running, so a patient moves up before slower model nodes
     # finish and the checkpoint opens (Red-flag never waits on a model). Once the checkpoint waits, its
-    # own alerts count instead.
-    early_critical: dict[tuple[str, str | None], int] = defaultdict(int)
+    # own alerts count instead. Outputs are found through each node run's output ids, so a cache hit (an
+    # Alerts row owned by an earlier graph) counts too. A rule counts once per visit: two graphs of the
+    # same encounter read the same chief complaint or vitals and raise the same Alert.
+    early_critical: dict[tuple[str, str | None], set[str]] = defaultdict(set)
+    run, out = models.NodeRunRow, models.Output
     for pid, encounter_id, payload in await session.execute(
-        select(g.patient_id, g.encounter_id, models.Output.payload)
-        .join(models.Output, models.Output.graph_id == g.graph_id)
+        select(g.patient_id, g.encounter_id, out.payload)
+        .join(run, run.graph_id == g.graph_id)
+        .join(out, run.output_ids.contains(func.jsonb_build_array(out.output_id)))
         .where(~g.experiment, g.status.in_([GraphStatus.COMPILED.value, GraphStatus.RUNNING.value]),
-               models.Output.output_type == TypeName.ALERTS.value, models.Output.origin == "node")
+               out.output_type == TypeName.ALERTS.value, out.origin == "node")
     ):
-        early_critical[(pid, encounter_id)] += sum(
-            a.get("severity") == AlertSeverity.CRITICAL.value for a in payload.get("alerts", [])
+        early_critical[(pid, encounter_id)].update(
+            a.get("rule_id", "") for a in payload.get("alerts", [])
+            if a.get("severity") == AlertSeverity.CRITICAL.value
         )
     item = models.DataItem
     last_item = {
@@ -537,8 +542,9 @@ async def queue(
                 waiting_for=waiting_for,
                 latest_graph_id=graph_id,
                 pending_checkpoints=len(pending),
-                critical_alerts=sum(a.severity == AlertSeverity.CRITICAL for cp in pending for a in cp.alerts)
-                + early_critical.get(visit, 0),
+                critical_alerts=len(early_critical.get(visit, set()) | {
+                    a.rule_id for cp in pending for a in cp.alerts if a.severity == AlertSeverity.CRITICAL
+                }),
                 updated_at=max(t for t in times if t is not None),
             )
         )
