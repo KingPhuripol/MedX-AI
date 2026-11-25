@@ -12,7 +12,7 @@ runtime's voice loop (`runtime/voice.py`).
   kind; a second call is a no-op.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -28,6 +28,8 @@ FINAL = frozenset({Status.COMPLETED, Status.FAILED, Status.EXPIRED})
 OPEN = (str(Status.ACTIVE), str(Status.EXTRACTING))
 
 DISPATCH, DELETE_ROOM = "dispatch", "delete_room"
+CLAIM_TIMEOUT = timedelta(seconds=90)
+WORKER_UNAVAILABLE = "voice_worker_unavailable"
 EXTRACTING_TIMEOUT = "extracting_timeout"
 """The `error` of a session the sweep failed because extraction never finished."""
 
@@ -62,6 +64,11 @@ def usage(
         models.VoiceUsage(at=at, session_id=row.session_id, patient_id=row.patient_id, event=event, actor=actor,
                           **numbers)
     )
+
+
+async def get_dispatch(session: AsyncSession, session_id: str) -> models.VoiceOutbox | None:
+    o = models.VoiceOutbox
+    return await session.scalar(select(o).where(o.session_id == session_id, o.kind == DISPATCH))
 
 
 async def queue(session: AsyncSession, row: models.VoiceSessionRow, kind: str, at: datetime) -> None:
@@ -130,11 +137,18 @@ async def sweep_one(session: AsyncSession, now: datetime) -> str | None:
     """Close one session whose time is up, in the caller's transaction. Its id, or None when none is due.
 
     Sessions another transaction holds are skipped (SKIP LOCKED); the next sweep gets them."""
-    s = models.VoiceSessionRow
+    s, o = models.VoiceSessionRow, models.VoiceOutbox
+    # Older workers could leave a failed dispatch attached to an active session. Recover those
+    # rows on startup as well as closing sessions whose deadline has passed.
+    terminal_dispatch = select(o.id).where(
+        o.session_id == s.session_id, o.kind == DISPATCH,
+        or_(o.status == "failed", (o.status == "skipped") & (o.error == "livekit_not_allowlisted"),
+            (o.status == "sent") & (s.worker_id.is_(None)) & (o.finished_at <= now - CLAIM_TIMEOUT)),
+    ).exists()
     row = await session.scalar(
         select(s)
         .where(s.status.in_(OPEN),
-               or_((s.status == str(Status.ACTIVE)) & (s.expires_at <= now),
+               or_((s.status == str(Status.ACTIVE)) & ((s.expires_at <= now) | terminal_dispatch),
                    (s.status == str(Status.EXTRACTING)) & (s.extracting_deadline <= now)))
         .order_by(s.created_at, s.session_id)
         .limit(1)
@@ -143,5 +157,11 @@ async def sweep_one(session: AsyncSession, now: datetime) -> str | None:
     )
     if row is None:
         return None
-    await close_if_due(session, row, now)
+    if not await close_if_due(session, row, now):
+        dispatch = await get_dispatch(session, row.session_id)
+        if dispatch.status == "sent":
+            row.error = WORKER_UNAVAILABLE
+        else:
+            row.error = "livekit_not_allowlisted" if dispatch.error == "livekit_not_allowlisted" else "livekit_dispatch_failed"
+        await change(session, row, Status.FAILED, now, actor=None)
     return row.session_id

@@ -7,10 +7,11 @@ import asyncio
 from datetime import timedelta
 
 import pytest
-from conftest import SYN, FakeModel, cxr, items_t1, lab, setup_graph, snap
+from conftest import EXT_TEXT, SYN, FakeModel, cxr, identity, items_t1, lab, profile_with, setup_graph, snap
 from medx_contracts import examples as ex
+from medx_contracts.api import RegenerateRequest
 from medx_contracts.common import DataPolicy, FileRef, ImageFormat, MedicationEntry, TypeName
-from medx_contracts.data import CTVolume, LabResult, LabSeries, MedicationList, MedicationListKind
+from medx_contracts.data import CTVolume, LabResult, LabSeries, MedicationList, MedicationListKind, MRIVolume
 from medx_contracts.graph import GraphNode, GraphStatus, NodeStatus, ProviderRef
 from medx_contracts.model_io import ReaderResponse, RunContext, to_outputs
 from medx_contracts.nodes import NodeKind, ProviderKind
@@ -26,11 +27,13 @@ from medx_contracts.outputs import (
 from medx_contracts.snapshot import build_snapshot
 
 from medx_graph import (
+    CompileError,
     ExecutorConfig,
     FailureKind,
     ModelResult,
     NodeFailure,
     Stage,
+    compile_regeneration,
     default_registry,
     demo_profile,
     execute,
@@ -179,8 +182,12 @@ def test_own_model_cxr_reader_is_unsupported_with_a_reason():
     assert isinstance(res, NodeFailure) and res.kind is FailureKind.UNSUPPORTED and res.message == OWN_IMAGE_DEFERRED
 
 
-def test_ct_reader_is_unsupported_and_the_graph_still_reaches_the_doctor(store):
-    graph = setup_graph(store, snap([*items_t1(), lab(), ct()], ex.T2_TIME), Stage.T2)
+@pytest.mark.parametrize("provider", [OWN_DEV, EXT_TEXT])
+@pytest.mark.parametrize("volume_type", [CTVolume, MRIVolume])
+def test_volume_is_unsupported_and_the_graph_still_reaches_the_doctor(store, provider, volume_type):
+    volume = volume_type.model_validate(ct().model_dump(exclude_unset=True))
+    graph = setup_graph(store, snap([*items_t1(), lab(), volume], ex.T2_TIME), Stage.T2,
+                        profile_with(reasoning__care=provider))
     ct_node = next(n.node_id for n in graph.nodes if n.kind is NodeKind.READER_CT_MRI)
     model = SpecialistModel()
     assert run(store, model) is GraphStatus.WAITING_CONFIRMATION
@@ -188,6 +195,8 @@ def test_ct_reader_is_unsupported_and_the_graph_still_reaches_the_doctor(store):
     run_ = store.run("g1", ct_node)
     assert run_.status is S.FAILED and run_.error == f"unsupported: {CT_MRI_DEFERRED}"
     assert store.run("g1", "reasoning").status is S.DONE  # the lab still counts as a test result
+    assert model.seen["reasoning"][0] == provider
+    assert any(isinstance(out, CareSuggestion) for out in store.outputs_of("g1", "reasoning"))
     assert store.run("g1", "doctor_check").status is S.WAITING_CONFIRMATION
 
 
@@ -462,3 +471,43 @@ def test_profile_from_providers_puts_a_specialist_in_the_cxr_slot():
     assert profile.provider(NodeKind.PHARMA_AGENT).model_version == pharma.RULES_VERSION
     with pytest.raises(Exception, match="no Provider"):
         profile_from_providers("gw", [qwen], {"reader_text": "qwen-9b"}).provider(NodeKind.READER_CXR)
+
+
+@pytest.mark.parametrize("policy", [DataPolicy.EXTERNAL_ALLOWED, DataPolicy.LOCAL_ONLY])
+def test_regenerate_ct_with_external_care_respects_volume_policy(store, policy):
+    volume = ct().model_copy(update={"data_policy": policy})
+    snapshot = snap([lab(), volume], ex.T2_TIME)
+    profile = profile_with()
+    parent = setup_graph(store, snapshot, Stage.T2, profile)
+    request = RegenerateRequest(provider_overrides={"reasoning": EXT_TEXT})
+    if policy is DataPolicy.LOCAL_ONLY:
+        with pytest.raises(CompileError, match="local_only"):
+            compile_regeneration(parent, snapshot, request, profile, identity("child"))
+        return
+    child = compile_regeneration(parent, snapshot, request, profile, identity("child"))
+    store.add_graph(child, snapshot)
+    assert run(store, SpecialistModel(), "child") is GraphStatus.WAITING_CONFIRMATION
+    assert store.run("child", "read_ct_it-ct").error == f"unsupported: {CT_MRI_DEFERRED}"
+    assert store.run("child", "reasoning").status is S.DONE
+
+
+def test_regenerate_legacy_ct_graph_with_explicit_reader_and_reasoning_swaps(store):
+    snapshot = snap([lab(), ct()], ex.T2_TIME)
+    legacy = setup_graph(store, snapshot, Stage.T2, profile_with(reader_ct_mri=OWN_DEV))
+    profile = profile_with()
+    ct_reader = "read_ct_it-ct"
+    request = RegenerateRequest(provider_overrides={
+        "reasoning": EXT_TEXT, ct_reader: profile.provider(NodeKind.READER_CT_MRI),
+    })
+    child = compile_regeneration(legacy, snapshot, request, profile, identity("child"))
+    assert legacy.node(ct_reader).provider == OWN_DEV
+    assert [edge.type for edge in child.edges if edge.source == ct_reader] == [TypeName.FINDINGS]
+
+
+def test_unsupported_volume_alone_cannot_supply_evidence_for_care(store):
+    setup_graph(store, snap([ct()], ex.T2_TIME), Stage.T2, profile_with(reasoning__care=EXT_TEXT))
+    model = SpecialistModel()
+    assert run(store, model) is GraphStatus.WAITING_CONFIRMATION
+    assert not model.calls
+    [result] = store.outputs_of("g1", "reasoning")
+    assert result.output_type == TypeName.ABSTENTION

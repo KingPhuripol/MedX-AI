@@ -32,6 +32,7 @@ docker compose up --build    # Postgres 16, SeaweedFS (S3), backend
 ```
 
 - Backend: http://localhost:8000/docs. `GET /health/ready` says whether Postgres and storage answer.
+- Follow a synthetic visit through staff actions, API calls, events and model work in the [Clinical Front Door walkthrough](docs/clinical-front-door-walkthrough.md).
 - How to call the API, and what maps to what (endpoints, roles, tables, tasks): [docs/api/](docs/api/README.md).
 - On startup the backend migrates the database and adds the demo data if it's missing (`python -m medx_backend.seed`, dev only):
   - users `nurse-demo`, `doctor-demo`, `pharmacist-demo` and `admin-demo`, password `medx-demo`;

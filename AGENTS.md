@@ -18,6 +18,8 @@ The how and why of the runtime is in [docs/decisions/case-graph-runtime.md](docs
 
 ## Where the truth lives
 
+Read [shared project memory](docs/project-memory/README.md) when picking up work or recovering a previous decision. Update the relevant note when a decision changes, a dataset becomes usable or an experiment produces a result.
+
 | What | Where |
 |---|---|
 | What we build and why | The proposal v9.6, in `ReportProposal/docs/00`–`21`. That folder is in the shared project folder next to this repo, not in git. Docs 03–07 cover the Case Graph |

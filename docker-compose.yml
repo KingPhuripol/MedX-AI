@@ -13,6 +13,43 @@ name: medx
 # If you set it in .env, keep all four (plus any ASR server).
 x-local-only-allowlist: &local_only_allowlist ${MEDX_VOICE_LOCAL_ONLY_ALLOWLIST:-ws://localhost:7880,http://livekit:7880,ws://127.0.0.1:7880,http://backend:8000}
 
+x-gateway-environment: &gateway_environment
+  MEDX_GATEWAY_PROVIDERS_FILE: /etc/medx/providers.json
+  MEDX_GATEWAY_QWEN_BASE_URL:
+  MEDX_GATEWAY_QWEN_API_KEY:
+  MEDX_GATEWAY_QWEN_MODEL:
+  MEDX_GATEWAY_QWEN_REVISION:
+  MEDX_GATEWAY_GEMMA_BASE_URL:
+  MEDX_GATEWAY_GEMMA_API_KEY:
+  MEDX_GATEWAY_GEMMA_MODEL:
+  MEDX_GATEWAY_GEMMA_REVISION:
+  MEDX_GATEWAY_LOCAL_ONLY_ALLOWLIST:
+  MEDX_GATEWAY_USER_AGENT:
+  MEDX_GATEWAY_EXTERNAL_NAME:
+  MEDX_GATEWAY_EXTERNAL_BASE_URL:
+  MEDX_GATEWAY_EXTERNAL_API_KEY:
+  MEDX_GATEWAY_EXTERNAL_MODEL:
+  MEDX_GATEWAY_EXTERNAL_REVISION:
+  MEDX_GATEWAY_EXTERNAL_ALLOWLIST:
+  MEDX_GATEWAY_SPECIALIST_NAME:
+  MEDX_GATEWAY_SPECIALIST_URL:
+  MEDX_GATEWAY_SPECIALIST_API_KEY:
+  MEDX_GATEWAY_SPECIALIST_MODEL:
+  MEDX_GATEWAY_SPECIALIST_REVISION:
+  MEDX_GATEWAY_TIMEOUT_S:
+  MEDX_GATEWAY_MAX_CONCURRENCY:
+  MEDX_GATEWAY_MAX_TOKENS:
+  MEDX_GATEWAY_MAX_IMAGE_BYTES:
+  MEDX_GATEWAY_REQUIRE_PINNED_REVISION:
+
+x-provider-registry: &provider_registry
+  type: bind
+  source: ${MEDX_GATEWAY_PROVIDERS_FILE:-./gateway/src/medx_gateway/providers.json}
+  target: /etc/medx/providers.json
+  read_only: true
+  bind:
+    create_host_path: false
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -60,6 +97,7 @@ services:
       - path: .env
         required: false
     environment:
+      <<: *gateway_environment
       MEDX_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-medx}:${POSTGRES_PASSWORD:-medx}@postgres:5432/${POSTGRES_DB:-medx}
       MEDX_S3_ENDPOINT_URL: http://s3:8333
       MEDX_S3_ACCESS_KEY: ${MEDX_S3_ACCESS_KEY:-medx}
@@ -77,6 +115,7 @@ services:
     # Reload on code changes; the bind mount below makes edits visible without a rebuild.
     command: ["sh", "-c", "alembic upgrade head && python -m medx_backend.seed && exec uvicorn medx_backend.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir src"]
     volumes:
+      - *provider_registry
       - ${MEDX_TMT_DATA_DIR:-./data/pharma}:/app/data/pharma:ro
       - ./backend/src:/app/backend/src
       - ./backend/migrations:/app/backend/migrations
@@ -154,6 +193,7 @@ services:
       args:
         VOICE_EXTRAS: ${MEDX_VOICE_EXTRAS:-}
     environment:
+      <<: *gateway_environment
       MEDX_LIVEKIT_URL: ws://127.0.0.1:7880  # same network namespace as the livekit service
       MEDX_LIVEKIT_API_KEY:
       MEDX_LIVEKIT_API_SECRET:
@@ -172,19 +212,11 @@ services:
       MEDX_VOICE_EXTRACTION_PROVIDER:
       MEDX_VOICE_QUESTION_HELP:
       PAXA_API_KEY:
-      MEDX_GATEWAY_QWEN_BASE_URL:
-      MEDX_GATEWAY_QWEN_API_KEY:
-      MEDX_GATEWAY_QWEN_MODEL:
-      MEDX_GATEWAY_QWEN_REVISION:
-      MEDX_GATEWAY_GEMMA_BASE_URL:
-      MEDX_GATEWAY_GEMMA_API_KEY:
-      MEDX_GATEWAY_GEMMA_MODEL:
-      MEDX_GATEWAY_GEMMA_REVISION:
-      MEDX_GATEWAY_LOCAL_ONLY_ALLOWLIST:
-      MEDX_GATEWAY_USER_AGENT:
       MEDX_GATEWAY_CALL_LOG_PATH: /home/medx/var/calls.jsonl
     network_mode: "service:livekit"
     volumes:
+      - *provider_registry
+      - voice-calls:/home/medx/var
       - voice-models:/home/medx/.cache  # Hugging Face cache for Typhoon weights, filled on first load
     depends_on:
       livekit:
@@ -196,3 +228,4 @@ volumes:
   postgres-data:
   s3-data:
   voice-models:
+  voice-calls:

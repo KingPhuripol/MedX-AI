@@ -129,8 +129,15 @@ exposure, patient applicability and the source conditions.
    and screens the new orders and their pairs with confirmed home medicines against FEST and DDInter.
 3. The pharmacist reviews the cited findings and records a checkpoint decision. T3 retains
    conflicting intake evidence and marks unknown allergy status for review. A later allergy
-   entry reaches the next new or replacement order's live run. Earlier reports retain their
-   original assessment.
+   entry is included the next time T3 runs, such as after a replacement order or a revised
+   home review.
+
+**Open issue on `main` at `a8bbae0`.** Saving a new allergy after T3 opens emits
+`item_added` and returns `graph_id: null`. The earlier report can still be signed.
+An order replacement or a revised full home review instead creates a new T3 and rejects
+sign-off on the previous pending report with `409 stale_pharmacy_review`. The
+[synthetic visit walkthrough](clinical-front-door-walkthrough.md#t3--the-pharmacist-reviews-a-proposed-prescription)
+shows the difference.
 
 The synthetic integration case selected clarithromycin and simvastatin from TMT and recorded
 clarithromycin in the allergy history. Both sources flagged the pair, DDInter reported

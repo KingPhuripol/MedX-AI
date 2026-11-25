@@ -1,5 +1,7 @@
 # MedX backend API guide
 
+The [Clinical Front Door walkthrough](../clinical-front-door-walkthrough.md) follows a nurse, doctor and pharmacist through a synthetic visit and identifies each API call, event and model-backed step.
+
 For people who build the Clinical Dashboard and the Voice Agent. The current contract is
 **v1.5.0**. See [home medication review and screening](../tmt-reconciliation.md)
 for the catalogue and medication screening endpoints.
@@ -15,7 +17,7 @@ for the catalogue and medication screening endpoints.
 3. [Conventions](#conventions): errors, request ids, retries, server-owned fields
 4. [Endpoints](#endpoints): auth, patients and items, files, graphs and Snapshots, checkpoints, queue, live events, voice sessions, health
 5. [Internal endpoints](#internal-endpoints) (not in the contract)
-6. [Not built yet](#not-built-yet)
+6. [Open implementation and verification work](#open-implementation-and-verification-work)
 7. [Open questions](#open-questions)
 
 ## Run it
@@ -312,7 +314,7 @@ To try the rules without writing anything, leave a review out: the answer is 422
 | `GET /queue?role=` | `read_patient` | → `list[QueueEntry]` | 200 |
 
 - `role` defaults to the caller's role. Any staff member may ask for any role.
-- A patient is in a role's queue when a checkpoint for that role is waiting. With nothing waiting, the patient is one stage after the last decided checkpoint (T1 if none). `admin` sees every patient at their earliest waiting stage.
+- The queue shows each patient's current encounter. Only its waiting checkpoints, decisions, alerts and activity count. Earlier visits remain accessible through the patient's checkpoints and graphs. With nothing waiting, the patient is one stage after the last decided checkpoint (T1 if none). `admin` sees every patient at their earliest waiting stage.
 - Sorted by critical alerts (most first), then oldest `updated_at`.
 
 ```bash
@@ -388,7 +390,7 @@ POST /voice/sessions (+ LiveKit dispatch, from the outbox)
 ```
 
 - At most one `active` session per patient. Creating a second gets 409 `active_session_exists`; `detail` names the active one. After a reload, find it with `GET /voice/sessions?patient_id=...`.
-- **Token only while active.** Each read of an active session (create, list or get) returns a fresh LiveKit join token for the caller, valid until `expires_at`. Each mint writes a usage row. Tokens are never stored. Other statuses have `token: null`.
+- **Token only while active.** While LiveKit dispatch or the worker claim is pending, the active session has `token: null`. Read it again on `voice_session_updated` or poll by ID. Once dispatch succeeds and the worker claims the session, each read of the active session returns a fresh join token for the caller, valid until `expires_at`. Terminal dispatch failure closes the session with `error: livekit_dispatch_failed`. If no worker claims an accepted dispatch within 90 seconds, the session fails with `error: voice_worker_unavailable` and staff can start a new session. Each mint writes a usage row. Tokens are never stored. Other statuses have `token: null`.
 - **Speaker and observers.** The staff member who created the session gets the identity `speaker-<session_id>`, which may publish a microphone (`canPublishSources: ["microphone"]`) and data: the patient talks (or types) on that device. Everyone else gets a subscribe-only token with their own `observer-<user_id>-...` identity. A second tab of the creator takes the speaker's place.
 - **Data policy.** Each session stores `local_only` unless the patient has the internal `external_speech_ok` flag, `MEDX_VOICE_EXTERNAL_SPEECH=true` and `MEDX_ENVIRONMENT` is `dev` or `staging` (the setting is refused anywhere else at startup). The flag isn't in the contract. Only the seed (on its role-play patient `p-demo-001`) and the admin CLI's `allow-external-speech` set it. The contract's `synthetic` label doesn't count, because `POST /patients` puts it on every patient. The worker reads the policy from the internal GET; the dashboard response doesn't show it.
 - A session lasts `MEDX_VOICE_SESSION_TTL_MINUTES`, default 15. `extracting` lasts `MEDX_VOICE_EXTRACTING_SECONDS`, default 120, then the session fails with `error: "extracting_timeout"`. The runtime's sweep applies both every few seconds, and a request that reads or touches the session applies them first.
@@ -456,7 +458,7 @@ curl -s $B/internal/voice/sessions/vs-0123456789ab/status -H "Authorization: Bea
   -H 'content-type: application/json' -d '{"status":"extracting","generation":1,"usage":{"audio_seconds":95.5}}'
 ```
 
-**Dispatch and room deletion** (no endpoint). Creating a session writes a `dispatch` row to `voice_outbox` in the same transaction; every end writes a `delete_room` row. The runtime's voice loop sends them with LiveKit's Twirp API: `AgentDispatchService/CreateDispatch` (agent `MEDX_VOICE_AGENT_NAME`, default `medx-intake`, room `medx-voice-<session_id>`, metadata exactly `{"session_id": "..."}`) and `RoomService/DeleteRoom`. The calls go to `MEDX_LIVEKIT_INTERNAL_URL`, or `MEDX_LIVEKIT_URL` when it is unset. Each row keeps one `request_id` across retries; before a retry the loop checks `ListDispatch`, so a lost answer doesn't make a second dispatch. A room that doesn't exist yet (Twirp `not_found`: the earlier try failed before LiveKit made it) has no dispatch, so the retry sends; other `ListDispatch` failures back off. Failures back off (5 s doubling, up to 5 minutes) and stop after 8 tries. A dispatch for a session that is no longer active is `skipped`, and so is every row when LiveKit isn't configured.
+**Dispatch and room deletion** (no endpoint). Creating a session writes a `dispatch` row to `voice_outbox` in the same transaction; every end writes a `delete_room` row. The runtime's voice loop sends them with LiveKit's Twirp API: `AgentDispatchService/CreateDispatch` (agent `MEDX_VOICE_AGENT_NAME`, default `medx-intake`, room `medx-voice-<session_id>`, metadata exactly `{"session_id": "..."}`) and `RoomService/DeleteRoom`. The calls go to `MEDX_LIVEKIT_INTERNAL_URL`, or `MEDX_LIVEKIT_URL` when it is unset. Each row keeps one `request_id` across retries; before a retry the loop checks `ListDispatch`, so a lost answer doesn't make a second dispatch. A room that doesn't exist yet (Twirp `not_found`: the earlier try failed before LiveKit made it) has no dispatch, so the retry sends; authentication and permission failures terminate immediately. Transient failures back off (5 s doubling, up to 5 minutes) and stop after 8 tries. Terminal dispatch failures close the active session in the same transaction as the outbox update. A dispatch for a session that is no longer active is `skipped`, and so is every row when LiveKit isn't configured.
 
 ### `GET /internal/voice/usage`
 
@@ -472,14 +474,14 @@ ADMIN=$(curl -s $B/auth/login -H 'content-type: application/json' \
 curl -s "$B/internal/audit?patient_id=p-demo-001&limit=5" -H "Authorization: Bearer $ADMIN"
 ```
 
-## Not built yet
+## Open implementation and verification work
 
 | What | State | Task (owner) |
 |---|---|---|
 | Own-model image Readers | The CXR specialist can return Findings. The model's native image path and the CT/MRI Reader are unsupported | S1-R74 follow-up (Nui, Wan) |
 | Pharma Agent evaluation | The T3 checkpoint receives [TMT reconciliation findings](../tmt-reconciliation.md). Pharmacist validation is pending | S1-R38 |
 | Replay | No endpoint. `GET /graphs/{graph_id}/snapshot` already returns what a Replay needs as input | S1-R68 (Nui), S2-R45 |
-| Voice Agent worker | The backend side exists, dispatch included. The worker (`voice/`) is being moved to the internal endpoints; neither has run against a live LiveKit server yet | S1-R33 (Wan, Nano) |
+| Live voice intake | The backend and worker implement dispatch, claim, status and finalize. A local room and dispatch smoke test passed. A full microphone-to-T1 visit with live Providers remains to verify | S1-R33 (Wan, Nano) |
 | Pagination | List endpoints return everything; see [mapping.md](mapping.md#lists-that-will-need-pagination) | contract change, later |
 
 ## Open questions
@@ -487,5 +489,5 @@ curl -s "$B/internal/audit?patient_id=p-demo-001&limit=5" -H "Authorization: Bea
 Places where the code and the contract disagree, or where a choice is still open. (Contract 1.1.0 lists the login 401/429, download 502 and the three decision 409 codes, and no longer says `data_policy` is checked per role. Contract 1.1.1 lists Regenerate's 201 / 422.)
 
 1. **The Voice Agent service can't upload audio.** `audio/webm` is allowed for Voice Agent recordings (`storage.py`), but `POST /patients/{patient_id}/files` is staff only, and no service scope allows uploads. A browser can upload a recording with the staff token; if the worker should store recordings itself, it needs a scope.
-2. **Reads of an active voice session write.** `GET /voice/sessions` and `GET /voice/sessions/{session_id}` mint a token and write a usage row each time. A GET with a side effect is by design (S2-R46), but polling them inflates `minted` counts. The contract doesn't mention it.
+2. **Reads of a joinable voice session write.** `GET /voice/sessions` and `GET /voice/sessions/{session_id}` mint a token and write a usage row once the session is joinable. Polling after that point raises `minted` counts.
 3. **Compile failures have no event.** A compile job that fails (CompileError) is kept with its reasons in `compile_jobs.error` and an audit entry `compile_failed`, but the contract has no event type for it, so the dashboard isn't pushed the failure. It can look the `graph_id` from `ItemCreated` up: `GET /graphs/{graph_id}` answers 404 `compile_failed` with the reasons (or `graph_pending` while it waits).

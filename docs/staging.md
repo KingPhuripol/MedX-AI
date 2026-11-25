@@ -41,7 +41,8 @@ Compose refuses to start if a required one is missing.
 | `MEDX_VOICE_SERVICE_TOKEN` | for voice | The worker's `mxs_...` token (see "Users and service accounts") |
 | `MEDX_LIVEKIT_INTERNAL_URL` | no | The backend's route to LiveKit's server API; default `http://livekit:7880` |
 | `LIVEKIT_MEDIA_BIND` | no | Host address for the media ports 7881/tcp and 7882/udp; default `0.0.0.0` |
-| `MEDX_GATEWAY_*` | no | Model Providers for the runtime and voice extraction (see `.env.example`) |
+| `MEDX_GATEWAY_*` | for model-backed graphs | Configure Providers for text and Reasoning. Set `MEDX_RUNTIME_RULES_ONLY=true` for a rules-only staging run. |
+| `MEDX_TMT_DATA_DIR` | no | Host directory with the [locally built TMT catalogue](tmt-reconciliation.md). Compose mounts it read-only. |
 | `MEDX_CORS_ORIGINS` | no | JSON list of dashboard origins, e.g. `["https://medx-staging.example"]` |
 | `MEDX_FORWARDED_ALLOW_IPS` | no | Address of the reverse proxy as the container sees it, so the real client IP is used (login limit) |
 | `MEDX_LOG_LEVEL` | no | `INFO` by default |

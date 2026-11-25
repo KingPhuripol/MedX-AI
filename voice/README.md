@@ -292,3 +292,26 @@ A third review found nine more. All were real and are fixed as described above:
 - **Paxa model and voice.** `paxa-tts-flash-v2` with `nomyen`, a female Thai voice, because the fixed prompts use the female register (ดิฉัน / ค่ะ). Wan chose v2 with a female voice on 18 Nov 2026. Any female v2 voice works (e.g. `foithong`, `sanaechan`). v1-only voices (`padthai`, `somtam`, …) answer `unknown_voice` on v2. Change with `MEDX_VOICE_PAXA_TTS_MODEL` and `MEDX_VOICE_PAXA_VOICE`.
 - **Audio recordings** are not stored (the backend has no service scope for uploads, docs/api open question 1).
 - The energy VAD is simple; Silero VAD (`livekit-plugins-silero`) would cut utterances better in noise, at the cost of an ONNX dependency.
+
+### Join readiness and operations
+
+With LiveKit configured, session creation returns an active session with a null token. Fetch the session on
+`voice_session_updated` (or poll the individual session) and connect once its token arrives. A token becomes available when LiveKit accepts dispatch and the worker claims the session. An accepted dispatch
+that remains unclaimed for 90 seconds fails with `voice_worker_unavailable`, allowing staff to start a new session.
+A terminal dispatch failure releases the patient's active slot and queues room cleanup. The staff response uses
+`livekit_dispatch_failed`, and the outbox keeps the HTTP status or transport error for operators.
+
+Compose mounts the same read-only Provider registry at `/etc/medx/providers.json` in the backend and worker.
+Set `MEDX_GATEWAY_PROVIDERS_FILE` to its host path to override the packaged definitions. Both services receive
+the bundled registry's Provider variables, allowlists and request limits. When a custom registry references
+additional environment variable names, pass those names to both services in your Compose override.
+
+Worker Gateway calls persist in the `voice-calls` named volume across container replacement. To inspect them, run
+`docker compose exec voice cat /home/medx/var/calls.jsonl`. Match start and finish by call ID and look up the
+voice session ID on the start record. Graph calls are in Postgres. Include this volume in backups and retention.
+
+Run `docker compose exec backend python -m medx_backend.check_connectivity` to check LiveKit ListRooms with the
+configured credentials, each language Provider's model listing, and specialist HTTP reachability. The command
+prints status by dependency, sends no patient data or inference requests, and exits nonzero if a dependency is
+unconfigured or fails. Specialist HTTP reachability alone does not verify model inference. API liveness and
+database/storage readiness continue to use their existing health endpoints.
