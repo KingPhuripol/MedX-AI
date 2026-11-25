@@ -454,21 +454,21 @@ async def queue(
     role = role or StaffRole(user.role)
     patients = (await session.scalars(select(models.Patient).order_by(models.Patient.created_at))).all()
 
-    waiting: dict[str, list] = defaultdict(list)
+    waiting: dict[tuple[str, str | None], list] = defaultdict(list)
     for v in await checkpoints.views(session, status=CheckpointStatus.WAITING):
-        waiting[v.checkpoint.patient_id].append(v.checkpoint)
+        waiting[(v.graph.patient_id, v.graph.encounter_id)].append(v.checkpoint)
 
     g, j = models.Graph, models.CompileJob
     # Live graphs per patient, oldest data first, without loading the graph and Snapshot JSON. A graph
     # without a job (the seed) counts as older than any compiled one.
-    graphs: dict[str, list] = defaultdict(list)
+    graphs: dict[tuple[str, str | None], list] = defaultdict(list)
     for r in await session.execute(
         select(g.patient_id, g.graph_id, g.encounter_id, g.reviewer_role, g.created_at)
         .outerjoin(j, j.graph_id == g.graph_id)
         .where(~g.experiment)
         .order_by(func.coalesce(j.trigger_seq, 0), g.created_at, g.graph_id)
     ):
-        graphs[r.patient_id].append(r)
+        graphs[(r.patient_id, r.encounter_id)].append(r)
     # Decided checkpoints only matter for their reviewer role, which the ConfirmedResult records
     # (check_reviewer makes it the checkpoint's reviewer_role), so they aren't loaded in full.
     decided_roles: dict[tuple[str, str | None], set[StaffRole]] = defaultdict(set)
@@ -493,32 +493,33 @@ async def queue(
         early_critical[(pid, encounter_id)] += sum(
             a.get("severity") == AlertSeverity.CRITICAL.value for a in payload.get("alerts", [])
         )
-    last_item = dict(
-        (await session.execute(
-            select(models.DataItem.patient_id, func.max(models.DataItem.created_at))
-            .where(store.live_items()).group_by(models.DataItem.patient_id)
-        )).all()
-    )
+    item = models.DataItem
+    last_item = {
+        (pid, encounter_id): at for pid, encounter_id, at in await session.execute(
+            select(item.patient_id, item.encounter_id, func.max(item.created_at))
+            .where(store.live_items()).group_by(item.patient_id, item.encounter_id)
+        )
+    }
 
     entries = []
     for p in patients:
-        pending = waiting.get(p.patient_id, [])
+        visit = (p.patient_id, p.encounter_id)
+        pending = waiting.get(visit, [])
         if role != StaffRole.ADMIN and pending:
             pending = [cp for cp in pending if cp.reviewer_role == role]
             if not pending:
                 continue  # waiting only on other reviewers
-        current = [r for r in graphs.get(p.patient_id, []) if r.encounter_id == p.encounter_id]
+        current = graphs.get(visit, [])
         if pending:
             # The earliest stage waiting; within it the newest graph, which was compiled from the most data.
-            ordered = graphs.get(p.patient_id, [])
-            rank = {r.graph_id: i for i, r in enumerate(ordered)}
-            made = {r.graph_id: r.created_at for r in ordered}
+            rank = {r.graph_id: i for i, r in enumerate(current)}
+            made = {r.graph_id: r.created_at for r in current}
             first = min(pending, key=lambda cp: (list(NEXT_STAGE).index(STAGE_OF_ROLE[cp.reviewer_role]),
                                                  -rank.get(cp.graph_id, -1)))
             stage, waiting_for = STAGE_OF_ROLE[first.reviewer_role], first.reviewer_role
             graph_id, graph_at = first.graph_id, made.get(first.graph_id)
         else:
-            done = [STAGE_OF_ROLE[r] for r in decided_roles.get((p.patient_id, p.encounter_id), ()) if r in STAGE_OF_ROLE]
+            done = [STAGE_OF_ROLE[r] for r in decided_roles.get(visit, ()) if r in STAGE_OF_ROLE]
             last = max(done, key=list(NEXT_STAGE).index) if done else None
             stage, waiting_for = (NEXT_STAGE[last] if last else Stage.T1_NURSE), None
             if role != StaffRole.ADMIN and stage != STAGE_OF_ROLE[role]:
@@ -527,7 +528,7 @@ async def queue(
             chosen = next((r for r in reversed(current) if r.reviewer_role == wanted), None)
             chosen = chosen or (current[-1] if current else None)
             graph_id, graph_at = (chosen.graph_id, chosen.created_at) if chosen else (None, None)
-        times = [p.created_at, last_item.get(p.patient_id), graph_at]
+        times = [p.created_at, last_item.get(visit), graph_at]
         times += [cp.created_at for cp in pending]
         entries.append(
             QueueEntry(
@@ -537,7 +538,7 @@ async def queue(
                 latest_graph_id=graph_id,
                 pending_checkpoints=len(pending),
                 critical_alerts=sum(a.severity == AlertSeverity.CRITICAL for cp in pending for a in cp.alerts)
-                + early_critical.get((p.patient_id, p.encounter_id), 0),
+                + early_critical.get(visit, 0),
                 updated_at=max(t for t in times if t is not None),
             )
         )

@@ -1,7 +1,7 @@
 """Voice sessions (DESIGN.md C7, S1-R33) and their usage log (S2-R46).
 
 Staff endpoints, in the contract (their response, `VoiceSession`, is unchanged):
-- POST /voice/sessions starts a session and returns its join token;
+- POST /voice/sessions starts a session and queues its room and agent dispatch;
 - GET /voice/sessions?patient_id= and GET /voice/sessions/{id} find it again, e.g. after a reload.
 
 Internal endpoints for the Voice Agent worker, left out of the contract and the OpenAPI document
@@ -25,7 +25,7 @@ Rules:
   contract's `synthetic` label is not used: POST /patients puts it on every patient, de-identified
   ones included. The worker reads the policy from the internal GET, never from the dispatch. The
   ClinicalText saved by finalize may be stricter than the session, never less strict.
-- **Tokens.** A token is minted on every read of an active session, valid until the session
+- **Tokens.** A token is minted on every read of a joinable active session, valid until the session
   expires; each mint is a usage row; tokens are never stored. The session's creator gets the fixed
   identity `speaker-<session_id>`, which may publish its microphone and data (the patient talks, or
   types, on that device). Every other staff reader gets a subscribe-only observer token with its own
@@ -62,8 +62,7 @@ Rules:
   status, fail, finalize) read the clock after they hold the session's lock (and finalize the
   patient's), so a request that waited on a lock past a deadline is refused.
 - Every real status change writes an audit entry, a usage row and a `voice_session_updated` event
-  in the same transaction. Creation writes the audit entry and the event, and its usage row is the
-  `minted` one for the first token.
+  in the same transaction. Creation writes the audit entry and the event. The first joinable read writes a `minted` usage row.
 """
 
 from collections.abc import Callable
@@ -89,7 +88,7 @@ from ..deps import require, require_service
 from ..errors import ApiError, not_found, responses
 from ..permissions import Action
 from ..runtime import jobs
-from ..voice_tokens import TokenMinter
+from ..voice_tokens import LiveKitMinter, TokenMinter
 
 router = APIRouter()
 
@@ -304,13 +303,17 @@ def _out(row: models.VoiceSessionRow, minter: TokenMinter, token: str | None = N
 async def _read(
     session: AsyncSession, request: Request, row: models.VoiceSessionRow, user: models.User, now: datetime
 ) -> VoiceSession:
-    """The session as staff see it. An active one gets a fresh token for this user: the speaker grant
+    """The session as staff see it. A joinable session gets a fresh token for this user: the speaker grant
     for its creator, an observer grant for anyone else. The caller commits."""
     await lifecycle.close_if_due(session, row, now)
     minter = _minter(request)
     if row.status != Status.ACTIVE:
         return _out(row, minter)
     _check_egress(row.data_policy, minter)  # no token, speaker or observer, for a LiveKit off the allowlist
+    if isinstance(minter, LiveKitMinter):
+        dispatch = await lifecycle.get_dispatch(session, row.session_id)
+        if not row.worker_id or dispatch is None or dispatch.status != "sent":
+            return _out(row, minter)
     speaker = row.created_by == user.user_id
     identity = row.speaker_identity if speaker else lifecycle.observer_identity(user.user_id)
     token = minter.mint(room=room_name(row.session_id), identity=identity, now=now, expires_at=row.expires_at,
@@ -346,7 +349,7 @@ async def create_voice_session(
     session: AsyncSession = Depends(get_session),
     clock: Clock = Depends(clock),
 ):
-    """Start a voice session and return its join token.
+    """Start a voice session. With LiveKit, read it again after dispatch and worker claim for its join token.
 
     If the patient already has an active session this is 409 `active_session_exists`, and the detail
     names that session, so a reloaded dashboard can pick it up. A local_only session with a LiveKit off
@@ -403,7 +406,7 @@ async def list_voice_sessions(
     session: AsyncSession = Depends(get_session),
     clock: Clock = Depends(clock),
 ):
-    """A patient's voice sessions, newest first. Only an active one carries a token."""
+    """A patient's voice sessions, newest first. An active LiveKit session carries a token after dispatch and worker claim."""
     now = clock()
     await store.get_patient(session, patient_id)
     q = (
@@ -411,7 +414,13 @@ async def list_voice_sessions(
         .where(models.VoiceSessionRow.patient_id == patient_id)
         .order_by(models.VoiceSessionRow.created_at.desc(), models.VoiceSessionRow.session_id.desc())
     )
-    out = [await _read(session, request, row, user, now) for row in (await session.scalars(q)).all()]
+    out = []
+    for row in (await session.scalars(q)).all():
+        may_expire = lifecycle.due(row, now)
+        out.append(await _read(session, request, row, user, now))
+        if may_expire:
+            # Expiration emits SSE under the global event lock. Release it before locking the next session.
+            await session.commit()
     await session.commit()
     _wake_voice_loop(request)
     return out
@@ -506,11 +515,20 @@ async def claim_session(
         if row.worker_id != body.worker_id or row.worker_service_id != service.service_id:
             raise ApiError(409, f"session {session_id!r} is claimed by another worker", "already_claimed")
         return Claimed(generation=row.generation)
+    dispatch = await lifecycle.get_dispatch(session, session_id)
+    dispatched = dispatch is not None and dispatch.status == "sent"
+    if dispatched and dispatch.finished_at and dispatch.finished_at + lifecycle.CLAIM_TIMEOUT <= now:
+        row.error = lifecycle.WORKER_UNAVAILABLE
+        await lifecycle.change(session, row, Status.FAILED, now, actor=None)
+        await session.commit()
+        raise ApiError(409, "the voice worker claim deadline has passed", "session_not_active")
     row.generation, row.worker_id, row.claimed_at = row.generation + 1, body.worker_id, now
     row.worker_service_id = service.service_id
     store.audit(session, actor_id=service.service_id, action="voice_session_claimed", patient_id=row.patient_id,
                 target_id=row.session_id, worker_id=body.worker_id, generation=row.generation,
                 **store.actor_detail(service))
+    if dispatched:
+        await events.voice_session_updated(session, patient_id=row.patient_id, session_id=row.session_id)
     await session.commit()
     return Claimed(generation=row.generation)
 

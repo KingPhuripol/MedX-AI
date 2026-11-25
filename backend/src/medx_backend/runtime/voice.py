@@ -43,7 +43,7 @@ from medx_contracts import DataPolicy
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from .. import models, store, voice_lifecycle
+from .. import events, models, store, voice_lifecycle
 from ..livekit_api import LiveKitError, LiveKitServer, dispatch_field
 from .jobs import retry_backoff
 
@@ -157,8 +157,8 @@ class VoiceLoop:
             if self.livekit is None:
                 row.status, row.error, row.finished_at = SKIPPED, "livekit_not_configured", now
             elif row.attempts >= MAX_ATTEMPTS:
-                row.status, row.finished_at = FAILED, now
-                row.error = f"gave up after {row.attempts} attempts ({row.error or 'never finished'})"
+                await self._record(session, row, FAILED, error=row.error or "claim_exhausted")
+                row.status = FAILED
                 log.warning("voice outbox row %s (%s) failed after %d attempts", row.id, row.kind, row.attempts)
             else:
                 row.attempts += 1
@@ -173,10 +173,20 @@ class VoiceLoop:
         try:
             if row.kind == voice_lifecycle.DISPATCH:
                 return await self._dispatch(row)
+            if not self.local_only_allowed:
+                async with self.sessionmaker() as session:
+                    current = await session.get(models.VoiceSessionRow, row.session_id)
+                if current and current.data_policy == str(DataPolicy.LOCAL_ONLY):
+                    return await self._finish(row, SKIPPED, error="livekit_not_allowlisted")
             await self.livekit.delete_room(room=row.room, request_id=row.request_id)
             return await self._finish(row, SENT)
         except LiveKitError as e:
             log.warning("voice outbox row %s (%s) attempt %d failed: %s", row.id, row.kind, row.attempts, e.code)
+            # Bad credentials fail a dispatch at once, so the patient isn't held until expiry. Room cleanup
+            # keeps retrying: after a key rotation it must still close the room.
+            auth = e.status in (401, 403) or e.twirp_code in {"unauthenticated", "permission_denied"}
+            if auth and row.kind == voice_lifecycle.DISPATCH:
+                return await self._finish(row, FAILED, error=e.code)
             return await self._retry_later(row, e.code)
 
     async def _dispatch(self, row: models.VoiceOutbox) -> str:
@@ -211,29 +221,39 @@ class VoiceLoop:
 
     async def _finish(self, row: models.VoiceOutbox, status: str, *, error: str | None = None,
                       dispatch_id: str | None = None) -> str:
+        async with self.sessionmaker() as session, session.begin():
+            return await self._record(session, row, status, error=error, dispatch_id=dispatch_id)
+
+    async def _record(self, session: AsyncSession, row: models.VoiceOutbox, status: str, *,
+                      error: str | None = None, dispatch_id: str | None = None) -> str:
         o = models.VoiceOutbox
-        values = {"status": status, "finished_at": self.clock(), "not_before": None}
-        if error is not None:
-            values["error"] = error
+        now = self.clock()
+        values = {"status": status, "error": error, "not_before": None, "finished_at": now}
+        if status == PENDING:
+            values.update(not_before=now + retry_backoff(row.attempts), finished_at=None)
         if dispatch_id is not None:
             values["dispatch_id"] = str(dispatch_id)[:128]
-        async with self.sessionmaker() as session, session.begin():
-            await session.execute(update(o).where(o.id == row.id, o.status == PENDING).values(**values))
+        # A delayed sender must never overwrite a later claim.
+        updated = await session.scalar(update(o).where(
+            o.id == row.id, o.status == PENDING, o.attempts == row.attempts
+        ).values(**values).returning(o.id))
+        if updated is None:
+            return await session.scalar(select(o.status).where(o.id == row.id)) or SKIPPED
+        if row.kind != voice_lifecycle.DISPATCH or status == PENDING:
+            return status
+        current = await voice_lifecycle.lock(session, row.session_id)
+        if current is None or current.status != voice_lifecycle.Status.ACTIVE:
+            return status
+        if status == SENT and current.worker_id:
+            await events.voice_session_updated(session, patient_id=current.patient_id, session_id=current.session_id)
+        elif status == FAILED or error == "livekit_not_allowlisted":
+            current.error = error if error == "livekit_not_allowlisted" else "livekit_dispatch_failed"
+            await voice_lifecycle.change(session, current, voice_lifecycle.Status.FAILED, now, actor=None)
         return status
 
     async def _retry_later(self, row: models.VoiceOutbox, code: str) -> str:
-        """The claim counted the attempt: back off, or fail the row after MAX_ATTEMPTS."""
-        o = models.VoiceOutbox
         status = FAILED if row.attempts >= MAX_ATTEMPTS else PENDING
-        values = {"error": code[:200], "status": status}
-        if status == FAILED:
-            values["finished_at"] = self.clock()
-            log.warning("voice outbox row %s (%s) failed after %d attempts", row.id, row.kind, row.attempts)
-        else:
-            values["not_before"] = self.clock() + retry_backoff(row.attempts)
-        async with self.sessionmaker() as session, session.begin():
-            await session.execute(update(o).where(o.id == row.id, o.status == PENDING).values(**values))
-        return status
+        return await self._finish(row, status, error=code[:200])
 
 
 def _session_of(dispatch: dict) -> str | None:

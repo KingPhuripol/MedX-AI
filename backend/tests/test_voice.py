@@ -14,6 +14,7 @@ import pytest
 from medx_contracts.api import VoiceSession
 from medx_contracts.examples import ENCOUNTER, PATIENT
 from medx_graph import demo_profile
+from sqlalchemy import text
 
 from medx_backend import events, models, voice_lifecycle
 from medx_backend.api import voice as voice_api
@@ -395,7 +396,7 @@ def test_external_session_may_save_a_stricter_item(client, nurse, at, worker, mo
 # ---------------------------------------------------------------- tokens: speaker and observer
 
 
-def test_speaker_and_observer_grants(client, nurse, at, db_rows):
+def test_speaker_and_observer_grants(client, nurse, worker, at, db_rows):
     client.app.state.token_minter = LiveKitMinter("wss://lk.example.test", "APIkey123", SECRET, local_only_allowed=True)
     s = start(client, nurse)
     sid, room = s["session_id"], f"medx-voice-{s['session_id']}"
@@ -404,6 +405,15 @@ def test_speaker_and_observer_grants(client, nurse, at, db_rows):
     def claims(token: str) -> dict:
         return jwt.decode(token, SECRET, algorithms=["HS256"], options={"verify_nbf": False, "verify_exp": False})
 
+    assert s["token"] is None
+    assert client.get(f"{SESSIONS}/{sid}", headers=nurse).json()["token"] is None
+    Loop(client, FakeLiveKit()).tick()
+    assert voice_events(db_rows) == [sid]
+    assert client.get(f"{SESSIONS}/{sid}", headers=nurse).json()["token"] is None
+    assert claim(client, worker, sid)[0] == 200
+    assert claim(client, worker, sid)[0] == 200  # replay does not notify twice
+    assert voice_events(db_rows) == [sid, sid]  # created, then ready to join
+    s = client.get(f"{SESSIONS}/{sid}", headers=nurse).json()
     speaker = claims(s["token"])
     assert speaker == {
         "iss": "APIkey123", "sub": f"speaker-{sid}", "nbf": int(T0.timestamp()), "exp": int((T0 + TTL).timestamp()),
@@ -538,6 +548,32 @@ def test_active_session_expires_lazily_on_read(client, nurse, at, db_rows):
     listed = client.get(SESSIONS, params={"patient_id": PATIENT}, headers=nurse).json()
     assert listed[0]["status"] == "expired" and listed[0]["token"] is None
     assert len(voice_events(db_rows)) == 2
+
+
+def test_list_releases_event_lock_before_closing_another_session(client, nurse, at, worker, monkeypatch):
+    first = ready(client, nurse, worker)
+    assert move(client, worker, first, "extracting")[0] == 200
+    at(T0 + timedelta(seconds=1))
+    second = start(client, nurse)["session_id"]
+    at(T0 + TTL + timedelta(seconds=2))
+    real_lock = voice_lifecycle.lock
+    seen = []
+
+    async def check_order(session, session_id):
+        if session_id == first:
+            # Represent a sweeper that already owns the other row and now needs the event lock.
+            async with client.app.state.sessionmaker() as competitor, competitor.begin():
+                await real_lock(competitor, first)
+                assert await competitor.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"),
+                                               {"key": events._ORDER_LOCK})
+        seen.append(session_id)
+        return await real_lock(session, session_id)
+
+    monkeypatch.setattr(voice_lifecycle, "lock", check_order)
+    result = client.get(SESSIONS, params={"patient_id": PATIENT}, headers=nurse)
+    assert result.status_code == 200
+    assert seen == [second, first]
+    assert [row["status"] for row in result.json()] == ["expired", "failed"]
 
 
 def test_create_expires_the_old_session_first(client, nurse, at, db_rows):
@@ -1053,7 +1089,7 @@ def test_list_dispatch_timeout_on_a_room_that_exists_backs_off(client, nurse, at
     assert lk.methods()[4:] == ["ListDispatch"] and len(lk.dispatches) == 1
 
 
-@pytest.mark.parametrize("answer", [(404, "bad_route"), (404, None), 404, (500, "internal"), 401])
+@pytest.mark.parametrize("answer", [(404, "bad_route"), (404, None), 404, (500, "internal")])
 def test_other_list_dispatch_failures_still_back_off(client, nurse, at, db_rows, answer):
     """Only Twirp `not_found` means "no room": a bare 404 (or Twirp's bad_route, a wrong URL) is an error."""
     start(client, nurse)
@@ -1101,12 +1137,50 @@ def test_failures_back_off_then_give_up(client, nurse, at, db_rows, monkeypatch)
     monkeypatch.setattr(voice_runtime, "MAX_ATTEMPTS", 2)
     start(client, nurse)
     lk = FakeLiveKit()
-    lk.script["CreateDispatch"] = [401, 401]
+    lk.script["CreateDispatch"] = [503, 503]
     loop = Loop(client, lk)
     assert loop.tick().outbox == {1: "pending"}
-    assert loop.tick(loop.now + timedelta(seconds=6)).outbox == {1: "failed"}
-    [row] = outbox(db_rows)
-    assert (row["status"], row["attempts"], row["error"]) == ("failed", 2, "http 401")
+    assert loop.tick(loop.now + timedelta(seconds=6)).outbox == {1: "failed", 2: "sent"}
+    row = outbox(db_rows)[0]
+    assert (row["status"], row["attempts"], row["error"]) == ("failed", 2, "http 503")
+    assert db_rows("SELECT status, error FROM voice_sessions") == [
+        {"status": "failed", "error": "livekit_dispatch_failed"}]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_dispatch_credentials_fail_immediately_and_release_patient(client, nurse, at, status):
+    s = start(client, nurse)
+    lk = FakeLiveKit()
+    lk.script["CreateRoom"] = [status]
+    assert Loop(client, lk).tick().outbox == {1: "failed", 2: "sent"}
+    ended = client.get(f"{SESSIONS}/{s['session_id']}", headers=nurse).json()
+    assert ended["status"] == "failed" and ended["token"] is None
+    assert start(client, nurse)["session_id"] != s["session_id"]
+
+
+@pytest.mark.parametrize("late_claim", [False, True])
+def test_unclaimed_sent_dispatch_fails_and_releases_slot(client, nurse, worker, at, late_claim):
+    first = start(client, nurse)["session_id"]
+    loop = Loop(client, FakeLiveKit())
+    assert loop.tick().outbox == {1: "sent"}
+    deadline = loop.now + voice_lifecycle.CLAIM_TIMEOUT
+    assert loop.tick(deadline - timedelta(microseconds=1)).swept == []
+    at(deadline)
+    if late_claim:
+        assert claim(client, worker, first)[0] == 409
+    result = loop.tick(deadline)
+    assert result.outbox == {2: "sent"}
+    assert result.swept == ([] if late_claim else [first])
+    ended = client.get(f"{SESSIONS}/{first}", headers=nurse).json()
+    assert ended["status"] == "failed" and ended["error"] == "voice_worker_unavailable" and ended["token"] is None
+    assert start(client, nurse)["session_id"] != first
+
+
+def test_loop_recovers_old_terminal_dispatch(client, nurse, at, raw_db):
+    first = start(client, nurse)
+    raw_db("UPDATE voice_outbox SET status='failed', error='http 401' WHERE kind='dispatch'")
+    assert Loop(client, FakeLiveKit()).tick().swept == [first["session_id"]]
+    assert start(client, nurse)["session_id"] != first["session_id"]
 
 
 def test_skipped_without_livekit(client, nurse, at, worker, db_rows):
@@ -1172,6 +1246,20 @@ def test_delete_room_bad_route_is_not_done(client, nurse, at, worker, db_rows):
     lk.script["DeleteRoom"] = [(404, "bad_route")]
     Loop(client, lk).tick()
     assert (outbox(db_rows)[1]["status"], outbox(db_rows)[1]["error"]) == ("pending", "http 404")
+
+
+@pytest.mark.parametrize("answer", [401, 403, (401, "unauthenticated")])
+def test_delete_room_auth_error_keeps_retrying(client, nurse, at, worker, db_rows, answer):
+    """Unlike a dispatch, room cleanup survives a credential problem: it retries once keys are fixed."""
+    s = ready(client, nurse, worker)
+    fail(client, worker, s)
+    lk = FakeLiveKit()
+    lk.script["DeleteRoom"] = [answer]
+    loop = Loop(client, lk)
+    loop.tick()
+    assert outbox(db_rows)[1]["status"] == "pending"
+    loop.tick(loop.now + timedelta(seconds=6))
+    assert outbox(db_rows)[1]["status"] == "sent"
 
 
 def test_outbox_queue_is_one_row_per_session_and_kind(client, nurse, at, db_rows):
@@ -1308,17 +1396,23 @@ def test_no_token_for_a_local_only_session_once_livekit_is_off_the_allowlist(cli
     assert usage_rows(db_rows) == [("minted", "nurse-demo")]  # only the first, allowed, mint
 
 
-def test_external_allowed_session_may_use_any_livekit(client, nurse, at, worker, monkeypatch):
+def test_external_allowed_session_may_use_any_livekit(client, nurse, at, worker, monkeypatch, db_rows):
     client.app.state.token_minter = LiveKitMinter("wss://medx.livekit.cloud", "APIkey123", SECRET)
     monkeypatch.setattr(voice_api, "session_policy", lambda patient, settings: voice_api.DataPolicy.EXTERNAL_ALLOWED)
     s = start(client, nurse)
-    assert s["server_url"] == "wss://medx.livekit.cloud" and s["token"]
+    assert s["server_url"] == "wss://medx.livekit.cloud" and s["token"] is None
+    assert claim(client, worker, s["session_id"])[0] == 200  # worker can arrive before dispatch acknowledgment
+    loop = Loop(client, FakeLiveKit())
+    loop.tick()
+    assert voice_events(db_rows) == [s["session_id"]] * 2
+    assert loop.tick(loop.now + voice_lifecycle.CLAIM_TIMEOUT).swept == []
+    assert client.get(f"{SESSIONS}/{s['session_id']}", headers=nurse).json()["token"]
 
 
 def test_local_only_dispatch_is_skipped_when_livekit_is_off_the_allowlist(client, nurse, at, db_rows):
     start(client, nurse)
     lk = FakeLiveKit()
-    assert Loop(client, lk, local_only_allowed=False).tick().outbox == {1: "skipped"}
+    assert Loop(client, lk, local_only_allowed=False).tick().outbox == {1: "skipped", 2: "skipped"}
     assert lk.calls == [] and outbox(db_rows)[0]["error"] == "livekit_not_allowlisted"
 
 

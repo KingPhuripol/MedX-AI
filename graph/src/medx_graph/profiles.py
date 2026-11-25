@@ -42,8 +42,8 @@ def demo_profile() -> ProviderProfile:
     CXR specialist for Reader: CXR (text Findings, which any Reasoning Provider can read).
 
     The own model's Encoder (ImageTokens, own-model Reasoning only) is an approved alternative for
-    Reader: CXR, for Regenerate experiments; it is not served yet. CT/MRI keep an own-model
-    placeholder: 3D is deferred, so those Readers compile but run as `unsupported`.
+    Reader: CXR, for Regenerate experiments; it is not served yet. The deferred CT/MRI specialist has a
+    Findings interface compatible with either Reasoning Provider. Its local handler always reports unsupported without reading the volume.
     """
     return ProviderProfile(
         name="demo",
@@ -51,7 +51,8 @@ def demo_profile() -> ProviderProfile:
             **rules_profile_defaults(),
             slot(NodeKind.READER_TEXT): OWN_DEV,
             slot(NodeKind.READER_CXR): SPECIALIST_CXR,
-            slot(NodeKind.READER_CT_MRI): OWN_DEV,
+            slot(NodeKind.READER_CT_MRI): ProviderRef(
+                kind=ProviderKind.SPECIALIST_MODEL, name="unsupported:ct-mri", model_version="0"),
             slot(NodeKind.REASONING, ReasoningTask.DEPARTMENT): OWN_DEV,
             slot(NodeKind.REASONING, ReasoningTask.CARE): OWN_DEV,
         },

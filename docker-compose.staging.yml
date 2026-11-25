@@ -29,7 +29,8 @@ services:
     env_file: !override
       - path: ${MEDX_STAGING_ENV_FILE:?set MEDX_STAGING_ENV_FILE to the staging env file (the one given to --env-file)}
         required: true
-    environment: !override
+    environment:
+      MEDX_DEMO_PASSWORD: ""
       MEDX_ENVIRONMENT: staging
       MEDX_LOG_FORMAT: json
       MEDX_LOG_LEVEL: ${MEDX_LOG_LEVEL:-INFO}
@@ -52,6 +53,12 @@ services:
     command: ["sh", "-c", "alembic upgrade head && exec uvicorn medx_backend.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=${MEDX_FORWARDED_ALLOW_IPS:-127.0.0.1}"]
     volumes: !override
       - ${MEDX_TMT_DATA_DIR:-./data/pharma}:/app/data/pharma:ro
+      - type: bind
+        source: ${MEDX_GATEWAY_PROVIDERS_FILE:-./gateway/src/medx_gateway/providers.json}
+        target: /etc/medx/providers.json
+        read_only: true
+        bind:
+          create_host_path: false
     restart: unless-stopped
 
   # LiveKit out of dev mode. LIVEKIT_NODE_IP is the address remote browsers reach for media (the machine's LAN or

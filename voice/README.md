@@ -279,11 +279,11 @@ A third review found nine more. All were real and are fixed as described above:
 
 ## Not verified yet
 
-- No run against a live LiveKit server, browser or phone. In particular, not checked live: livekit-server v1.13.11 reading `LIVEKIT_CONFIG` with `room.auto_create: false` (and that CreateDispatch then still works on the room the backend made), CreateRoom's `departure_timeout` keeping a room with only the agent open, ListDispatch's answer for a room that was never made, `canPublishSources` refusing a camera, `LIVEKIT_NODE_IP` for remote browsers, and staging's livekit-server out of `--dev`. The LiveKit glue (`worker.py`) is written against `livekit-agents==1.8.11`, `livekit==1.2.0` and `livekit-api==1.2.3`; the tests drive `LiveKitTransport` with fake rooms and participants and call `request()` with a fake job.
+- One staging-profile run on 23 Nov 2026 (`outputs/medx-livekit-acceptance-20261123/` in the shared workspace) used livekit-server v1.13.11 out of `--dev` with `room.auto_create: false`, Chrome on the same Mac, and live Paxa STT/TTS; extraction and graph models were a local fixture. It verified CreateDispatch on the room the backend made, the token after claim, UDP media, the room staying open for extraction after the browser left, `canPublishSources` refusing a camera, room cleanup and the unclaimed-dispatch timeout. Not checked live yet: a phone or a separate laptop reaching staging through `LIVEKIT_NODE_IP`, and ListDispatch's answer for a room that was never made. The LiveKit glue (`worker.py`) is written against `livekit-agents==1.8.11`, `livekit==1.2.0` and `livekit-api==1.2.3`; the tests drive `LiveKitTransport` with fake rooms and participants and call `request()` with a fake job.
 - The backend endpoints in "Backend endpoints" are checked against the real backend by `backend/tests/test_voice_worker_contract.py`.
 - The `livekit` start-up check relies on the image having `/bin/sh` (its base is Alpine 3.24, checked from the image's metadata, not by running it).
 - Typhoon was not downloaded or run (by instruction). The NeMo call (`ASRModel.from_pretrained(...).transcribe([numpy_audio])`) follows the model card; check the return type on NeMo 2.7.3. `torch.cuda.get_device_properties(0).uuid` is compared without its `GPU-` prefix; check its format on the server's torch.
-- The OpenThai reply format, and Paxa's real streamed MP3 (the tests use an MP3 made with PyAV).
+- The OpenThai reply format. Paxa's real streamed MP3 played in the 23 Nov 2026 run; the tests still use an MP3 made with PyAV.
 - Latency against R32's bar (final text within about 500 ms; turn gap under 2 s).
 
 ## Open points
@@ -292,3 +292,26 @@ A third review found nine more. All were real and are fixed as described above:
 - **Paxa model and voice.** `paxa-tts-flash-v2` with `nomyen`, a female Thai voice, because the fixed prompts use the female register (ดิฉัน / ค่ะ). Wan chose v2 with a female voice on 18 Nov 2026. Any female v2 voice works (e.g. `foithong`, `sanaechan`). v1-only voices (`padthai`, `somtam`, …) answer `unknown_voice` on v2. Change with `MEDX_VOICE_PAXA_TTS_MODEL` and `MEDX_VOICE_PAXA_VOICE`.
 - **Audio recordings** are not stored (the backend has no service scope for uploads, docs/api open question 1).
 - The energy VAD is simple; Silero VAD (`livekit-plugins-silero`) would cut utterances better in noise, at the cost of an ONNX dependency.
+
+### Join readiness and operations
+
+With LiveKit configured, session creation returns an active session with a null token. Fetch the session on
+`voice_session_updated` (or poll the individual session) and connect once its token arrives. A token becomes available when LiveKit accepts dispatch and the worker claims the session. An accepted dispatch
+that remains unclaimed for 90 seconds fails with `voice_worker_unavailable`, allowing staff to start a new session.
+A terminal dispatch failure releases the patient's active slot and queues room cleanup. The staff response uses
+`livekit_dispatch_failed`, and the outbox keeps the HTTP status or transport error for operators.
+
+Compose mounts the same read-only Provider registry at `/etc/medx/providers.json` in the backend and worker.
+Set `MEDX_GATEWAY_PROVIDERS_FILE` to its host path to override the packaged definitions. Both services receive
+the bundled registry's Provider variables, allowlists and request limits. When a custom registry references
+additional environment variable names, pass those names to both services in your Compose override.
+
+Worker Gateway calls persist in the `voice-calls` named volume across container replacement. To inspect them, run
+`docker compose exec voice cat /home/medx/var/calls.jsonl`. Match start and finish by call ID and look up the
+voice session ID on the start record. Graph calls are in Postgres. Include this volume in backups and retention.
+
+Run `docker compose exec backend python -m medx_backend.check_connectivity` to check LiveKit ListRooms with the
+configured credentials, each language Provider's model listing, and specialist HTTP reachability. The command
+prints status by dependency, sends no patient data or inference requests, and exits nonzero if a dependency is
+unconfigured or fails. Specialist HTTP reachability alone does not verify model inference. API liveness and
+database/storage readiness continue to use their existing health endpoints.

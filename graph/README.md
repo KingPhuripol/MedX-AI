@@ -207,7 +207,10 @@ runs as finished once the checkpoint is decided.
 ## Not done yet
 
 - CT/MRI Readers (3D deferred by design) and the own model's image Encoder (ImageTokens): their
-  nodes compile but run as `unsupported` with the reason.
+  nodes compile but run as `unsupported` with the reason. The default CT/MRI placeholder
+  (`unsupported:ct-mri`) has a Findings interface so other test results can reach either
+  Reasoning Provider. To switch a graph with the earlier own-model CT/MRI placeholder to
+  external Reasoning, include the current CT/MRI placeholder in the Reader overrides.
 - An own-model (LLM) Pharma Agent: only the rules Provider has a handler.
 - Route-specific dose range checks and pharmacist-reviewed allergy cross-reactivity rules.
 - The dictionaries need a pharmacist's and the clinical advisor's review before any use beyond

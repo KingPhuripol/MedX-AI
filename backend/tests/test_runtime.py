@@ -955,6 +955,33 @@ def test_stop_gives_up_after_its_deadline(client, monkeypatch):
     assert any("giving up" in w for w in warnings)
 
 
+@pytest.mark.parametrize("current_visit", [ENC, None])
+def test_queue_uses_only_current_encounter_activity(client, current_visit):
+    nurse, doctor = login(client, "nurse-demo"), login(client, "doctor-demo")
+    pid = new_patient(client, nurse, current_visit)
+
+    def rows(headers):
+        return [e for e in client.get("/queue", headers=headers).json() if e["patient"]["patient_id"] == pid]
+
+    before = rows(nurse)
+    rt = make_runtime(client)
+    historical = lab(pid) | {"encounter_id": "previous", "source": {"kind": "synthetic"}}
+    historical_graph = post(client, login(client, "admin-demo"), historical)
+    client.portal.call(rt.drain)
+    assert any(cp["graph_id"] == historical_graph for cp in waiting(client, doctor, pid))
+    assert rows(nurse) == before and not rows(doctor)
+
+    current = vitals(pid)
+    del current["encounter_id"]
+    current_graph = post(client, nurse, current)
+    assert post(client, nurse, current) == current_graph
+    client.portal.call(rt.drain)
+    assert graph(client, nurse, current_graph)["graph"]["encounter_id"] == current_visit
+    [entry] = rows(nurse)
+    assert entry["latest_graph_id"] == current_graph and entry["pending_checkpoints"] == 1
+    assert not rows(doctor)
+
+
 def test_order_replacement_validates_target_and_preserves_graph_history(client):
     doctor = login(client, "doctor-demo")
     admin = login(client, "admin-demo")

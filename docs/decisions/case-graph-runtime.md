@@ -34,8 +34,8 @@ Date: 18 Nov 2026. Owners: Nui and Wan (Case Graph core and Gateway). Designed w
 16. **T3 starts on the doctor's new order alone.** It doesn't wait for an in-app T2 decision: T2 needs test results, so a hard gate would block the pharmacist when there is no T2. The demo still runs T2 before T3, as in the proposal. Whether every order must have a recorded T2 review is a team question.
 17. **Dispensed lists stay context only.** The proposal scopes T3 to review before dispensing. A comparison after dispensing would be a separate feature, if the pharmacist wants one.
 18. **Paxa uses `paxa-tts-flash-v2` with the female voice `nomyen`** (Wan's choice), for synthetic patients in dev/staging only. The voice matches the fixed prompts' female register (ดิฉัน / ค่ะ); the earlier default `khanomkrok` is male. Change it with `MEDX_VOICE_PAXA_VOICE`.
-19. **Contract 1.2.0 (additive), planned next:**
-    - `IntakeFields.severity: str | None` and `field_status: dict[field, "stated" | "none" | "uncertain" | "missing" | "partly_stated"] | None`, filled by the voice worker;
+19. **Additive contract changes proposed on 18 Nov:**
+    - `IntakeFields.severity: str | None` and `field_status: dict[field, "stated" | "none" | "uncertain" | "missing" | "partly_stated"] | None` remain planned;
     - `MedicationIssueType.NOT_CHECKED` for the Pharma coverage rules (`pharma.not_in_dictionary*`, `identity_unclear`, `allergy_not_in_dictionary`, `intake_missing`, `dose_not_compared`, `dose_unchecked`), instead of borrowing `omission`;
     - `conflicting_sources` documented as input ids (list item ids and Findings output ids);
     - `MedicationList.supersedes_item_id: str | None`: a replaced new-order list drops out of T3;
@@ -64,5 +64,6 @@ Backend work without a card got one: S2-R67, the Case Graph evaluation runner. T
 - Whether every new order needs a recorded in-app T2 review, even in an encounter with no test results.
 - Whether the pharmacist wants a separate comparison after dispensing, and what it should flag.
 - Which Red-flag rules, department labels, lab ranges and Pharma rules the team approves for the demo.
-- Until 1.2.0 lands: a replaced order still counts in T3, and an earlier order's issues show again at the next T3 checkpoint.
-- Not yet run against a live LiveKit server, Typhoon, OpenThai or Paxa. On a live server, check: auto-create off with the backend's CreateRoom, `departure_timeout` keeping the room open for extraction, what `ListDispatch` answers for a room never made (the worker now treats only Twirp `not_found` as empty and checks `ListRooms` otherwise), `canPublishSources` refusing a camera, and remote media with `LIVEKIT_NODE_IP` (docs/staging.md has the smoke test).
+- Contract 1.2.0 supports explicit new-order replacement in the same encounter. Earlier graph
+  snapshots retain their original orders and decisions.
+- A staging-profile run on 23 Nov 2026 (`outputs/medx-livekit-acceptance-20261123/` in the shared workspace) used live LiveKit v1.13.11 with auto-create off, Chrome, and Paxa STT/TTS. It verified the token after claim, UDP media, the room staying open for extraction after the browser left, `canPublishSources` refusing a camera, room cleanup, the unclaimed-dispatch timeout and finalize replay. Extraction and graph models were a local fixture. Still open: Typhoon and OpenThai, live-model extraction, what `ListDispatch` answers for a room never made (the worker treats only Twirp `not_found` as empty and checks `ListRooms` otherwise), and remote media from a separate device through `LIVEKIT_NODE_IP` (docs/staging.md has the smoke test).

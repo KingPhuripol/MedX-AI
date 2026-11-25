@@ -39,7 +39,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # default). The worker checks the configured STT at startup and refuses to start if it can't work.
 ENV PATH="/app/voice/.venv/bin:$PATH" \
     HF_HOME=/home/medx/.cache/huggingface
-RUN useradd --create-home --uid 10001 medx && mkdir -p /home/medx/.cache && chown -R medx /home/medx/.cache
+RUN useradd --create-home --uid 10001 medx && install -d -o medx -g medx /home/medx/.cache /home/medx/var
 USER medx
 
 # `start` is LiveKit Agents' production mode; `dev` adds reload and debug logs.
