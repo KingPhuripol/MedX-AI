@@ -182,7 +182,10 @@ class VoiceLoop:
             return await self._finish(row, SENT)
         except LiveKitError as e:
             log.warning("voice outbox row %s (%s) attempt %d failed: %s", row.id, row.kind, row.attempts, e.code)
-            if e.status in (401, 403) or e.twirp_code in {"unauthenticated", "permission_denied"}:
+            # Bad credentials fail a dispatch at once, so the patient isn't held until expiry. Room cleanup
+            # keeps retrying: after a key rotation it must still close the room.
+            auth = e.status in (401, 403) or e.twirp_code in {"unauthenticated", "permission_denied"}
+            if auth and row.kind == voice_lifecycle.DISPATCH:
                 return await self._finish(row, FAILED, error=e.code)
             return await self._retry_later(row, e.code)
 

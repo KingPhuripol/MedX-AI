@@ -279,11 +279,11 @@ A third review found nine more. All were real and are fixed as described above:
 
 ## Not verified yet
 
-- No run against a live LiveKit server, browser or phone. In particular, not checked live: livekit-server v1.13.11 reading `LIVEKIT_CONFIG` with `room.auto_create: false` (and that CreateDispatch then still works on the room the backend made), CreateRoom's `departure_timeout` keeping a room with only the agent open, ListDispatch's answer for a room that was never made, `canPublishSources` refusing a camera, `LIVEKIT_NODE_IP` for remote browsers, and staging's livekit-server out of `--dev`. The LiveKit glue (`worker.py`) is written against `livekit-agents==1.8.11`, `livekit==1.2.0` and `livekit-api==1.2.3`; the tests drive `LiveKitTransport` with fake rooms and participants and call `request()` with a fake job.
+- One staging-profile run on 23 Nov 2026 (`outputs/medx-livekit-acceptance-20261123/` in the shared workspace) used livekit-server v1.13.11 out of `--dev` with `room.auto_create: false`, Chrome on the same Mac, and live Paxa STT/TTS; extraction and graph models were a local fixture. It verified CreateDispatch on the room the backend made, the token after claim, UDP media, the room staying open for extraction after the browser left, `canPublishSources` refusing a camera, room cleanup and the unclaimed-dispatch timeout. Not checked live yet: a phone or a separate laptop reaching staging through `LIVEKIT_NODE_IP`, and ListDispatch's answer for a room that was never made. The LiveKit glue (`worker.py`) is written against `livekit-agents==1.8.11`, `livekit==1.2.0` and `livekit-api==1.2.3`; the tests drive `LiveKitTransport` with fake rooms and participants and call `request()` with a fake job.
 - The backend endpoints in "Backend endpoints" are checked against the real backend by `backend/tests/test_voice_worker_contract.py`.
 - The `livekit` start-up check relies on the image having `/bin/sh` (its base is Alpine 3.24, checked from the image's metadata, not by running it).
 - Typhoon was not downloaded or run (by instruction). The NeMo call (`ASRModel.from_pretrained(...).transcribe([numpy_audio])`) follows the model card; check the return type on NeMo 2.7.3. `torch.cuda.get_device_properties(0).uuid` is compared without its `GPU-` prefix; check its format on the server's torch.
-- The OpenThai reply format, and Paxa's real streamed MP3 (the tests use an MP3 made with PyAV).
+- The OpenThai reply format. Paxa's real streamed MP3 played in the 23 Nov 2026 run; the tests still use an MP3 made with PyAV.
 - Latency against R32's bar (final text within about 500 ms; turn gap under 2 s).
 
 ## Open points

@@ -194,6 +194,9 @@ services:
         VOICE_EXTRAS: ${MEDX_VOICE_EXTRAS:-}
     environment:
       <<: *gateway_environment
+      # The worker names its Provider by name (MEDX_VOICE_EXTRACTION_PROVIDER), not by a pinned ProviderRef, so
+      # pinning would refuse every extraction. The Gateway still logs the served revision on each call.
+      MEDX_GATEWAY_REQUIRE_PINNED_REVISION: "false"
       MEDX_LIVEKIT_URL: ws://127.0.0.1:7880  # same network namespace as the livekit service
       MEDX_LIVEKIT_API_KEY:
       MEDX_LIVEKIT_API_SECRET:

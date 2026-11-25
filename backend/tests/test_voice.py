@@ -1248,6 +1248,20 @@ def test_delete_room_bad_route_is_not_done(client, nurse, at, worker, db_rows):
     assert (outbox(db_rows)[1]["status"], outbox(db_rows)[1]["error"]) == ("pending", "http 404")
 
 
+@pytest.mark.parametrize("answer", [401, 403, (401, "unauthenticated")])
+def test_delete_room_auth_error_keeps_retrying(client, nurse, at, worker, db_rows, answer):
+    """Unlike a dispatch, room cleanup survives a credential problem: it retries once keys are fixed."""
+    s = ready(client, nurse, worker)
+    fail(client, worker, s)
+    lk = FakeLiveKit()
+    lk.script["DeleteRoom"] = [answer]
+    loop = Loop(client, lk)
+    loop.tick()
+    assert outbox(db_rows)[1]["status"] == "pending"
+    loop.tick(loop.now + timedelta(seconds=6))
+    assert outbox(db_rows)[1]["status"] == "sent"
+
+
 def test_outbox_queue_is_one_row_per_session_and_kind(client, nurse, at, db_rows):
     s = start(client, nurse)["session_id"]
 
