@@ -5,10 +5,32 @@ pair screening. The [donor source](https://github.com/Saltywan/Medication-Reconc
 uses an evidence-linked draft and an explicit product selection before screening. MedX uses its
 Case Graph and pharmacist checkpoint for review. [Donor catalogue search](https://github.com/Saltywan/Medication-Reconciliation/blob/00d075d02f0e3ad682d2fc1e47180f328afded05/backend/app/api/local_products.py) · [Donor screening logic](https://github.com/Saltywan/Medication-Reconciliation/blob/00d075d02f0e3ad682d2fc1e47180f328afded05/backend/app/services/local_screening.py)
 
-## Build and install local reference data
+## Get the reference data
 
-From the MedX repository root, build the locally obtained release with both release and bonus
-folders available:
+TMT release **TMTRF20261116** is the only TMT release MedX uses. Download the installed bundle from
+the team Drive folder ([Medx](https://drive.google.com/drive/folders/1gBUMECCGFYO7AymjRaLakF_-4WEVnqbV),
+shared as "anyone with the link") from the repository root:
+
+```sh
+uv run scripts/fetch_pharma_data.py
+```
+
+The script uses gdown and writes `data/pharma/`: `tmt-catalogue.json`, the `fest/` bundle (TMT–FEST
+crosswalk, FEST 2.5.1 rule and route indexes, the 11 Nov 2026 FEST archive, the DDInter index) and the
+eight DDInter source CSVs in `ddinter-exports/`. The Drive copy is one archive split into 6 MiB parts,
+because our upload tools are limited to about 7 MB per file. The script checks each part and the joined
+archive against SHA-256 digests written in the script, refuses to overwrite a different `data/pharma/`,
+and reports when the same bundle is already installed. `--with-tmt-source` also downloads the raw THIS
+release `TMTRF20261116.zip` for a rebuild, and `--parts-dir` installs from parts downloaded by hand.
+Restart the backend afterwards.
+
+A new release means a new bundle: rebuild as below, upload the archive parts, and update the IDs and
+digests in `scripts/fetch_pharma_data.py` in the same commit.
+
+## Rebuild the reference data
+
+From the MedX repository root, build the release with both release and bonus folders available
+(extract `TMTRF20261116.zip`):
 
 ```sh
 uv run scripts/build_tmt_catalogue.py /path/to/TMTRF20261116
@@ -29,13 +51,12 @@ uv run --no-sync python scripts/install_fest_references.py \
   --archive /path/to/FEST-prescriber-2.5.1-20261111.zip
 ```
 
-The local development workspace has the matching 2026 crosswalk under
-`openai_sea/screening-research/`. A new crosswalk can be generated with the
-[MedRec mapping builder](https://github.com/Saltywan/Medication-Reconciliation/blob/00d075d02f0e3ad682d2fc1e47180f328afded05/tools/local_screening/build_catalog_mapping.py).
-The bundled public 2020 crosswalk belongs to a different TMT release. At startup MedX checks all
+The 2026 crosswalk is already in the Drive bundle. A new crosswalk can be generated with the
+[MedRec mapping builder](https://github.com/Saltywan/Medication-Reconciliation/blob/00d075d02f0e3ad682d2fc1e47180f328afded05/tools/local_screening/build_catalog_mapping.py)
+and its `--tmt-2026-root` mode; MedX loads only a crosswalk built from TMTRF20261116. At startup MedX checks all
 TMT workbook fingerprints against the crosswalk and the FEST archive identifier against the rule
-and ingredient-route indexes. The local bundle includes the original archive, SQLite rule index,
-crosswalk and oral-ingredient reference.
+and ingredient-route indexes, so a crosswalk from another release stops startup. The local bundle
+includes the original archive, SQLite rule index, crosswalk and oral-ingredient reference.
 
 The backend loads `data/pharma/tmt-catalogue.json` and `data/pharma/fest/` on startup.
 Compose mounts the directory read-only. Set `MEDX_TMT_DATA_DIR` for another host directory.

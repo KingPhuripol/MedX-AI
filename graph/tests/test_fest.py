@@ -70,7 +70,7 @@ def test_opposing_class_rule_survives_explicit_fest_coverage_gap():
     assert pair.status == "partial"
     (match,) = pair.interactions
     assert match.rule_id == "opposing" and match.matched_atcs == (["B01"], ["N02BA01"])
-    wrong_release = row("211", "Synthetic B", release="TMTRF20200217")
+    wrong_release = row("211", "Synthetic B", release="TMTRF20251116")
     (pair,) = screen_medications(cat, [a, wrong_release], index).pairs
     assert pair.status == "unassessed" and not pair.interactions
 

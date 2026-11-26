@@ -45,7 +45,7 @@ def test_exact_only_partial_combination_ambiguity_and_absent_pairs():
     assert ddi.screen(ddi.coverage(a), ddi.coverage(other)).status == "lookup_complete"
     assert ddi.screen(ddi.coverage(a), ddi.coverage(a)).status == "unassessed"
     assert ddi.screen(ddi.coverage(a), ddi.coverage(None)).status == "unassessed"
-    stale = row("211", "Synthetic B", release="TMTRF20200217")
+    stale = row("211", "Synthetic B", release="TMTRF20251116")
     report = screen_medications(cat, [row("111", "Synthetic A"), stale], None, ddi)
     assert report.pairs[0].ddinter.status == "unassessed"
 

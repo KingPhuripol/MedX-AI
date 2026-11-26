@@ -30,8 +30,11 @@ uv run python scripts/export_schemas.py   # regenerate schemas/
 ## Dev environment
 
 ```bash
-docker compose up --build    # Postgres 16, SeaweedFS (S3), backend
+uv run scripts/fetch_pharma_data.py   # TMT 2026, FEST and DDInter into data/pharma (once; not in git)
+docker compose up --build             # Postgres 16, SeaweedFS (S3), backend
 ```
+
+- Pharmacy reference data: the first command downloads the TMTRF20261116 catalogue, the FEST and DDInter indexes and their sources from the team Drive with gdown and checks every SHA-256 ([TMT reconciliation](docs/tmt-reconciliation.md#get-the-reference-data)). Without it the backend falls back to the small synthetic dictionary.
 
 - Backend: http://localhost:8000/docs. `GET /health/ready` says whether Postgres and storage answer.
 - Follow a synthetic visit through staff actions, API calls, events and model work in the [Clinical Front Door walkthrough](docs/clinical-front-door-walkthrough.md).
