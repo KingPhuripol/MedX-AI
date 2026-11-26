@@ -8,6 +8,7 @@ in which case they fail.
 
 import asyncio
 import os
+from contextlib import contextmanager
 from pathlib import Path
 
 import asyncpg
@@ -19,10 +20,12 @@ from botocore.config import Config as BotoConfig
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 
-from medx_backend import db, models
+from medx_backend import db, models, pharmacy
 from medx_backend.config import Settings
 from medx_backend.main import create_app
 from medx_backend.seed import seed
+
+from .pharmacy_fixtures import write_references
 
 BACKEND = Path(__file__).resolve().parents[1]
 DATABASE_URL = os.environ.get("MEDX_TEST_DATABASE_URL", "postgresql+asyncpg://medx:medx@localhost:5432/medx_test")
@@ -77,9 +80,18 @@ def database_url() -> str:
     return DATABASE_URL
 
 
+@pytest.fixture(scope="session", autouse=True)
+def empty_pharmacy_directory(tmp_path_factory):
+    """Keep backend test apps independent of references installed in the checkout."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pharmacy, "_DATA_DIR", tmp_path_factory.mktemp("empty-pharmacy"))
+        yield
+
+
 @pytest.fixture(scope="session")
 def settings(database_url: str) -> Settings:
     return Settings(
+        _env_file=None,
         environment="dev",
         database_url=database_url,
         s3_endpoint_url=S3_ENDPOINT,
@@ -87,6 +99,9 @@ def settings(database_url: str) -> Settings:
         max_upload_mb=1,
         demo_password=PASSWORD,
         runtime_enabled=False,  # tests that need the Case Graph runtime drive one themselves (test_runtime.py)
+        tmt_catalogue_path=None,
+        fest_data_dir=None,
+        ddinter_index_path=None,
     )
 
 
@@ -106,19 +121,41 @@ def s3(settings: Settings):
 
 
 @pytest.fixture
-def client(settings: Settings, s3):
-    """An app on a freshly truncated and seeded test database (the seed uploads the demo image)."""
-    asyncio.run(_truncate(settings.database_url))
+def client_factory(s3):
+    """Start an app on a freshly truncated and seeded test database using the supplied settings."""
+    @contextmanager
+    def start(app_settings: Settings):
+        asyncio.run(_truncate(app_settings.database_url))
 
-    async def _seed():
-        engine = db.make_engine(settings)
-        try:
-            await seed(db.make_sessionmaker(engine), settings, s3)
-        finally:
-            await engine.dispose()
+        async def _seed():
+            engine = db.make_engine(app_settings)
+            try:
+                await seed(db.make_sessionmaker(engine), app_settings, s3)
+            finally:
+                await engine.dispose()
 
-    asyncio.run(_seed())
-    with TestClient(create_app(settings)) as c:
+        asyncio.run(_seed())
+        with TestClient(create_app(app_settings)) as c:
+            yield c
+
+    return start
+
+
+@pytest.fixture
+def client(settings: Settings, client_factory):
+    with client_factory(settings) as c:
+        yield c
+
+
+@pytest.fixture
+def pharmacy_paths(tmp_path):
+    return write_references(tmp_path)
+
+
+@pytest.fixture
+def pharmacy_client(settings: Settings, client_factory, pharmacy_paths):
+    app_settings = settings.model_copy(update={**pharmacy_paths, "runtime_rules_only": True})
+    with client_factory(app_settings) as c:
         yield c
 
 

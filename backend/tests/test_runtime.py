@@ -60,6 +60,7 @@ from medx_backend.runtime.runstore import PostgresRunStore
 from medx_backend.seed import demo_png
 
 from .conftest import login
+from .pharmacy_fixtures import ALPHA_INGREDIENT, TMT_RELEASE, assert_reference_screening, selected_medications
 from .test_events import parse
 
 ENC = "enc-rt-1"
@@ -1119,26 +1120,32 @@ def test_home_review_refreshes_only_this_visit_and_retires_stale_checkpoint(clie
     assert decide(client, pharmacist, latest["checkpoint_id"], latest["outputs"]).status_code == 201
 
 
-def test_new_allergy_refreshes_t3_and_retires_stale_checkpoint(client):
+def test_new_allergy_refreshes_t3_and_retires_stale_checkpoint(pharmacy_client, request):
     """An allergy recorded after T3 opens must reach the pharmacist: the old report can't be signed."""
+    client = pharmacy_client
+    state = client.app.state
+    # Drive the production rules-only runtime on demand so the test can observe the gap before recompilation.
+    runtime = runner.build_runtime(state.settings, state.sessionmaker, state.s3, references=state.pharmacy)
+    request.addfinalizer(lambda: client.portal.call(runtime.stop))
     doctor = login(client, "doctor-demo")
     nurse = login(client, "nurse-demo")
     pharmacist = login(client, "pharmacist-demo")
     pid = new_patient(client, doctor)
 
     def allergy(item_id, **fields):
-        return base(pid, item_id, "AllergyHistory", status="present", allergens=["penicillin"]) | fields
+        return base(pid, item_id, "AllergyHistory", status="present", allergens=["fixture allergen"]) | fields
 
     assert post(client, nurse, allergy("allergy-before-orders")) is None  # no orders yet: nothing to refresh
     original = post(client, doctor, base(
-        pid, "allergy-order", "MedicationList", list_kind="new_order", entries=[{"name": "amoxicillin"}],
+        pid, "allergy-order", "MedicationList", list_kind="new_order", entries=selected_medications(),
     ))
-    runtime = make_runtime(client, runner=default_registry(FakeModel()))
     client.portal.call(runtime.drain)
     [old] = waiting(client, pharmacist, pid)
     assert old["graph_id"] == original
     # An allergy recorded under another visit still reaches this visit's T3 (the Compiler reads every visit's).
-    other_visit = post(client, nurse, allergy("allergy-other-visit", encounter_id="historic", allergens=["sulfa"]))
+    other_visit = post(client, nurse, allergy(
+        "allergy-other-visit", encounter_id="historic", allergens=["other fixture allergen"],
+    ))
     assert other_visit and waiting(client, pharmacist, pid) == []
     stale = decide(client, pharmacist, old["checkpoint_id"], old["outputs"])
     assert (stale.status_code, stale.json()["code"]) == (409, "stale_pharmacy_review")
@@ -1147,8 +1154,10 @@ def test_new_allergy_refreshes_t3_and_retires_stale_checkpoint(client):
     assert old["graph_id"] == other_visit
     node = next(n for n in graph(client, pharmacist, other_visit)["graph"]["nodes"] if n["node_id"] == "pharma")
     assert "allergy-other-visit" in node["input_item_ids"]
+    before = next(o for o in old["outputs"] if o["output_type"] == "MedicationIssues")
+    assert all(issue["issue_type"] != "allergy_conflict" for issue in before["issues"])
 
-    latest = allergy("allergy-after-orders", allergens=["penicillin", "sulfa"])
+    latest = allergy("allergy-after-orders", allergens=[ALPHA_INGREDIENT])
     refreshed = post(client, nurse, latest)
     assert refreshed and post(client, nurse, latest) == refreshed
     assert waiting(client, pharmacist, pid) == []
@@ -1159,6 +1168,14 @@ def test_new_allergy_refreshes_t3_and_retires_stale_checkpoint(client):
     assert current["graph_id"] == refreshed
     node = next(n for n in graph(client, pharmacist, refreshed)["graph"]["nodes"] if n["node_id"] == "pharma")
     assert {"allergy-order", "allergy-after-orders"} <= set(node["input_item_ids"])
+    output = next(o for o in current["outputs"] if o["output_type"] == "MedicationIssues")
+    assert {"allergy-order", "allergy-after-orders"} <= set(output["cites"])
+    [issue] = [issue for issue in output["issues"] if issue["issue_type"] == "allergy_conflict"]
+    assert issue["rule_id"] == "pharma.tmt.allergy_overlap"
+    assert set(issue["conflicting_sources"]) == {"allergy-order", "allergy-after-orders"}
+    [drug] = issue["drugs"]
+    assert (drug["code_system"], drug["code"], drug["tmt_release"]) == ("tmt", "101", TMT_RELEASE)
+    assert_reference_screening(output["fest_screening"], ["allergy-order:0", "allergy-order:1"])
     assert decide(client, pharmacist, current["checkpoint_id"], current["outputs"]).status_code == 201
 
 
