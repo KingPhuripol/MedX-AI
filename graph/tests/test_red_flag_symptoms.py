@@ -1,4 +1,4 @@
-"""Red-flag synthetic-0.2 (S1-R74): symptom rules on what the patient said, and the shock index."""
+"""Red-flag synthetic-0.2/0.3 (S1-R74): symptom rules on what the patient said, and the shock index."""
 
 from __future__ import annotations
 
@@ -208,6 +208,49 @@ def test_graphs_pinned_to_synthetic_0_1_still_run_unchanged():
     assert isinstance(asyncio.run(red_flag.run_red_flag(node, ctx, [])), red_flag.NodeFailure)
 
 
-def test_the_demo_provider_is_pinned_to_synthetic_0_2():
+def test_the_demo_provider_is_pinned_to_synthetic_0_3():
     ref = demo_profile().provider(NodeKind.RED_FLAG)
-    assert (ref.name, ref.model_version) == (red_flag.PROVIDER_NAME, "synthetic-0.2")
+    assert (ref.name, ref.model_version) == (red_flag.PROVIDER_NAME, "synthetic-0.3")
+
+
+# ---------------------------------------------------------------- synthetic-0.3: a relative describes the patient
+
+
+def test_a_relative_naming_the_patient_by_relation_raises_a_warning():
+    # Missed by 0.2 in the card-first synthetic set (outputs/medx-synthetic-gen-20261126, e.g. rf-32, rf-33).
+    asked = (Speaker.AGENT, "ตอนนี้คนไข้มีอาการอะไรคะ")
+    assert found(convo(asked, (Speaker.RELATIVE, "คุณพ่อเจ็บหน้าอกอยู่ตอนนี้ค่ะ"))) == [("symptom.chest_pain", W)]
+    assert found(convo(asked, (Speaker.RELATIVE, "แม่ผมเจ็บหน้าอกอยู่ตอนนี้ครับ"))) == [("symptom.chest_pain", W)]
+    assert found(convo(asked, (Speaker.RELATIVE, "ตอนนี้แม่ปากเบี้ยว แล้วก็พูดไม่ชัดค่ะ"))) == [("symptom.stroke_signs", W)]
+    assert found(convo((Speaker.RELATIVE, "My mother can't breathe right now"))) == [("symptom.severe_breathing", W)]
+
+
+def test_a_relative_still_denies_and_asks_hypotheticals():
+    assert found(convo((Speaker.RELATIVE, "คุณพ่อไม่ได้เจ็บหน้าอกค่ะ"))) == []
+    assert found(convo((Speaker.RELATIVE, "ถ้าคุณแม่เจ็บหน้าอกอีกต้องทำยังไงคะ"))) == []
+    assert found(convo((Speaker.RELATIVE, "my father has no chest pain"))) == []
+
+
+def test_relation_words_still_mean_someone_else_outside_a_relative_turn():
+    assert found(cc("แม่เจ็บหน้าอก")) == []
+    assert found(convo((Speaker.PATIENT, "แม่ผมเจ็บหน้าอกเมื่อปีที่แล้ว ผมแค่ปวดหัว"))) == []
+
+
+def test_a_relative_yes_to_a_question_about_the_patient_raises_a_warning():
+    asked = (Speaker.AGENT, "คุณพ่อเจ็บหน้าอกไหมคะ")
+    assert found(convo(asked, (Speaker.RELATIVE, "ใช่ค่ะ"))) == [("symptom.chest_pain", W)]
+    assert found(convo(asked, (Speaker.PATIENT, "ใช่ค่ะ"))) == []  # the patient's yes about their father
+    assert found(convo((Speaker.AGENT, "Is your mother having chest pain now?"), (Speaker.RELATIVE, "Yes"))) == [
+        ("symptom.chest_pain", W)]
+
+
+def test_graphs_pinned_to_synthetic_0_2_keep_skipping_the_relation():
+    old = demo_profile().provider(NodeKind.RED_FLAG).model_copy(update={"model_version": "synthetic-0.2"})
+    node = GraphNode(node_id="red_flag", kind=NodeKind.RED_FLAG, provider=old, input_item_ids=["x"])
+    ctx = RunContext(graph_id="g", node_id="red_flag", kind=NodeKind.RED_FLAG, produced_at=AT, id_prefix="o-g-rf")
+    text = convo((Speaker.AGENT, "คุณพ่อเจ็บหน้าอกไหมคะ"), (Speaker.RELATIVE, "ใช่ค่ะ คุณพ่อเจ็บหน้าอกอยู่ตอนนี้"))
+    (alerts,) = asyncio.run(red_flag.run_red_flag(node, ctx, [text, cc("เจ็บหน้าอก", item_id="it-cc2")])).outputs
+    assert alerts.rule_set_version == "synthetic-0.2"
+    assert [(a.rule_id, a.evidence) for a in alerts.alerts if a.rule_id.startswith("symptom.")] == [
+        ("symptom.chest_pain", ["it-cc2"])]
+    assert [a.rule_id for a in run([text]).alerts if a.rule_id.startswith("symptom.")] == ["symptom.chest_pain"]

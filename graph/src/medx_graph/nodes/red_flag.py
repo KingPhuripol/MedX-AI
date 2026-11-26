@@ -18,6 +18,11 @@ synthetic-0.2 (25 Nov 2026) adds:
   patient turns of an intake conversation, never a model's extraction;
 - a shock index rule (heart rate / systolic BP >= 1.0 in the same Vitals item, WARNING).
 
+synthetic-0.3 (26 Nov 2026) reads a relative's turn as being about the patient: "คุณพ่อเจ็บหน้าอกอยู่ตอนนี้ค่ะ"
+from the relative who brought him in raised nothing in 0.2, because the relation word read as another
+person. It now raises a WARNING, like every relative turn, and so does a relative's bare "yes" to the
+agent's question. Graphs pinned to 0.2 keep the 0.2 behaviour.
+
 Coverage Alerts (INFO) say when a group of rules could not be checked: no Vitals item at all, Vitals
 items with none of the values the rules read (e.g. weight only), no heart rate and systolic BP in
 the same Vitals item, no intake text, or intake text with nothing the symptom rules can read.
@@ -37,10 +42,11 @@ from ..ports import CallBudget, FailureKind, NodeFailure, NodeResult
 from . import red_flag_symptoms
 
 PROVIDER_NAME = "rules:redflag"
-RULE_SET_VERSION = "synthetic-0.2"
-LEGACY_VERSIONS = frozenset({"synthetic-0.1"})
+RULE_SET_VERSION = "synthetic-0.3"
+LEGACY_VERSIONS = frozenset({"synthetic-0.1", "synthetic-0.2"})
 """Older rule sets this handler still runs exactly, so graphs compiled before an upgrade can finish, recover
-and be regenerated: 0.1 is the 12 vital-sign thresholds only."""
+and be regenerated: 0.1 is the 12 vital-sign thresholds only; 0.2 skips a relative's mention of the patient by
+their relation."""
 
 
 @dataclass(frozen=True)
@@ -151,11 +157,11 @@ async def run_red_flag(node: GraphNode, ctx: RunContext, inputs: list,
         return NodeFailure(FailureKind.UNSUPPORTED,
                            f"this handler is {PROVIDER_NAME} {RULE_SET_VERSION}, not the graph's Provider")
     vitals = [x for x in inputs if isinstance(x, Vitals)]
-    if version in LEGACY_VERSIONS:
+    if version == "synthetic-0.1":
         return _run_legacy(ctx, inputs, vitals, version)
     texts = [x for x in inputs if isinstance(x, ClinicalText) and x.kind in red_flag_symptoms.TEXT_KINDS]
     alerts = [a for v in vitals for a in (*check_vitals(v), *check_shock_index(v))]
-    alerts += red_flag_symptoms.alerts(texts)
+    alerts += red_flag_symptoms.alerts(texts, relatives_describe_patient=version != "synthetic-0.2")
     alerts += _vitals_coverage(vitals)
     if vitals and _measured(vitals) and all(shock_index(v) is None for v in vitals):
         alerts.append(Alert(
@@ -176,7 +182,7 @@ async def run_red_flag(node: GraphNode, ctx: RunContext, inputs: list,
         ))
     out = Alerts(
         output_id=f"{ctx.id_prefix}-alerts", graph_id=ctx.graph_id, node_id=ctx.node_id, produced_at=ctx.produced_at,
-        data_policy=inputs_policy(inputs), cites=[x.item_id for x in (*vitals, *texts)], rule_set_version=RULE_SET_VERSION,
+        data_policy=inputs_policy(inputs), cites=[x.item_id for x in (*vitals, *texts)], rule_set_version=version,
         alerts=alerts,
     )
     return NodeResult(outputs=[out])

@@ -1,4 +1,4 @@
-"""Symptom red flags read from what the patient said (part of `rules:redflag synthetic-0.2`).
+"""Symptom red flags read from what the patient said (part of `rules:redflag` synthetic-0.2 and 0.3).
 
 SYNTHETIC STARTER LEXICON, NOT CLINICALLY VALIDATED. The phrases, the negation handling and the
 severities exist so the demo and the tests have symptom red flags. The clinical advisor must
@@ -8,14 +8,17 @@ What it reads (deterministic text only, never a model's output):
 - a `chief_complaint` ClinicalText: its whole `text`;
 - an `intake_conversation` ClinicalText: its `utterances`. Patient turns count in full; relative
   turns raise at most a WARNING; agent and nurse turns are only used to spot a short "yes" answer
-  to a question about a symptom. `[partial]` turns (cut off mid-sentence) are skipped. A
+  to a question about a symptom (from the patient, or from 0.3 a relative). `[partial]` turns (cut off mid-sentence) are skipped. A
   conversation without labelled utterances is not read: the agent's own questions are mixed into
   its plain text.
 `ClinicalText.extracted` (IntakeFields from a model) is ignored on purpose.
 
 How a match is judged, inside one clause (split on punctuation, "but" / "แต่"):
 - a negation just before the phrase (no / denies / without / ไม่มี / ไม่ได้ / ไม่) -> nothing;
-- a hypothetical (if / ถ้า) or another person ("my mother" / แม่ / สามี) -> nothing;
+- a hypothetical (if / ถ้า) or another person ("my mother" / แม่ / สามี) -> nothing, except in a relative's
+  turn from synthetic-0.3: a relative at intake names the patient by their relation ("คุณพ่อเจ็บหน้าอก",
+  "my mother can't breathe"), so the mention counts (a WARNING, as for every relative turn). The same
+  holds for the agent's question a relative answers "yes" to;
 - an uncertain or past mention, on either side of the phrase (not sure / maybe / used to / years ago /
   ไม่แน่ใจ / เคย / ปีที่แล้ว) -> WARNING;
 - otherwise, from the patient or a chief complaint -> CRITICAL.
@@ -163,16 +166,18 @@ _LIST_GAP = re.compile(r"^\s*(,|and|or|nor|และ|หรือ|กับ)?\s*
 """What may sit between two symptom phrases for a negation to cover both ("no chest pain or throat swelling")."""
 
 
-def _judge(clause: str, before: str, after: str, thai: bool) -> str | None:
+def _judge(clause: str, before: str, after: str, thai: bool, other_is_patient: bool = False) -> str | None:
     """'negated', 'skip', 'uncertain', 'past' or None (a plain report).
 
     `clause` is everything in the clause before the phrase (for hypotheticals and other people);
     `before` / `after` stop at the neighbouring symptom phrases, so a cue about one mention never
     reaches another ("had a seizure years ago and just had another seizure"). Negation is read only
     just before the phrase; a negation that may cover a list ("no fever and chest pain") is uncertain.
+    With `other_is_patient` (a relative's turn), a named relation is the patient, not someone else.
     """
     if thai:
-        if _TH_HYPOTHETICAL.search(clause) or _someone_else(clause, _TH_OTHER, _TH_SELF, r"^(ของ)?(ผม|ฉัน|ดิฉัน|หนู|เรา)"):
+        if _TH_HYPOTHETICAL.search(clause) or (
+                not other_is_patient and _someone_else(clause, _TH_OTHER, _TH_SELF, r"^(ของ)?(ผม|ฉัน|ดิฉัน|หนู|เรา)")):
             return "skip"
         if _TH_UNCERTAIN.search(before) or _TH_UNCERTAIN.search(after[:12]):
             return "uncertain"
@@ -181,7 +186,7 @@ def _judge(clause: str, before: str, after: str, thai: bool) -> str | None:
         if _TH_LIST_NEGATION.search(before[-20:]):
             return "uncertain"
         return "past" if _TH_PAST.search(before[-15:]) or _TH_PAST.search(after[:15]) else None
-    if _EN_HYPOTHETICAL.search(clause) or _someone_else(clause, _EN_OTHER, _EN_SELF, r"^$"):
+    if _EN_HYPOTHETICAL.search(clause) or (not other_is_patient and _someone_else(clause, _EN_OTHER, _EN_SELF, r"^$")):
         return "skip"
     words_before, words_after = before.split(), after.split()
     near_before, near_after = " ".join(words_before[-3:]), " ".join(words_after[:3])
@@ -217,14 +222,14 @@ def _spans(view: str, thai: bool) -> list[tuple[int, int, SymptomRule]]:
     return kept
 
 
-def _judge_view(view: str, thai: bool) -> list[tuple[SymptomRule, str | None]]:
+def _judge_view(view: str, thai: bool, other_is_patient: bool) -> list[tuple[SymptomRule, str | None]]:
     spans = _spans(view, thai)
     out: list[tuple[SymptomRule, str | None]] = []
     previous: str | None = None
     for i, (start, end, rule) in enumerate(spans):
         prev_end = max((e for s, e, _ in spans[:i] if e <= start), default=0)
         next_start = min((s for s, _, _ in spans[i + 1:] if s >= end), default=len(view))
-        judgement = _judge(view[:start], view[prev_end:start], view[end:next_start], thai)
+        judgement = _judge(view[:start], view[prev_end:start], view[end:next_start], thai, other_is_patient)
         if judgement is None and i and previous == "negated" and _LIST_GAP.match(view[prev_end:start]):
             judgement = "negated"  # "no chest pain or throat swelling": the denial covers the list
         out.append((rule, judgement))
@@ -232,7 +237,7 @@ def _judge_view(view: str, thai: bool) -> list[tuple[SymptomRule, str | None]]:
     return out
 
 
-def _matches(text: str) -> list[tuple[SymptomRule, str | None]]:
+def _matches(text: str, *, other_is_patient: bool = False) -> list[tuple[SymptomRule, str | None]]:
     """(rule, judgement) for every phrase occurrence in `text`, clause by clause. English phrases are
     matched on the clause as written, Thai phrases on the clause without spaces, so mixed text
     ("I have chest pain ครับ") keeps both."""
@@ -240,9 +245,9 @@ def _matches(text: str) -> list[tuple[SymptomRule, str | None]]:
     for clause in _CLAUSE.split(normalise(text)):
         if not clause or not clause.strip():
             continue
-        out += _judge_view(clause, thai=False)
+        out += _judge_view(clause, False, other_is_patient)
         if _TH_CHAR.search(clause):
-            out += _judge_view(re.sub(r"\s+", "", clause), thai=True)
+            out += _judge_view(re.sub(r"\s+", "", clause), True, other_is_patient)
     return out
 
 
@@ -254,9 +259,9 @@ def _is_yes(text: str) -> bool:
     return bool(_EN_YES.match(_PUNCT.sub(" ", t).strip()))
 
 
-def _reported(item: ClinicalText, text: str, *, relative: bool = False) -> list[Hit]:
+def _reported(item: ClinicalText, text: str, *, relative: bool = False, other_is_patient: bool = False) -> list[Hit]:
     hits = []
-    for rule, judgement in _matches(text):
+    for rule, judgement in _matches(text, other_is_patient=other_is_patient):
         if judgement in ("negated", "skip"):
             continue
         if judgement is None and not relative:
@@ -275,36 +280,51 @@ def usable(item: ClinicalText) -> bool:
                and not u.text.lstrip().startswith(PARTIAL_MARK) for u in item.utterances or [])
 
 
-def scan(item: ClinicalText) -> list[Hit]:
-    """Every symptom mention in one ClinicalText that should raise an Alert."""
+def _asked(text: str, *, other_is_patient: bool) -> list[SymptomRule]:
+    return [rule for rule, judgement in _matches(text, other_is_patient=other_is_patient)
+            if judgement not in ("negated", "skip")]
+
+
+def scan(item: ClinicalText, *, relatives_describe_patient: bool = True) -> list[Hit]:
+    """Every symptom mention in one ClinicalText that should raise an Alert.
+
+    `relatives_describe_patient` is synthetic-0.3: a relative's turn that names the patient by their relation
+    ("คุณพ่อเจ็บหน้าอก") counts, and so does a relative's bare "yes" to the agent's question. False is 0.2.
+    """
     if item.kind is TextKind.CHIEF_COMPLAINT:
         return _reported(item, item.text)
     if item.kind is not TextKind.INTAKE_CONVERSATION:
         return []
     hits: list[Hit] = []
     asked: list[SymptomRule] = []
+    asked_relative: list[SymptomRule] = []
     for u in item.utterances or []:
         if u.text.lstrip().startswith(PARTIAL_MARK):
             continue
         if u.speaker in (Speaker.AGENT, Speaker.NURSE):
-            asked = [rule for rule, judgement in _matches(u.text) if judgement not in ("negated", "skip")]
+            asked = _asked(u.text, other_is_patient=False)
+            asked_relative = _asked(u.text, other_is_patient=True) if relatives_describe_patient else []
             continue
+        relative = u.speaker is Speaker.RELATIVE
         if u.speaker is Speaker.PATIENT and asked and _is_yes(u.text):
             hits += [Hit(rule, AlertSeverity.WARNING, "answered yes when asked", item.item_id, item.kind)
                      for rule in asked]
-        hits += _reported(item, u.text, relative=u.speaker is Speaker.RELATIVE)
-        asked = []
+        if relative and asked_relative and _is_yes(u.text):
+            hits += [Hit(rule, AlertSeverity.WARNING, "a relative answered yes when asked", item.item_id, item.kind)
+                     for rule in asked_relative]
+        hits += _reported(item, u.text, relative=relative, other_is_patient=relative and relatives_describe_patient)
+        asked = asked_relative = []
     return hits
 
 
 _WHERE = {TextKind.CHIEF_COMPLAINT: "chief complaint", TextKind.INTAKE_CONVERSATION: "intake conversation"}
 
 
-def alerts(texts: list[ClinicalText]) -> list[Alert]:
+def alerts(texts: list[ClinicalText], *, relatives_describe_patient: bool = True) -> list[Alert]:
     """At most one Alert per symptom rule: the most severe judgement, citing every item that raised it."""
     by_rule: dict[str, list[Hit]] = {}
     for item in texts:
-        for hit in scan(item):
+        for hit in scan(item, relatives_describe_patient=relatives_describe_patient):
             by_rule.setdefault(hit.rule.rule_id, []).append(hit)
     out = []
     for rule in RULES:

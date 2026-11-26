@@ -75,7 +75,7 @@ so changing either means a new CacheKey.
 
 | Data | Where | Version | Content |
 |---|---|---|---|
-| Red-flag rules | `nodes/red_flag.py`, `nodes/red_flag_symptoms.py` | `synthetic-0.2` | 12 vital-sign thresholds, a shock index (HR / SBP >= 1.0 in one Vitals item) and 8 symptom rules in Thai and English |
+| Red-flag rules | `nodes/red_flag.py`, `nodes/red_flag_symptoms.py` | `synthetic-0.3` | 12 vital-sign thresholds, a shock index (HR / SBP >= 1.0 in one Vitals item) and 8 symptom rules in Thai and English |
 | Vitals ranges and lab fallback ranges | `nodes/vitals.py` (`VITAL_RANGES`, `LAB_RANGES`) | Provider `logic-3+labs-synthetic-0.1` | 6 vitals; 10 common adult labs by name and unit, used only when a result has no flag and no range of its own |
 | Drug dictionary | `nodes/pharma_rules.py` | `pharma_rules synthetic-0.1`, Provider `logic-7+synthetic-0.1` | 25 synthetic drug records with names, ingredients, allergy groups, and per-dose ranges |
 | Local TMT catalogue | `data/pharma/tmt-catalogue.json` | Provider pins release and catalogue SHA-256 | Active Thai trade units, generic units, and exact TMT substance IDs |
@@ -128,6 +128,18 @@ Each occurrence is judged on its own words: a time or doubt cue stops at the nex
 and a negation that may cover a list ("no fever and chest pain") gives a WARNING, not silence. A
 "yes" counts only as a whole reply ("ใช่ค่ะ", "yes, I do"). Graphs pinned to `synthetic-0.1` still
 run the 12 thresholds alone, so graphs compiled before the upgrade finish, recover and regenerate.
+
+**A relative describing the patient (synthetic-0.3, 26 Nov 2026).** At intake a relative names the
+patient by their relation: "คุณพ่อเจ็บหน้าอกอยู่ตอนนี้ค่ะ" (my father has chest pain now). 0.2 read
+the relation word as another person and raised nothing. 0.3 reads relation words in a relative's
+turn as the patient, so the mention raises a WARNING like any relative report. A relative's bare
+"yes" to the agent's question about the patient ("คุณพ่อเจ็บหน้าอกไหมคะ" / "ใช่ค่ะ") also raises
+one. Denials and hypotheticals still raise nothing. Chief complaints and the patient's own turns
+are unchanged ("แม่ผมเจ็บหน้าอก" from the patient is still someone else). A relative who mentions a
+third person ("พี่ชายผมก็เคยเจ็บหน้าอก") now gets a WARNING too, which errs toward staff reading
+it. Graphs pinned to `synthetic-0.2` keep the 0.2 behaviour. On the card-first synthetic set
+(`outputs/medx-synthetic-gen-20261126/`), relative cases caught went from 34/65 to 53/65 with no
+change on other-person or negated cases; the 12 still missed are lexicon gaps.
 Known gaps: ASR errors, synonyms not in the lexicon, caregiver reports without a speaker label.
 The lexicon and severities need the clinical advisor's review (proposal D16).
 
@@ -232,7 +244,10 @@ runs as finished once the checkpoint is decided.
 - Route-specific dose range checks and pharmacist-reviewed allergy cross-reactivity rules.
 - The dictionaries need a pharmacist's and the clinical advisor's review before any use beyond
   synthetic data. Red-flag's symptom rules read the raw intake text with a synthetic lexicon
-  (synthetic-0.2); the clinical advisor still has to approve the rules (proposal D8/D16).
+  (synthetic-0.3); the clinical advisor still has to approve the rules (proposal D8/D16). Gaps
+  found on the card-first synthetic set and still open: siblings (พี่ชาย/น้องสาว…) are missing from
+  the other-person list, Thai and mixed negation forms ("ไม่มี chest pain", "ไม่ได้มี…"), and common
+  wording missing from the lexicon ("หายใจลำบากมาก", "throwing up blood", "his chest hurts").
 - Red-flag scores that need data the contract lacks (NEWS2, GCS: supplemental oxygen, consciousness).
 Done since: the T2 and T3 handlers above (image Readers, lab fallback ranges, the rules Pharma
 Agent), and the backend runs `default_registry` and registers `rules:pharma` on the Gateway, 18 Nov
