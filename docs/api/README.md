@@ -224,6 +224,8 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
   `last_usable_graph_id` and `last_usable_checkpoint_node_id` preserve the prior target. Inspect it through
   `GET /graphs/{graph_id}`. `stale_reason` explains the newer attempt. `available_commands` gives action options for the signed-in
   staff member with each work ID and revision. Writes recheck those options against the current workflow.
+  A failed Reader that leaves a T1 or T2 abstention reports `reader_failed` and can be retried. An abstention
+  caused by missing evidence remains available for staff review.
 - `GET /work-items` returns open or blocked work. Clinical staff see their own role's unassigned work and
   work assigned to them. Admins can list across roles or filter with `role`. The optional `encounter_id`
   scopes the list to a visit. Work history on the encounter also includes `completed` and `superseded`
@@ -232,10 +234,13 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
   and a `kind`. The doctor uses `complete_no_medication` with an optional note. The pharmacist uses
   `hold_prescription` with an exact `order_item_id` and reason, or `record_pharmacy_review` with a
   checkpoint decision. An authorized caller can `retry_stage` against current failed work. A committed
-  command returns its saved action when replayed. Refresh the workflow after a stale revision conflict.
+  command returns its saved action when replayed. Encounter-opening requests and work actions use separate
+  command ID namespaces. Refresh the workflow after a stale revision conflict.
 - After the first managed encounter is created for a patient, new staff evidence requests on
   `POST /patients/{patient_id}/items` must name an explicit managed `encounter_id`.
-  Managed referrals and clinical review use the existing checkpoint decision endpoint.
+  Managed referrals and clinical review use the existing checkpoint decision endpoint. A nurse's confirmed or
+  edited department suggestion records the handoff. Acknowledging an abstention or rejecting the department
+  suggestion saves the review and keeps intake work with the nurse.
   To revise a held prescription, the original prescribing doctor submits a nonempty replacement with
   `supersedes_item_id` pointing to the held order. Pharmacy reviews use `record_pharmacy_review`.
 - `POST /encounters/{encounter_id}/voice/sessions` starts Thai Cascade voice intake for the explicit
@@ -369,7 +374,7 @@ To try the rules without writing anything, leave a review out: the answer is 422
 | `GET /queue?role=` | `read_patient` | → `list[QueueEntry]` | 200 |
 
 - `role` defaults to the caller's role. Any staff member may ask for any role.
-- The queue shows each patient's current encounter. Only its waiting checkpoints, decisions, alerts and activity count. Earlier visits remain accessible through the patient's checkpoints and graphs. With nothing waiting, the patient is one stage after the last decided checkpoint (T1 if none). `admin` sees every patient at their earliest waiting stage.
+- The queue summarizes each patient's current encounter. For managed encounters, staff see their own role's unassigned work and work assigned to them. Admins can filter by role and see assigned work for that role. The admin summary uses the earliest actionable stage, or the earliest blocked stage when no action is ready. Earlier managed work is available through `GET /work-items`. For unmanaged encounters, the stage advances after the last decided checkpoint (T1 if none), and the legacy role filter remains available.
 - Sorted by critical alerts (most first), then oldest `updated_at`.
 
 ```bash

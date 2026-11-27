@@ -88,10 +88,13 @@ From `permissions.py:RULES` and `KIND_SCOPES`. ✓ = allowed. Services can only 
 
 ## Table 4. Contract types → tables → endpoints
 
-Tables are in `models.py`; migrations in `backend/migrations/versions/`. Contract records are stored whole as JSONB (`payload`, `graph`, `snapshot`) plus indexed columns. Append-only tables (Postgres triggers refuse updates and deletes): `data_items`, `outputs`, `checkpoint_decisions`, `audit_log`, `events`, `voice_usage`; `graphs` may only change `status`.
+Tables are in `models.py`; migrations in `backend/migrations/versions/`. Clinical records are stored whole as JSONB (`payload`, `graph`, `snapshot`) plus indexed columns. Postgres triggers prevent updates and deletes in `data_items`, `outputs`, `checkpoint_decisions`, `audit_log`, `events`, `voice_usage`, and `encounter_actions`. Only the `status` column can change in `graphs`.
 
 | Contract type | Table: main columns | Written by | Read by |
 |---|---|---|---|
+| `EncounterView` | `encounters` (patient, opening actor and time, retirement time, revision) | encounter creation and closure, workflow reconciliation | encounter history and workflow |
+| `EncounterActionView` | `encounter_actions` (actor, command scope, references to work and exact evidence or order, saved receipt) | staff workflow and managed checkpoint decisions | encounter workflow and command replay |
+| `WorkItemView` | `work_items` (encounter, owner, assignee, status, revision, compile attempt, checkpoint or order) | workflow and runtime reconciliation | worklist, encounter workflow, queue and checkpoint discovery |
 | `User` | `users`: user_id, username, display_name, role, password_hash, active | seed, admin CLI | `POST /auth/login`, `GET /me`, every auth check |
 | (none) service account | `service_accounts`: service_id, name, kind, scopes, key_hash, active | admin CLI | every request with an `mxs_` token |
 | `Patient`, `PatientCreate` | `patients`: patient_id, display_name, sex, age_years, encounter_id, synthetic, created_by; internal `external_speech_ok` (not in the contract) | `POST /patients`, seed; `external_speech_ok` only by the seed and `admin allow-external-speech` | `GET /patients/{patient_id}`, `GET /queue`, every patient lookup |

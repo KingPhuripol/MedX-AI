@@ -31,13 +31,12 @@ from medx_contracts import (
 )
 from medx_contracts.api import Checkpoint, CheckpointStatus, DecisionRequest
 from medx_contracts.common import most_restrictive, stable_hash
-from medx_contracts.workflow import WorkStatus
 from sqlalchemy import exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from . import events, models, permissions, store
+from . import events, models, permissions, store, workflow_state
 from .errors import ApiError, not_found
 
 # Node runs in these states are finished; a graph whose runs are all finished is completed. FAILED counts:
@@ -165,13 +164,9 @@ async def views(
     q = q.where(models.CheckpointDecision.node_id.is_not(None) | ~_stale_pharmacy_review())
     # In managed visits only the current actionable work can be signed. Keep the old
     # graphs and decided checkpoints readable, including experiment results by ID.
-    encounter, item, graph, run = models.Encounter, models.WorkItem, models.Graph, models.NodeRunRow
+    encounter, graph, run = models.Encounter, models.Graph, models.NodeRunRow
     managed = exists().where(encounter.encounter_id == graph.encounter_id, encounter.patient_id == graph.patient_id)
-    current = exists().where(
-        item.encounter_id == graph.encounter_id, item.graph_id == graph.graph_id, item.checkpoint_node_id == run.node_id,
-        or_(item.status == WorkStatus.OPEN,
-            (item.status == WorkStatus.BLOCKED) & (item.blocked_reason == "active_hold")),
-    )
+    current = workflow_state.actionable_review(graph.encounter_id, graph.graph_id, run.node_id)
     q = q.where(or_(models.CheckpointDecision.node_id.is_not(None), graph.experiment, ~managed, current))
     rows = (await session.execute(q.order_by(models.Graph.created_at, models.NodeRunRow.node_id))).all()
     if not rows:
@@ -368,7 +363,13 @@ async def save_decision(
         confirmation_item_id=confirmation.item_id,
         decisions={r.output_id: str(r.decision) for r in reviews},
     )
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError as error:
+        constraint = getattr(error.orig.__cause__, "constraint_name", None)
+        if constraint in {"pk_checkpoint_decisions", "checkpoint_decisions_pkey"}:
+            raise ApiError(409, "this checkpoint was already decided; the first decision wins", "already_decided") from error
+        raise
     return confirmation
 
 
@@ -387,29 +388,24 @@ async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: m
     from . import workflow
 
     graph_id, node_id = split_id(cid)
-    try:
-        confirmation = await save_decision(session, cid, body, user)
-        graph_row = await session.get(models.Graph, graph_id)
-        encounter = None
-        if not graph_row.experiment:
-            encounter = await workflow.encounter_for_patient(
-                session, confirmation.patient_id, confirmation.encounter_id,
+    confirmation = await save_decision(session, cid, body, user)
+    graph_row = await session.get(models.Graph, graph_id)
+    encounter = None
+    if not graph_row.experiment:
+        encounter = await workflow.encounter_for_patient(
+            session, confirmation.patient_id, confirmation.encounter_id,
+        )
+    if encounter is not None:
+        if confirmation.actor_role == StaffRole.NURSE and any(
+            output.output_type == TypeName.DEPARTMENT_SUGGESTION for output in confirmation.accepted()
+        ):
+            await workflow.record_action(
+                session, encounter, user.user_id, "nurse_handoff", graph_id=graph_id,
+                checkpoint_node_id=node_id, confirmation_item_id=confirmation.item_id,
             )
-        if encounter is not None:
-            if confirmation.actor_role == StaffRole.NURSE:
-                await workflow.record_action(
-                    session, encounter, user.user_id, "nurse_handoff", graph_id=graph_id,
-                    checkpoint_node_id=node_id, confirmation_item_id=confirmation.item_id,
-                )
-            await workflow.reconcile_encounter(session, encounter.encounter_id, emit=False)
-        await decision_events(session, confirmation)
-        if encounter is not None:
-            await events.workflow_updated(session, patient_id=confirmation.patient_id)
-        await session.commit()
-    except IntegrityError as e:
-        # The run row is locked, so this is almost always an edit id another decision just used.
-        await session.rollback()
-        if await session.get(models.CheckpointDecision, (graph_id, node_id)) is not None:
-            raise ApiError(409, "this checkpoint was already decided; the first decision wins", "already_decided") from e
-        raise ApiError(409, "an edited output_id is already used; give the edit a new id", "id_conflict") from e
+        await workflow.reconcile_encounter(session, encounter.encounter_id, emit=False)
+    await decision_events(session, confirmation)
+    if encounter is not None:
+        await events.workflow_updated(session, patient_id=confirmation.patient_id)
+    await session.commit()
     return confirmation

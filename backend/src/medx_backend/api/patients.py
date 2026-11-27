@@ -481,14 +481,13 @@ async def queue(
     """
     role = role or StaffRole(user.role)
     patients = (await session.scalars(select(models.Patient).order_by(models.Patient.created_at))).all()
-    e, w = models.Encounter, models.WorkItem
-    managed = {row.encounter_id: row for row in await session.scalars(select(e))}
+    managed = set(await session.scalars(select(models.Encounter.encounter_id)))
     managed_work = defaultdict(list)
-    work_query = select(w).where(w.status.in_([WorkStatus.OPEN, WorkStatus.BLOCKED]))
-    if role != StaffRole.ADMIN:
-        work_query = work_query.where(w.owner_role == role, or_(w.assignee_id.is_(None), w.assignee_id == user.user_id))
-    for work in await session.scalars(work_query.order_by(w.created_at, w.work_item_id)):
-        managed_work[work.encounter_id].append(work)
+    managed_visible = user.role == StaffRole.ADMIN or role == user.role
+    if managed_visible:
+        work_role = None if role == StaffRole.ADMIN else role
+        for work in await workflow.list_work_items(session, user, role=work_role):
+            managed_work[work.encounter_id].append(work)
 
     waiting: dict[tuple[str, str | None], list] = defaultdict(list)
     for v in await checkpoints.views(session, status=CheckpointStatus.WAITING):
@@ -550,10 +549,11 @@ async def queue(
         pending = waiting.get(visit, [])
         if p.encounter_id in managed:
             work = managed_work[p.encounter_id]
-            if not work and role != StaffRole.ADMIN:
+            if not managed_visible or (not work and role != StaffRole.ADMIN):
                 continue
-            first = next((task for task in work if task.status == WorkStatus.OPEN), None)
-            first = first or (work[0] if work else None)
+            first = min(work, key=lambda task: (
+                task.status != WorkStatus.OPEN, list(NEXT_STAGE).index(STAGE_OF_ROLE[StaffRole(task.owner_role)]),
+            ), default=None)
             entries.append(QueueEntry(
                 patient=patient_out(p),
                 stage=STAGE_OF_ROLE[StaffRole(first.owner_role)] if first else Stage.DONE,

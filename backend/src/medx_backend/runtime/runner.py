@@ -37,9 +37,9 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from .. import models
+from .. import models, store, workflow_state
 from ..pharmacy import PharmacyReferences, load_pharmacy
-from .jobs import DONE, compile_next, retry_backoff
+from .jobs import DONE, FAILED, compile_next, retry_backoff
 from .runstore import PostgresRunStore
 
 log = logging.getLogger("medx_backend.runtime")
@@ -135,18 +135,20 @@ class Runtime:
 
     async def tick(self) -> list[str]:
         """Compile ready jobs, then start every runnable graph not already running here. Returns started ids."""
-        from ..workflow_state import reconcile_workflows
-
         async with self._tick_lock:
             self._wake.clear()
             while (done := await compile_next(self.sessionmaker, self.profile)) is not None:
                 if done.status == DONE:
                     self.launch(done.graph_id)
+                elif done.status == FAILED:
+                    await self._repair_failed_work(done.graph_id)
             started = []
             for graph_id in await self.runnable():
                 if self.launch(graph_id):
                     started.append(graph_id)
-            self._workflow_cursor = await reconcile_workflows(self.sessionmaker, after_id=self._workflow_cursor)
+            self._workflow_cursor = await workflow_state.reconcile_workflows(
+                self.sessionmaker, after_id=self._workflow_cursor,
+            )
             return started
 
     async def runnable(self) -> list[str]:
@@ -186,6 +188,8 @@ class Runtime:
                 self.wake()
                 return None
         if status is not None:
+            if status == GraphStatus.FAILED:
+                await self._repair_failed_work(graph_id)
             log.info("graph run finished with status %s", status)
             self.wake()
         return status
@@ -206,21 +210,34 @@ class Runtime:
                     r.__table__.update().where(r.graph_id == graph_id)
                     .values(not_before=func.clock_timestamp() + retry_backoff(attempts))
                 )
-            if attempts >= MAX_GRAPH_ATTEMPTS:
-                await self.store.give_up(graph_id, self.owner, attempts=attempts, error=type(error).__name__)
+            if attempts >= MAX_GRAPH_ATTEMPTS and await self.store.give_up(
+                graph_id, self.owner, attempts=attempts, error=type(error).__name__,
+            ):
+                await self._repair_failed_work(graph_id)
         except Exception:  # the database may be down too; the lease still keeps others off for a while
             log.exception("recording a failed graph run failed")
 
+    async def _repair_failed_work(self, graph_id: str) -> None:
+        try:
+            async with self.sessionmaker.begin() as session:
+                scope = await workflow_state.managed_graph_scope(session, graph_id)
+                if scope is not None:
+                    patient_id, encounter_id = scope
+                    await store.lock_patient(session, patient_id)
+                    await workflow_state.reconcile_encounter(session, encounter_id)
+        except Exception as error:  # noqa: BLE001 - the periodic scan repairs failures after a transient error
+            log.warning("Could not reconcile failed graph %s (%s)", graph_id, type(error).__name__)
+
     async def drain(self, *, rounds: int = 20) -> None:
         """Tick and wait for the started runs, until nothing new starts (tests and scripts)."""
-        from ..workflow_state import reconcile_workflows
-
         for _ in range(rounds):
             await self.tick()
             if not self.tasks:
                 return
             await asyncio.gather(*list(self.tasks.values()), return_exceptions=True)
-        self._workflow_cursor = await reconcile_workflows(self.sessionmaker, after_id=self._workflow_cursor)
+        self._workflow_cursor = await workflow_state.reconcile_workflows(
+            self.sessionmaker, after_id=self._workflow_cursor,
+        )
 
 
 def build_runtime(settings, sessionmaker: async_sessionmaker[AsyncSession], s3, *,

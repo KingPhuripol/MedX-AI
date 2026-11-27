@@ -327,7 +327,14 @@ class EncounterAction(Base):
 
     __table_args__ = (
         ForeignKeyConstraint(["graph_id", "checkpoint_node_id"], ["node_runs.graph_id", "node_runs.node_id"]),
-        UniqueConstraint("encounter_id", "actor_id", "command_id", name="uq_encounter_actions_command"),
+        Index(
+            "uq_encounter_actions_open_command", "encounter_id", "actor_id", "command_id", unique=True,
+            postgresql_where=text("kind = 'encounter_opened' AND command_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_encounter_actions_work_command", "encounter_id", "actor_id", "command_id", unique=True,
+            postgresql_where=text("kind <> 'encounter_opened' AND command_id IS NOT NULL"),
+        ),
         CheckConstraint("(command_id IS NULL) = (request_hash IS NULL)", name="command_has_digest"),
         CheckConstraint("checkpoint_node_id IS NULL OR graph_id IS NOT NULL", name="checkpoint_has_graph"),
         CheckConstraint("replacement_item_id IS NULL OR related_action_id IS NOT NULL", name="replacement_has_hold"),

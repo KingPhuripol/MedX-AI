@@ -252,9 +252,9 @@ async def check_order(
         raise ApiError(409, "This encounter already has a completed disposition.", "encounter_closed")
     if item.supersedes_item_id is not None:
         raise ApiError(409, "This prescription has no open hold to resolve.", "invalid_transition")
-    if not any(a.kind == "nurse_handoff" for a in history):
-        raise ApiError(409, "The nurse's handoff is still required.", "pending_review_exists")
     latest = await state.attempts(session, encounter.encounter_id)
+    if state.current_handoff(history, latest.get(Stage.T1)) is None:
+        raise ApiError(409, "The nurse's current handoff is still required.", "pending_review_exists")
     if any(stage in latest and not latest[stage].has_decision for stage in (Stage.T1, Stage.T2)):
         raise ApiError(409, "Complete the current clinical review before prescribing.", "pending_review_exists")
     return None
@@ -363,7 +363,8 @@ async def apply_command(
     a = models.EncounterAction
     digest = stable_hash(command)
     saved = await session.scalar(select(a).where(
-        a.encounter_id == encounter_id, a.actor_id == user.user_id, a.command_id == command.command_id
+        a.encounter_id == encounter_id, a.actor_id == user.user_id, a.command_id == command.command_id,
+        a.kind != "encounter_opened",
     ))
     if saved is not None:
         return EncounterActionView.model_validate(_replay(saved, digest))

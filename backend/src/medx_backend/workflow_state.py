@@ -4,12 +4,13 @@ import logging
 from dataclasses import dataclass, replace
 from uuid import uuid4
 
-from medx_contracts import MedicationListKind, NodeStatus, StaffRole, TypeName
+from medx_contracts import MedicationListKind, NodeKind, NodeStatus, StaffRole, TypeName
 from medx_contracts.graph import GraphStatus
 from medx_contracts.workflow import WorkKind, WorkStatus
 from medx_graph.compiler import CHECKPOINT_ID, Stage
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from . import events, models, store
 
@@ -27,7 +28,10 @@ REVIEW_OUTPUT = {
     Stage.T2: TypeName.CARE_SUGGESTION,
     Stage.T3: TypeName.MEDICATION_ISSUES,
 }
-RETRY_REASONS = frozenset({"compile_failed", "graph_failed", "review_output_missing"})
+RETRY_REASONS = frozenset({"compile_failed", "graph_failed", "reader_failed", "review_output_missing"})
+READER_KINDS = frozenset({
+    NodeKind.READER_TEXT, NodeKind.READER_VITALS_LABS, NodeKind.READER_CXR, NodeKind.READER_CT_MRI,
+})
 
 
 @dataclass
@@ -37,6 +41,7 @@ class Attempt:
     run: models.NodeRunRow | None
     has_decision: bool
     outputs: frozenset[str]
+    reader_failed: bool
 
     @property
     def blocked_reason(self) -> str | None:
@@ -49,10 +54,10 @@ class Attempt:
         if self.run is None or self.run.status != NodeStatus.WAITING_CONFIRMATION:
             return "processing"
         stage = Stage(self.job.stage)
-        if REVIEW_OUTPUT[stage] in self.outputs or (
-            stage != Stage.T3 and TypeName.ABSTENTION in self.outputs
-        ):
+        if REVIEW_OUTPUT[stage] in self.outputs:
             return None
+        if stage != Stage.T3 and TypeName.ABSTENTION in self.outputs:
+            return "reader_failed" if self.reader_failed else None
         return "review_output_missing"
 
 
@@ -102,12 +107,37 @@ def outstanding_holds(history: list[models.EncounterAction]) -> dict[str, models
     }
 
 
+def current_handoff(
+    history: list[models.EncounterAction], t1: Attempt | None,
+) -> models.EncounterAction | None:
+    if t1 is None or not t1.has_decision:
+        return None
+    return next((a for a in history if a.kind == "nurse_handoff" and a.graph_id == t1.job.graph_id), None)
+
+
+def actionable_review(encounter_id, graph_id, node_id):
+    w = models.WorkItem
+    return exists().where(
+        w.encounter_id == encounter_id, w.graph_id == graph_id, w.checkpoint_node_id == node_id,
+        or_(w.status == WorkStatus.OPEN, (w.status == WorkStatus.BLOCKED) & (w.blocked_reason == "active_hold")),
+    )
+
+
+async def managed_graph_scope(session: AsyncSession, graph_id: str) -> tuple[str, str] | None:
+    job = models.CompileJob
+    row = (await session.execute(select(job.patient_id, job.managed_encounter_id).where(
+        job.graph_id == graph_id, job.managed_encounter_id.is_not(None),
+    ))).one_or_none()
+    return (row.patient_id, row.managed_encounter_id) if row else None
+
+
 async def _load_attempt(session: AsyncSession, job: models.CompileJob) -> Attempt:
     stage = Stage(job.stage)
     graph = await session.get(models.Graph, job.graph_id, populate_existing=True)
     node_key = (job.graph_id, CHECKPOINT_ID[stage])
     run = await session.get(models.NodeRunRow, node_key, populate_existing=True) if graph is not None else None
     output_types = frozenset()
+    reader_failed = False
     if run is not None and run.status == NodeStatus.WAITING_CONFIRMATION:
         source_id = "pharma" if stage == Stage.T3 else "reasoning"
         source = await session.get(models.NodeRunRow, (job.graph_id, source_id), populate_existing=True)
@@ -115,8 +145,18 @@ async def _load_attempt(session: AsyncSession, job: models.CompileJob) -> Attemp
             output_types = frozenset(await session.scalars(
                 select(models.Output.output_type).where(models.Output.output_id.in_(source.output_ids))
             ))
+        if TypeName.ABSTENTION in output_types and REVIEW_OUTPUT[stage] not in output_types:
+            case = store.load_graph(graph)
+            readers = [
+                edge.source for edge in case.edges
+                if edge.target == source_id and case.node(edge.source).kind in READER_KINDS
+            ]
+            r = models.NodeRunRow
+            reader_failed = bool(await session.scalar(select(exists().where(
+                r.graph_id == job.graph_id, r.node_id.in_(readers), r.status == NodeStatus.FAILED,
+            ))))
     decided = run is not None and await session.get(models.CheckpointDecision, node_key) is not None
-    return Attempt(job, graph, run, decided, output_types)
+    return Attempt(job, graph, run, decided, output_types, reader_failed)
 
 
 async def attempts(session: AsyncSession, encounter_id: str) -> dict[Stage, Attempt]:
@@ -166,10 +206,14 @@ async def _desired(session: AsyncSession, encounter: models.Encounter) -> list[W
     orders = await active_orders(session, encounter)
     holds = outstanding_holds(history)
     handoff = next((a for a in reversed(history) if a.kind == "nurse_handoff"), None)
+    t1 = latest.get(Stage.T1)
+    accepted_handoff = current_handoff(history, t1)
     closed = any(a.kind == "completed_no_medication" for a in history)
 
     desired = []
-    if Stage.T1 not in latest and encounter.retired_at is None:
+    if not accepted_handoff and (t1 is None or t1.has_decision) and (
+        encounter.retired_at is None or handoff is not None
+    ):
         desired.append(Work(WorkKind.INTAKE, StaffRole.NURSE))
     for stage, attempt in latest.items():
         if attempt.has_decision:
@@ -180,7 +224,7 @@ async def _desired(session: AsyncSession, encounter: models.Encounter) -> list[W
         desired.append(review)
     if handoff is not None and not orders and not closed:
         reason = None
-        if Stage.T1 in latest and not latest[Stage.T1].has_decision:
+        if not accepted_handoff:
             reason = "nurse_review_pending"
         elif Stage.T2 in latest and not latest[Stage.T2].has_decision:
             reason = "doctor_review_pending"
@@ -262,11 +306,31 @@ async def reconcile_encounter(session: AsyncSession, encounter_id: str, *, emit:
 
 
 async def reconcile_workflows(sessionmaker, *, after_id: str = "", limit: int = 100) -> str:
-    """Repair one page under patient locks. Return the cursor for the next periodic pass."""
-    e = models.Encounter
+    """Repair one page of current encounters or outstanding work, including missing projections."""
+    e, w, a, j, d = models.Encounter, models.WorkItem, models.EncounterAction, models.CompileJob, models.DataItem
+    later, resolution, hold = aliased(j), aliased(a), aliased(a)
+    newer = exists().where(
+        later.managed_encounter_id == j.managed_encounter_id, later.stage == j.stage,
+        tuple_(later.trigger_seq, later.run_number) > tuple_(j.trigger_seq, j.run_number),
+    ).correlate(j)
+    decided = exists().where(models.CheckpointDecision.graph_id == j.graph_id).correlate(j)
+    review = exists().where(j.managed_encounter_id == e.encounter_id, ~newer, ~decided).correlate(e)
+    # Retired intakes can still need clinical follow-up even if their work rows are missing.
+    resolved = exists().where(resolution.related_action_id == hold.action_id).correlate(hold)
+    held = exists().where(hold.encounter_id == e.encounter_id, hold.kind == "hold_prescription", ~resolved)
+    has_handoff = exists().where(a.encounter_id == e.encounter_id, a.kind == "nurse_handoff")
+    completed = exists().where(a.encounter_id == e.encounter_id, a.kind == "completed_no_medication")
+    prescribed = exists().where(
+        d.patient_id == e.patient_id, d.encounter_id == e.encounter_id, d.data_type == TypeName.MEDICATION_LIST,
+        d.payload["list_kind"].astext == MedicationListKind.NEW_ORDER,
+    )
+    needs_repair = or_(
+        e.retired_at.is_(None), exists().where(w.encounter_id == e.encounter_id, w.status.in_(ACTIVE)),
+        review, held, has_handoff & ~completed & ~prescribed,
+    )
     async with sessionmaker() as session:
         rows = (await session.execute(
-            select(e.encounter_id, e.patient_id).where(e.encounter_id > after_id)
+            select(e.encounter_id, e.patient_id).where(e.encounter_id > after_id, needs_repair)
             .order_by(e.encounter_id).limit(limit)
         )).all()
     for encounter_id, patient_id in rows:

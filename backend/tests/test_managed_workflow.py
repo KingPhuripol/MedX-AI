@@ -5,11 +5,26 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
 from medx_contracts import TypeName
+from medx_contracts.nodes import NodeKind, ProviderKind
+from medx_graph import FailureKind, NodeFailure
+from sqlalchemy.exc import IntegrityError
 
 from medx_backend import store, workflow, workflow_state
+from medx_backend.runtime import jobs
 
 from .conftest import login
-from .test_runtime import FakeModel, base, confirm_all, default_registry, intake, make_runtime, post, vitals, waiting
+from .test_runtime import (
+    FakeModel,
+    base,
+    confirm_all,
+    default_registry,
+    intake,
+    lab,
+    make_runtime,
+    post,
+    vitals,
+    waiting,
+)
 
 
 def start_visit(client, nurse, patient_id, command_id="open", prior=None):
@@ -69,7 +84,7 @@ def handoff(client, runtime, nurse, patient_id, encounter_id):
 
 def test_managed_handoff_completes_without_medication_and_preserves_an_older_visit(client, db_rows):
     nurse, doctor, pharmacist = (login(client, u) for u in ("nurse-demo", "doctor-demo", "pharmacist-demo"))
-    p, e = new_visit(client, nurse)
+    p, e = new_visit(client, doctor)
     runtime = make_runtime(client)
     handoff(client, runtime, nurse, p, e)
     consult = work(client, doctor, e, "doctor_consult")
@@ -78,16 +93,18 @@ def test_managed_handoff_completes_without_medication_and_preserves_an_older_vis
     assert (option["kind"], option["work_item_id"], option["expected_revision"]) == (
         "complete_no_medication", consult["work_item_id"], consult["revision"],
     )
-    first = act(client, doctor, e, consult, "complete_no_medication")
+    first = act(client, doctor, e, consult, "complete_no_medication", command_id="open")
     assert first.status_code == 201, first.text
     assert first.json()["kind"] == "completed_no_medication"
-    assert act(client, doctor, e, consult, "complete_no_medication").json() == first.json()
+    assert act(client, doctor, e, consult, "complete_no_medication", command_id="open").json() == first.json()
+    changed = act(client, doctor, e, consult, "complete_no_medication", command_id="open", note="Different request")
+    assert (changed.status_code, changed.json()["code"]) == (409, "idempotency_conflict")
     assert not db_rows("SELECT graph_id FROM compile_jobs WHERE encounter_id=$1 AND stage='t3'", e)
     assert client.get("/work-items", headers=pharmacist, params={"encounter_id": e}).json() == []
 
     next_visit = start_visit(client, nurse, p, command_id="second", prior=e)
     assert next_visit["encounter_id"] != e
-    assert start_visit(client, nurse, p)["encounter_id"] == e  # original receipt despite rollover
+    assert start_visit(client, doctor, p)["encounter_id"] == e  # opening receipt despite command reuse and rollover
     r = client.post(f"/patients/{p}/items", headers=nurse, json=intake(p, "unbound") | {"encounter_id": None})
     assert (r.status_code, r.json()["code"]) == (409, "encounter_required")
     [old, new] = sorted(
@@ -125,6 +142,17 @@ def test_managed_holds_and_revisions_track_two_prescribers(client, raw_db):
     assert held.status_code == 201, held.text
     assert act(client, pharmacist, e, review, "hold_prescription", order_item_id="batch-a",
                reason="Clarify").json() == held.json()
+    admin = login(client, "admin-demo")
+
+    def queue_has_visit(headers, role):
+        result = client.get("/queue", headers=headers, params={"role": role})
+        assert result.status_code == 200, result.text
+        return any(entry["patient"]["patient_id"] == p for entry in result.json())
+
+    assert queue_has_visit(admin, "doctor")
+    assert queue_has_visit(doctor, "doctor")
+    assert not queue_has_visit(other, "doctor")
+    assert not queue_has_visit(nurse, "admin")
     review = work(client, pharmacist, e, "pharmacy_review")
     second = act(client, pharmacist, e, review, "hold_prescription", order_item_id="batch-b",
                  reason="Clarify second batch", command_id="hold-other")
@@ -190,6 +218,231 @@ def test_failed_replacement_keeps_prior_review_readable_and_retry_recovers(clien
     assert decision(client, nurse, current).status_code == 201
 
 
+def test_reviewing_an_abstention_or_rejection_keeps_intake_with_the_nurse(client):
+    nurse, doctor = (login(client, username) for username in ("nurse-demo", "doctor-demo"))
+    patient_id, encounter_id = new_visit(client, nurse)
+    runtime = make_runtime(client)
+    post(client, nurse, intake(patient_id) | {"encounter_id": encounter_id})
+    client.portal.call(runtime.drain)
+    [abstention] = waiting(client, nurse, patient_id)
+    assert any(output["output_type"] == TypeName.ABSTENTION for output in abstention["outputs"])
+    assert decision(client, nurse, abstention).status_code == 201
+
+    def assert_no_handoff():
+        view = visit_workflow(client, doctor, encounter_id)
+        assert not any(action["kind"] == "nurse_handoff" for action in view["actions"])
+        assert view["available_commands"] == []
+        assert work(client, nurse, encounter_id, "intake")["status"] == "open"
+        order = prescribe(client, doctor, patient_id, encounter_id, "premature-order")
+        assert (order.status_code, order.json()["code"]) == (409, "pending_review_exists")
+        rollover = client.post(f"/patients/{patient_id}/encounters", headers=nurse, json={
+            "command_id": "unfinished", "expected_current_encounter_id": encounter_id,
+        })
+        assert (rollover.status_code, rollover.json()["code"]) == (409, "active_encounter")
+
+    assert_no_handoff()
+    post(client, nurse, vitals(patient_id) | {"encounter_id": encounter_id})
+    client.portal.call(runtime.drain)
+    [recommendation] = waiting(client, nurse, patient_id)
+    [department] = [o for o in recommendation["outputs"] if o["output_type"] == TypeName.DEPARTMENT_SUGGESTION]
+    reviews = confirm_all(recommendation)
+    for review in reviews["reviews"]:
+        if review["output_id"] == department["output_id"]:
+            review["decision"] = "reject"
+    rejected = client.post(f"/checkpoints/{recommendation['checkpoint_id']}/decision", headers=nurse, json=reviews)
+    assert rejected.status_code == 201, rejected.text
+    assert_no_handoff()
+
+    post(client, nurse, vitals(patient_id, "repeat-vitals") | {"encounter_id": encounter_id})
+    client.portal.call(runtime.drain)
+    [fresh] = waiting(client, nurse, patient_id)
+    assert decision(client, nurse, fresh).status_code == 201
+    assert work(client, doctor, encounter_id, "doctor_consult")["status"] == "open"
+
+
+def test_checkpoint_and_work_are_ready_before_repair_scan(client, raw_db, db_rows):
+    nurse = login(client, "nurse-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    raw_db(
+        "INSERT INTO encounters (encounter_id, patient_id, opened_by, opened_at, retired_at)"
+        " SELECT 'a-retired-' || n, $1, 'nurse-demo', now(), now() FROM generate_series(1, 105) n",
+        patient_id,
+    )
+    runtime = make_runtime(client)
+    graph_id = post(client, nurse, intake(patient_id) | {"encounter_id": encounter_id})
+
+    async def execute_without_periodic_repair():
+        compiled = await jobs.compile_next(runtime.sessionmaker, runtime.profile)
+        assert compiled is not None and compiled.graph_id == graph_id
+        await runtime._execute(graph_id)
+
+    client.portal.call(execute_without_periodic_repair)
+    [event] = db_rows("SELECT type FROM events WHERE type='checkpoint_waiting' AND graph_id=$1", graph_id)
+    assert event["type"] == "checkpoint_waiting"
+    [checkpoint] = waiting(client, nurse, patient_id)
+    assert checkpoint["graph_id"] == graph_id
+    task = work(client, nurse, encounter_id, "t1_review")
+    assert task["status"] == "open" and task["graph_id"] == graph_id
+    assert client.portal.call(workflow_state.reconcile_workflows, runtime.sessionmaker) == ""
+
+
+def test_new_vitals_refresh_t1_and_t2_without_replacing_either_stage_with_the_other(client):
+    nurse, doctor = (login(client, name) for name in ("nurse-demo", "doctor-demo"))
+    patient_id, encounter_id = new_visit(client, nurse)
+    runtime = make_runtime(client)
+    handoff(client, runtime, nurse, patient_id, encounter_id)
+    original = post(client, doctor, lab(patient_id) | {"encounter_id": encounter_id})
+    client.portal.call(runtime.drain)
+    [old_checkpoint] = waiting(client, doctor, patient_id)
+    assert old_checkpoint["graph_id"] == original and old_checkpoint["reviewer_role"] == "doctor"
+
+    t1 = post(client, nurse, vitals(patient_id, "follow-up-vitals") | {"encounter_id": encounter_id})
+    stale = decision(client, doctor, old_checkpoint)
+    assert (stale.status_code, stale.json()["code"]) == (409, "stale_checkpoint")
+    client.portal.call(runtime.drain)
+    checkpoints = {cp["reviewer_role"]: cp for cp in waiting(client, doctor, patient_id)}
+    assert checkpoints["nurse"]["graph_id"] == t1
+    assert checkpoints["doctor"]["graph_id"] != original
+    assert decision(client, doctor, checkpoints["doctor"]).status_code == 201
+    assert work(client, doctor, encounter_id, "doctor_consult")["blocked_reason"] == "nurse_review_pending"
+    assert decision(client, nurse, checkpoints["nurse"]).status_code == 201
+    assert work(client, doctor, encounter_id, "doctor_consult")["status"] == "open"
+
+
+def test_failed_reader_abstention_is_retryable_and_suppresses_waiting_event(client, db_rows):
+    nurse = login(client, "nurse-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    model = FakeModel({"read_text": [NodeFailure(FailureKind.REFUSED, "synthetic reader failure")]})
+    runtime = make_runtime(client, model=model)
+    post(client, nurse, intake(patient_id) | {"encounter_id": encounter_id})
+    failed_id = post(client, nurse, vitals(patient_id) | {"encounter_id": encounter_id})
+
+    async def execute_latest():
+        # Compile the older intake without running it. The first Reader call fails on the selected attempt.
+        await jobs.compile_next(runtime.sessionmaker, runtime.profile)
+        await jobs.compile_next(runtime.sessionmaker, runtime.profile)
+        await runtime._execute(failed_id)
+
+    client.portal.call(execute_latest)
+    task = work(client, nurse, encounter_id, "t1_review")
+    assert (task["graph_id"], task["blocked_reason"]) == (failed_id, "reader_failed")
+    assert waiting(client, nurse, patient_id) == []
+    assert not db_rows("SELECT id FROM events WHERE graph_id=$1 AND type='checkpoint_waiting'", failed_id)
+    assert act(client, nurse, encounter_id, task, "retry_stage").status_code == 201
+    client.portal.call(runtime.drain)
+    [fresh] = waiting(client, nurse, patient_id)
+    assert decision(client, nurse, fresh).status_code == 201
+
+
+def test_compile_failure_updates_work_without_periodic_repair(client, monkeypatch):
+    nurse = login(client, "nurse-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    runtime = make_runtime(client)
+
+    def fail_compile(*args, **kwargs):
+        raise jobs.CompileError(["synthetic compiler failure"])
+
+    async def skip_periodic_repair(*args, **kwargs):
+        return ""
+
+    monkeypatch.setattr(jobs, "compile_graph", fail_compile)
+    monkeypatch.setattr(workflow_state, "reconcile_workflows", skip_periodic_repair)
+    graph_id = post(client, nurse, intake(patient_id) | {"encounter_id": encounter_id})
+    client.portal.call(runtime.tick)
+    task = work(client, nurse, encounter_id, "t1_review")
+    [attempt] = visit_workflow(client, nurse, encounter_id)["reviews"]
+    assert (task["blocked_reason"], attempt["graph_id"], attempt["failure_code"]) == (
+        "compile_failed", graph_id, "compile_failed",
+    )
+
+
+def test_terminal_graph_failure_updates_work_without_periodic_repair(client):
+    nurse = login(client, "nurse-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    registry = default_registry(FakeModel())
+
+    async def fail_red_flag(*args):
+        return NodeFailure(FailureKind.REFUSED, "synthetic rules failure")
+
+    registry.register(NodeKind.RED_FLAG, ProviderKind.RULES, fail_red_flag)
+    runtime = make_runtime(client, runner=registry)
+    graph_id = post(client, nurse, intake(patient_id) | {"encounter_id": encounter_id})
+
+    async def compile_and_run():
+        assert (await jobs.compile_next(runtime.sessionmaker, runtime.profile)).graph_id == graph_id
+        await runtime._execute(graph_id)
+
+    client.portal.call(compile_and_run)
+    assert work(client, nurse, encounter_id, "t1_review")["blocked_reason"] == "graph_failed"
+    assert waiting(client, nurse, patient_id) == []
+
+
+def test_late_allergy_refreshes_both_actionable_visits_then_only_current(client, db_rows):
+    nurse, doctor, pharmacist = (login(client, name) for name in ("nurse-demo", "doctor-demo", "pharmacist-demo"))
+    patient_id, older = new_visit(client, nurse)
+    runtime = make_runtime(client, runner=default_registry(FakeModel()))
+    handoff(client, runtime, nurse, patient_id, older)
+    assert prescribe(client, doctor, patient_id, older, "older-order").status_code == 201
+    newer = start_visit(client, nurse, patient_id, command_id="next", prior=older)["encounter_id"]
+    post(client, nurse, intake(patient_id, "newer-intake") | {"encounter_id": newer})
+    post(client, nurse, vitals(patient_id, "newer-vitals") | {"encounter_id": newer})
+    client.portal.call(runtime.drain)
+    [nurse_checkpoint] = [cp for cp in waiting(client, nurse, patient_id) if cp["reviewer_role"] == "nurse"]
+    assert decision(client, nurse, nurse_checkpoint).status_code == 201
+    assert prescribe(client, doctor, patient_id, newer, "newer-order").status_code == 201
+    client.portal.call(runtime.drain)
+    previous = {encounter: work(client, pharmacist, encounter, "pharmacy_review") for encounter in (older, newer)}
+    checkpoints = {cp["graph_id"]: cp for cp in waiting(client, pharmacist, patient_id)}
+
+    def allergy(item_id):
+        return base(patient_id, item_id, "AllergyHistory", encounter_id=newer,
+                    status="present", allergens=["synthetic allergen"])
+
+    post(client, nurse, allergy("cross-visit-allergy"))
+    assert {row["managed_encounter_id"] for row in db_rows(
+        "SELECT managed_encounter_id FROM compile_jobs WHERE trigger_item_id='cross-visit-allergy'",
+    )} == {older, newer}
+    for encounter, task in previous.items():
+        stale = act(client, pharmacist, encounter, task, "record_pharmacy_review",
+                    decision=confirm_all(checkpoints[task["graph_id"]]))
+        assert (stale.status_code, stale.json()["code"]) == (409, "stale_work_item")
+
+    client.portal.call(runtime.drain)
+    checkpoints = {cp["graph_id"]: cp for cp in waiting(client, pharmacist, patient_id)}
+    for encounter in (older, newer):
+        task = work(client, pharmacist, encounter, "pharmacy_review")
+        graph_id = task["graph_id"]
+        snapshot = client.get(f"/graphs/{graph_id}/snapshot", headers=pharmacist).json()
+        assert any(item["item_id"] == "cross-visit-allergy" for item in snapshot["items"])
+        saved = act(client, pharmacist, encounter, task, "record_pharmacy_review",
+                    decision=confirm_all(checkpoints[graph_id]))
+        assert saved.status_code == 201, saved.text
+
+    post(client, nurse, allergy("after-pharmacy-review"))
+    assert db_rows(
+        "SELECT managed_encounter_id FROM compile_jobs WHERE trigger_item_id='after-pharmacy-review'",
+    ) == [{"managed_encounter_id": newer}]
+
+
+def test_unrelated_decision_integrity_error_rolls_back_without_edit_conflict(client, monkeypatch):
+    nurse = login(client, "nurse-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    runtime = make_runtime(client)
+    post(client, nurse, intake(patient_id) | {"encounter_id": encounter_id})
+    post(client, nurse, vitals(patient_id) | {"encounter_id": encounter_id})
+    client.portal.call(runtime.drain)
+    [checkpoint] = waiting(client, nurse, patient_id)
+
+    async def fail_ledger(*args, **kwargs):
+        raise IntegrityError("synthetic ledger write", {}, ValueError("synthetic constraint failure"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(workflow, "record_action", fail_ledger)
+        response = decision(client, nurse, checkpoint)
+        assert response.status_code == 500, response.text
+    assert decision(client, nurse, checkpoint).status_code == 201
+
+
 def prescribe(client, doctor, patient_id, encounter_id, item_id):
     return client.post(f"/patients/{patient_id}/items", headers=doctor, json=base(
         patient_id, item_id, "MedicationList", encounter_id=encounter_id,
@@ -220,6 +473,37 @@ def test_managed_close_and_order_commit_only_one_outcome(client, db_rows):
     assert len(db_rows(
         "SELECT action_id FROM encounter_actions WHERE encounter_id=$1 AND kind='completed_no_medication'", encounter_id,
     )) == (closed.status_code == 201)
+
+
+def test_pharmacy_hold_and_signature_commit_only_one_outcome(client, db_rows):
+    nurse, doctor, pharmacist = (login(client, name) for name in ("nurse-demo", "doctor-demo", "pharmacist-demo"))
+    patient_id, encounter_id = new_visit(client, nurse)
+    runtime = make_runtime(client, runner=default_registry(FakeModel()))
+    handoff(client, runtime, nurse, patient_id, encounter_id)
+    assert prescribe(client, doctor, patient_id, encounter_id, "contested-order").status_code == 201
+    client.portal.call(runtime.drain)
+    [checkpoint] = waiting(client, pharmacist, patient_id)
+    task = work(client, pharmacist, encounter_id, "pharmacy_review")
+    ready = Barrier(2, timeout=5)
+
+    def sign():
+        ready.wait()
+        return act(client, pharmacist, encounter_id, task, "record_pharmacy_review", decision=confirm_all(checkpoint))
+
+    def hold():
+        ready.wait()
+        return act(client, pharmacist, encounter_id, task, "hold_prescription",
+                   order_item_id="contested-order", reason="Clarify")
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        signing, holding = executor.submit(sign), executor.submit(hold)
+        signature, held = signing.result(timeout=10), holding.result(timeout=10)
+    assert sorted((signature.status_code, held.status_code)) == [201, 409]
+    [action] = db_rows(
+        "SELECT kind FROM encounter_actions WHERE encounter_id=$1"
+        " AND kind IN ('hold_prescription', 'pharmacy_review_recorded')", encounter_id,
+    )
+    assert action["kind"] == ("pharmacy_review_recorded" if signature.status_code == 201 else "hold_prescription")
 
 
 def test_pharmacy_signature_and_receipt_rollback_together(client, db_rows, monkeypatch):
@@ -257,6 +541,7 @@ def test_concurrent_pharmacy_edits_keep_the_losing_encounter_open(client, db_row
     for n in range(2):
         patient_id, encounter_id = new_visit(client, nurse)
         post(client, nurse, intake(patient_id, f"edit-intake-{n}") | {"encounter_id": encounter_id})
+        post(client, nurse, vitals(patient_id, f"edit-vitals-{n}") | {"encounter_id": encounter_id})
         client.portal.call(runtime.drain)
         [checkpoint] = waiting(client, nurse, patient_id)
         assert decision(client, nurse, checkpoint).status_code == 201
