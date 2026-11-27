@@ -75,7 +75,7 @@ so changing either means a new CacheKey.
 
 | Data | Where | Version | Content |
 |---|---|---|---|
-| Red-flag rules | `nodes/red_flag.py`, `nodes/red_flag_symptoms.py` | `synthetic-0.3` | 12 vital-sign thresholds, a shock index (HR / SBP >= 1.0 in one Vitals item) and 8 symptom rules in Thai and English |
+| Red-flag rules | `nodes/red_flag.py`, `nodes/red_flag_symptoms.py` | `synthetic-0.4` | 12 vital-sign thresholds, a shock index (HR / SBP >= 1.0 in one Vitals item) and 8 symptom rules in Thai and English |
 | Vitals ranges and lab fallback ranges | `nodes/vitals.py` (`VITAL_RANGES`, `LAB_RANGES`) | Provider `logic-3+labs-synthetic-0.1` | 6 vitals; 10 common adult labs by name and unit, used only when a result has no flag and no range of its own |
 | Drug dictionary | `nodes/pharma_rules.py` | `pharma_rules synthetic-0.1`, Provider `logic-7+synthetic-0.1` | 25 synthetic drug records with names, ingredients, allergy groups, and per-dose ranges |
 | Local TMT catalogue | `data/pharma/tmt-catalogue.json` | Provider pins release and catalogue SHA-256 | Active Thai trade units, generic units, and exact TMT substance IDs |
@@ -140,6 +140,32 @@ third person ("พี่ชายผมก็เคยเจ็บหน้า�
 it. Graphs pinned to `synthetic-0.2` keep the 0.2 behaviour. On the card-first synthetic set
 (`outputs/medx-synthetic-gen-20261126/`), relative cases caught went from 34/65 to 53/65 with no
 change on other-person or negated cases; the 12 still missed are lexicon gaps.
+
+**Gap fixes (synthetic-0.4, 27 Nov 2026).** The card-first synthetic set showed the other gaps.
+0.4 fixes them:
+- siblings (พี่ชาย, พี่สาว, น้องชาย, น้องสาว, พี่เขา, น้องเขา) count as another person. พี่ alone
+  doesn't, because a patient often calls themself พี่;
+- in mixed text, Thai cues around an English phrase count ("ไม่มี chest pain", "เมื่อวานมี lip
+  swelling"). English "I" still marks the patient ("พี่ชายพามา I have chest pain" alerts);
+- more denial forms: "ไม่ได้มี…", "ไม่ได้คิดอยาก…", "ไม่มีความคิด…", a denied symptom's result ("ไม่ได้
+  หอบจนหายใจแทบไม่ออก"), a Thai list with a short qualifier before หรือ, and an English list across
+  commas after a denied phrase ("I don't have any facial drooping, weakness on one side, or slurred
+  speech"). An item joined by "or" / "nor" is denied; one joined by "and" or nothing is a WARNING;
+- doubt over a whole clause ("not sure if", "can't tell if") is a WARNING, and its "if" is no longer
+  read as a hypothetical;
+- yesterday / last night and เมื่อวาน / เมื่อคืน are past cues, but not after since / started /
+  ตั้งแต่ / เริ่ม;
+- Thai worry ("กลัวว่า…จะ", "กังวลว่า…อาจ") is a hypothetical unless a cause, "จาก" or "ตอนนี้"
+  shows the symptom is present;
+- "คนที่<symptom>…คือพี่ชาย" names someone else;
+- the lexicon gains common wording ("หายใจลำบากมาก", "severe trouble breathing", "throwing up blood",
+  "killing myself", "มุมปาก…ตก", "เคยชัก" as a past mention).
+
+On the 716 agreed synthetic cases, correct calls went from 369 (0.3) to 519. Leaving out the
+paraphrases (written to avoid the 0.2 lexicon) and corrected statements (which still alert by the
+documented design), it is 482 of 493, and no case 0.3 got right went wrong. Graphs pinned to
+`synthetic-0.2` or `0.3` run exactly as before: levels 2 and 3 gave the same hits as the committed code
+on 50,802 synthetic items (47,068 texts and 3,734 conversations).
 Known gaps: ASR errors, synonyms not in the lexicon, caregiver reports without a speaker label.
 The lexicon and severities need the clinical advisor's review (proposal D16).
 
@@ -244,10 +270,11 @@ runs as finished once the checkpoint is decided.
 - Route-specific dose range checks and pharmacist-reviewed allergy cross-reactivity rules.
 - The dictionaries need a pharmacist's and the clinical advisor's review before any use beyond
   synthetic data. Red-flag's symptom rules read the raw intake text with a synthetic lexicon
-  (synthetic-0.3); the clinical advisor still has to approve the rules (proposal D8/D16). Gaps
-  found on the card-first synthetic set and still open: siblings (พี่ชาย/น้องสาว…) are missing from
-  the other-person list, Thai and mixed negation forms ("ไม่มี chest pain", "ไม่ได้มี…"), and common
-  wording missing from the lexicon ("หายใจลำบากมาก", "throwing up blood", "his chest hurts").
+  (synthetic-0.4); the clinical advisor still has to approve the rules (proposal D8/D16). Still
+  missed on the synthetic set: "faint" and "pass out" (left out because "I feel faint" is not loss of
+  consciousness), a relation word inside a phrase ("ลิ้นน้องชายหนูบวม"), a Thai gloss in brackets
+  ("ไม่ได้ชัก (seizure)"), and doubt about colour rather than a phrase ("ไม่แน่ใจว่าเป็นเลือดหรือ
+  food coloring"). Corrected statements still alert by design, and that remains a team decision.
 - Red-flag scores that need data the contract lacks (NEWS2, GCS: supplemental oxygen, consciousness).
 Done since: the T2 and T3 handlers above (image Readers, lab fallback ranges, the rules Pharma
 Agent), and the backend runs `default_registry` and registers `rules:pharma` on the Gateway, 18 Nov
@@ -281,6 +308,42 @@ lab results are marked; rules versions name logic and data. Skipped on purpose:
   if the pharmacist wants them compared.
 - Earlier active orders are checked again at each T3 checkpoint. An order list named by
   `supersedes_item_id` drops out once its replacement enters the Snapshot.
+
+## Review notes, 27 Nov 2026 (Red-flag synthetic-0.4)
+
+Codex gpt-6.2-sol reviewed 0.4 against the rule "a missed alert is worse than an extra WARNING". It
+found six ways an early draft dropped a CRITICAL that 0.3 raised, and all six are fixed and tested:
+- a Thai qualifier that ended a sentence ("ไม่มีหน้าเบี้ยวค่ะ แล้วก็เจ็บหน้าอกมาก");
+- "ไม่มีแรงจนหายใจไม่ออก" read as a denial, when ไม่มีแรง means weak;
+- a cleft that reached a second คือ ("คนที่หายใจไม่ออกคือผม คนที่โทรคือพี่ชายผม");
+- English "I" ignored in mixed text ("พี่ชายพามา I have chest pain");
+- worry about a present symptom ("กังวลว่าอาจเป็นหัวใจวายจากอาการเจ็บหน้าอกตอนนี้");
+- a comma list opened by a clause with no denied phrase ("I don't know, it's new, or chest
+  tightness…").
+
+A second round found seven nearby cases, all fixed and tested in `test_codex_second_review_of_0_4`:
+- the agent's question "พี่ชายพาคุณมาส่ง ตอนนี้คุณเจ็บหน้าอกไหม" was read as about the brother (คุณ
+  now counts as the patient; "คุณแม่" is still another person);
+- a worry followed by a direct report ("กังวลว่าจะเป็นหัวใจวาย ผมเจ็บหน้าอกมาก");
+- "ไม่ได้หายใจเต็มปอดจนเจ็บหน้าอก" read as a denial (only denied breathlessness now covers its
+  result);
+- a cleft whose patient is named with เป็น ("คนที่หายใจไม่ออกเป็นผม คนที่โทรคือพี่ชายผม");
+- the Thai list qualifier, now a short whitelist (ข้างเดียว, ครึ่งซีก, มาก…) before หรือ;
+- an English list item that reports onset ("…, or throat swelling started just now");
+- English "I" straight after Thai with no space ("พี่ชายพามาI have chest pain").
+
+A third round confirmed those seven and found five more, all fixed and tested in
+`test_codex_third_review_of_0_4`:
+- a denial carried along a list onto a phrase with its own verb ("I don't have facial drooping and
+  slurred speech is getting worse");
+- a separate cause read as the denied one's result ("ไม่ได้หอบ ไอจนเจ็บหน้าอก");
+- a worry followed by a subjectless report with a duration ("กังวลว่าจะเป็นหัวใจวาย
+  เจ็บหน้าอกมาสองชั่วโมงแล้ว");
+- a sibling named before "คนที่เจ็บหน้าอกคือผม";
+- "ถ้าถามว่า…" read as a conditional ("ถ้าถามว่าเป็นอะไร ตอนนี้ I can't breathe").
+
+Each round found new edge cases near the last ones. That is the limit of a lexicon: the clinical
+advisor's review and the Thai-speaker review of the Red-flag sheet decide when it is good enough.
 
 ## Review notes, 25 Nov 2026 (Red-flag synthetic-0.2)
 

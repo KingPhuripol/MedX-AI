@@ -1,4 +1,4 @@
-"""Red-flag synthetic-0.2/0.3 (S1-R74): symptom rules on what the patient said, and the shock index."""
+"""Red-flag synthetic-0.2 to 0.4 (S1-R74): symptom rules on what the patient said, and the shock index."""
 
 from __future__ import annotations
 
@@ -208,9 +208,9 @@ def test_graphs_pinned_to_synthetic_0_1_still_run_unchanged():
     assert isinstance(asyncio.run(red_flag.run_red_flag(node, ctx, [])), red_flag.NodeFailure)
 
 
-def test_the_demo_provider_is_pinned_to_synthetic_0_3():
+def test_the_demo_provider_is_pinned_to_synthetic_0_4():
     ref = demo_profile().provider(NodeKind.RED_FLAG)
-    assert (ref.name, ref.model_version) == (red_flag.PROVIDER_NAME, "synthetic-0.3")
+    assert (ref.name, ref.model_version) == (red_flag.PROVIDER_NAME, "synthetic-0.4")
 
 
 # ---------------------------------------------------------------- synthetic-0.3: a relative describes the patient
@@ -254,3 +254,127 @@ def test_graphs_pinned_to_synthetic_0_2_keep_skipping_the_relation():
     assert [(a.rule_id, a.evidence) for a in alerts.alerts if a.rule_id.startswith("symptom.")] == [
         ("symptom.chest_pain", ["it-cc2"])]
     assert [a.rule_id for a in run([text]).alerts if a.rule_id.startswith("symptom.")] == ["symptom.chest_pain"]
+
+
+# ---------------------------------------------------------------- synthetic-0.4: gaps from the card-first synthetic set
+
+
+def test_siblings_are_another_person():
+    assert found(cc("พี่ชายฉันปากเบี้ยว พูดไม่ชัดค่ะ ไม่ใช่ฉัน")) == []
+    assert found(cc("น้องชายผมชื่อบาสกำลังชักอยู่ครับ")) == []
+    assert found(cc("พี่สาวหนูอาเจียนเป็นเลือดค่ะ")) == []
+    assert found(cc("พี่ชายพาผมมาเพราะผมเจ็บหน้าอก")) == [("symptom.chest_pain", C)]  # the patient is the subject
+    assert found(convo((Speaker.RELATIVE, "พี่ชายผมตอนนี้หายใจลำบากมากครับ"))) == [("symptom.severe_breathing", W)]
+    assert found(cc("หนูหายใจได้ปกติค่ะ คนที่หายใจแทบไม่ออกตอนนี้คือพี่ชายหนู")) == []  # "the one who ... is"
+    assert found(cc("ตอนนี้พี่เขาหายใจแทบไม่ออก")) == []
+    assert found(cc("พี่เจ็บหน้าอกค่ะ")) == [("symptom.chest_pain", C)]  # พี่ alone can be the patient
+
+
+def test_thai_cues_around_an_english_phrase_count():
+    assert found(cc("ตอนนี้ไม่มี chest pain ค่ะ")) == []
+    assert found(cc("ไม่ได้มี seizure นะคะ")) == []
+    assert found(cc("พี่ชายฉันชื่อพีท ตอนนี้เขามี chest pain ค่ะ")) == []
+    assert found(cc("เมื่อวานมี lip swelling ค่ะ")) == [("symptom.airway_swelling", W)]
+    assert found(cc("ไม่แน่ใจว่า blackout ไปแป๊บนึงหรือเปล่า")) == [("symptom.altered_consciousness", W)]
+    assert found(cc("ตอนนี้มี chest pain ค่ะ")) == [("symptom.chest_pain", C)]
+
+
+def test_more_thai_denial_forms():
+    assert found(cc("ตอนนี้ไม่ได้มีเลือดออกมาก แล้วก็ไม่ได้อาเจียนเป็นเลือดค่ะ")) == []
+    assert found(cc("ตอนนี้ผมไม่ได้คิดอยากฆ่าตัวตายครับ")) == []
+    assert found(cc("ไม่มีความคิดอยากฆ่าตัวตายค่ะ")) == []
+    assert found(cc("ฉันไม่มีอาการหน้าเบี้ยว แขนขาอ่อนแรงข้างเดียว หรือพูดไม่ชัดค่ะ")) == []
+    assert found(cc("ฉันไม่ได้หอบจนหายใจแทบไม่ออกค่ะ")) == []  # the denied cause covers its result
+    assert found(cc("ฉันไม่ได้หายใจลำบากจนแทบหายใจไม่ออกค่ะ")) == []
+    assert found(cc("ทนไม่ไหวจนหายใจไม่ออก")) == [("symptom.severe_breathing", C)]  # ไม่ไหว is not a denial
+    # a qualifier that reports something is not part of the denied list
+    assert found(cc("ไม่มีหน้าเบี้ยว ตอนนี้มีพูดไม่ชัด")) == [("symptom.stroke_signs", C)]
+
+
+def test_an_english_denial_carries_over_a_comma_list():
+    no_list = "No, I don't have any facial drooping, weakness on one side, or slurred speech."
+    assert found(cc(no_list)) == []
+    assert found(cc("I don't have facial drooping, chest pain")) == [("symptom.chest_pain", W)]  # bare item: unsure
+    assert found(cc("I don't have fever, chest pain")) == [("symptom.chest_pain", C)]  # no denied phrase: no list
+    assert found(cc("I don't have a fever, I have chest pain")) == [("symptom.chest_pain", C)]
+
+
+def test_doubt_over_a_whole_clause_is_uncertain():
+    assert found(cc("I'm not sure if I had a seizure")) == [("symptom.seizure", W)]
+    assert found(cc("I can't tell if the left side of my face is drooping")) == [("symptom.stroke_signs", W)]
+
+
+def test_yesterday_and_last_night_are_past_but_not_since():
+    assert found(cc("Last night I could barely breathe")) == [("symptom.severe_breathing", W)]
+    assert found(cc("I vomited blood yesterday")) == [("symptom.severe_bleeding", W)]
+    assert found(cc("chest pain since yesterday")) == [("symptom.chest_pain", C)]
+    assert found(cc("เมื่อวานหายใจลำบากมาก")) == [("symptom.severe_breathing", W)]
+    assert found(cc("เจ็บหน้าอกตั้งแต่เมื่อวาน")) == [("symptom.chest_pain", C)]
+
+
+def test_thai_worry_is_hypothetical_unless_a_cause_or_now_follows():
+    assert found(cc("ตอนนี้ไม่มีอาการค่ะ แค่กังวลว่าคืนนี้อาจจะเจ็บหน้าอก")) == []
+    assert found(cc("กลัวว่าวันหนึ่งจะปากเบี้ยว")) == []
+    assert found(cc("กลัวว่าจะเป็นอะไรร้ายแรงเพราะเจ็บหน้าอกมาก")) == [("symptom.chest_pain", C)]
+
+
+def test_added_wording_is_matched():
+    assert found(cc("ตอนนี้หายใจลำบากมากค่ะ")) == [("symptom.severe_breathing", C)]
+    assert found(cc("I'm having severe trouble breathing right now")) == [("symptom.severe_breathing", C)]
+    assert found(cc("I'm having thoughts of killing myself")) == [("symptom.suicidal_intent", C)]
+    assert found(cc("ตอนนี้มุมปากข้างซ้ายตกค่ะ")) == [("symptom.stroke_signs", C)]
+    assert found(cc("He's throwing up blood")) == [("symptom.severe_bleeding", C)]
+    assert found(cc("เคยชักเมื่อสองปีก่อน")) == [("symptom.seizure", W)]  # "เคยชัก" is always past
+    assert found(cc("ไม่เคยชักค่ะ")) == []
+    asked = (Speaker.AGENT, "ตอนนี้หายใจลำบากมากไหมคะ")
+    assert found(convo(asked, (Speaker.PATIENT, "ใช่ค่ะ"))) == [("symptom.severe_breathing", W)]
+
+
+def test_graphs_pinned_to_synthetic_0_3_keep_the_0_3_lexicon():
+    old = demo_profile().provider(NodeKind.RED_FLAG).model_copy(update={"model_version": "synthetic-0.3"})
+    node = GraphNode(node_id="red_flag", kind=NodeKind.RED_FLAG, provider=old, input_item_ids=["x"])
+    ctx = RunContext(graph_id="g", node_id="red_flag", kind=NodeKind.RED_FLAG, produced_at=AT, id_prefix="o-g-rf")
+    texts = [cc("ตอนนี้ไม่มี chest pain ค่ะ", item_id="a"), cc("ตอนนี้หายใจลำบากมากค่ะ", item_id="b")]
+    (alerts,) = asyncio.run(red_flag.run_red_flag(node, ctx, texts)).outputs
+    assert alerts.rule_set_version == "synthetic-0.3"
+    assert [(a.rule_id, a.severity) for a in alerts.alerts if a.rule_id.startswith("symptom.")] == [
+        ("symptom.chest_pain", C)]
+    assert [(a.rule_id, a.severity) for a in run(texts).alerts if a.rule_id.startswith("symptom.")] == [
+        ("symptom.severe_breathing", C)]
+
+
+def test_codex_review_of_0_4():
+    # each of these was a CRITICAL in 0.3 that an early 0.4 draft dropped
+    assert found(cc("ไม่มีหน้าเบี้ยวค่ะ แล้วก็เจ็บหน้าอกมาก")) == [("symptom.chest_pain", C)]
+    assert found(cc("ผมไม่มีแรงจนหายใจไม่ออก")) == [("symptom.severe_breathing", C)]
+    assert found(cc("คนที่หายใจไม่ออกคือผมครับ คนที่โทรคือพี่ชายผม")) == [("symptom.severe_breathing", C)]
+    assert found(cc("พี่ชายพามา I have chest pain")) == [("symptom.chest_pain", C)]
+    assert found(cc("กังวลว่าอาจเป็นหัวใจวายจากอาการเจ็บหน้าอกตอนนี้")) == [("symptom.chest_pain", C)]
+    assert found(cc("I don't know, it's new, or chest tightness is the best description.")) == [
+        ("symptom.chest_pain", C)]
+
+
+def test_codex_second_review_of_0_4():
+    asked = (Speaker.AGENT, "พี่ชายพาคุณมาส่ง ตอนนี้คุณเจ็บหน้าอกไหมครับ")
+    assert found(convo(asked, (Speaker.PATIENT, "ใช่ค่ะ"))) == [("symptom.chest_pain", W)]
+    assert found(cc("กังวลว่าจะเป็นหัวใจวาย ผมเจ็บหน้าอกมากครับ")) == [("symptom.chest_pain", C)]
+    assert found(cc("กลัวว่าผมจะเจ็บหน้าอกอีก")) == []  # still a worry about the future
+    assert found(cc("ผมไม่ได้หายใจเต็มปอดจนเจ็บหน้าอก")) == [("symptom.chest_pain", C)]
+    assert found(cc("คนที่หายใจไม่ออกเป็นผมครับ คนที่โทรคือพี่ชายผม")) == [("symptom.severe_breathing", C)]
+    assert found(cc("ไม่มีหน้าเบี้ยว เอ๊ะหรือเจ็บหน้าอกกันแน่")) == [("symptom.chest_pain", C)]
+    assert found(cc("I have no chest pain, or throat swelling started just now")) == [("symptom.airway_swelling", C)]
+    assert found(cc("พี่ชายพามาI have chest pain")) == [("symptom.chest_pain", C)]
+    assert found(cc("คุณแม่เจ็บหน้าอก")) == []  # คุณ in a relation word is still the other person
+
+
+def test_codex_third_review_of_0_4():
+    stroke = found(cc("I don't have facial drooping and slurred speech is getting worse"))
+    assert stroke == [("symptom.stroke_signs", C)]
+    assert found(cc("I don't have facial drooping or slurred speech")) == []
+    assert found(cc("ไม่ได้หอบ ไอจนเจ็บหน้าอก")) == [("symptom.chest_pain", C)]
+    assert found(cc("ไม่ได้หอบเหนื่อยจนหายใจแทบไม่ออก")) == []
+    assert found(cc("กังวลว่าจะเป็นหัวใจวาย เจ็บหน้าอกมาสองชั่วโมงแล้ว")) == [("symptom.chest_pain", C)]
+    assert found(cc("พี่ชายพามาส่ง คนที่เจ็บหน้าอกคือผม")) == [("symptom.chest_pain", C)]
+    assert found(cc("คนที่เจ็บหน้าอกคือพี่ชายผม")) == []
+    assert found(cc("ถ้าถามว่าเป็นอะไร ตอนนี้ I can't breathe")) == [("symptom.severe_breathing", C)]
+    assert found(cc("ถ้าเจ็บหน้าอกต้องทำยังไง")) == []

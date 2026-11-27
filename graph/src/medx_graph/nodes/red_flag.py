@@ -23,6 +23,11 @@ from the relative who brought him in raised nothing in 0.2, because the relation
 person. It now raises a WARNING, like every relative turn, and so does a relative's bare "yes" to the
 agent's question. Graphs pinned to 0.2 keep the 0.2 behaviour.
 
+synthetic-0.4 (27 Nov 2026) closes the other gaps the card-first synthetic set found: siblings count as
+another person, Thai cues around English phrases count, more denial and list forms, clause-wide doubt,
+yesterday / last night as past cues, Thai worry as a hypothetical, and common wording added to the
+lexicon (`red_flag_symptoms`). Graphs pinned to 0.2 or 0.3 keep their behaviour.
+
 Coverage Alerts (INFO) say when a group of rules could not be checked: no Vitals item at all, Vitals
 items with none of the values the rules read (e.g. weight only), no heart rate and systolic BP in
 the same Vitals item, no intake text, or intake text with nothing the symptom rules can read.
@@ -42,11 +47,13 @@ from ..ports import CallBudget, FailureKind, NodeFailure, NodeResult
 from . import red_flag_symptoms
 
 PROVIDER_NAME = "rules:redflag"
-RULE_SET_VERSION = "synthetic-0.3"
-LEGACY_VERSIONS = frozenset({"synthetic-0.1", "synthetic-0.2"})
+RULE_SET_VERSION = "synthetic-0.4"
+LEGACY_VERSIONS = frozenset({"synthetic-0.1", "synthetic-0.2", "synthetic-0.3"})
 """Older rule sets this handler still runs exactly, so graphs compiled before an upgrade can finish, recover
 and be regenerated: 0.1 is the 12 vital-sign thresholds only; 0.2 skips a relative's mention of the patient by
-their relation."""
+their relation; 0.3 reads it but lacks the 0.4 gap fixes."""
+SYMPTOM_LEVELS = {"synthetic-0.2": 2, "synthetic-0.3": 3, RULE_SET_VERSION: 4}
+"""The `red_flag_symptoms` level each rule set runs."""
 
 
 @dataclass(frozen=True)
@@ -161,7 +168,7 @@ async def run_red_flag(node: GraphNode, ctx: RunContext, inputs: list,
         return _run_legacy(ctx, inputs, vitals, version)
     texts = [x for x in inputs if isinstance(x, ClinicalText) and x.kind in red_flag_symptoms.TEXT_KINDS]
     alerts = [a for v in vitals for a in (*check_vitals(v), *check_shock_index(v))]
-    alerts += red_flag_symptoms.alerts(texts, relatives_describe_patient=version != "synthetic-0.2")
+    alerts += red_flag_symptoms.alerts(texts, level=SYMPTOM_LEVELS[version])
     alerts += _vitals_coverage(vitals)
     if vitals and _measured(vitals) and all(shock_index(v) is None for v in vitals):
         alerts.append(Alert(
