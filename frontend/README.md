@@ -1,0 +1,47 @@
+# MedX staff workspace
+
+The staff app uses Next.js and the generated MedX OpenAPI types. Sign-in, work, clinical evidence, visit history, and the Case Graph use the same-origin API proxy. The server keeps the bearer token in an HTTP-only cookie. The interface supports Thai and English, and clinical source text retains its recorded language.
+
+## Development
+
+Run PostgreSQL, SeaweedFS, and the MedX backend using the repository setup. Apply the backend migrations and start the Case Graph runtime. Then run the frontend with Node.js 22 or later.
+
+```sh
+cd frontend
+npm ci
+MEDX_BACKEND_URL=http://127.0.0.1:8000 npm run dev
+```
+
+Enable `MEDX_UI_LIVE_VOICE=1` on the frontend server after configuring the backend LiveKit URL and dispatch, the intake worker, and the local speech dependencies or approved service. The default leaves manual intake available without creating a voice session. The optional voice dialogue uses Thai in either interface language.
+
+Use `npm run generate` after changing `schemas/openapi.json`. `npm run check` runs TypeScript and ESLint. A production check is `npm run build`.
+
+## Browser tests
+
+Use a disposable local PostgreSQL database and S3 endpoint. The synthetic harness uses the real API, storage, job queue, and runtime, with a deterministic model port and fictional pharmacy reference data. It seeds synthetic staff accounts with the test-only password in `tests/synthetic_backend.py`. The harness accepts only loopback database and storage endpoints.
+
+In one terminal, with the disposable `MEDX_DATABASE_URL` and `MEDX_S3_ENDPOINT_URL` exported:
+
+```sh
+cd backend
+uv sync --locked
+uv run alembic upgrade head
+PYTHONPATH="$PWD" MEDX_RUNTIME_ENABLED=false uv run uvicorn synthetic_backend:app \
+  --app-dir ../frontend/tests --host 127.0.0.1 --port 8015
+```
+
+In a second terminal:
+
+```sh
+cd frontend
+MEDX_BACKEND_URL=http://127.0.0.1:8015 npm run dev -- --hostname 127.0.0.1 --port 3015
+```
+
+In a third terminal, from `frontend/`:
+
+```sh
+npx playwright install chromium
+npm run test:e2e
+```
+
+The test suite exercises staff workflow through HTTP and reloads saved state. A deployed LiveKit worker and microphone permission are required for live voice testing.

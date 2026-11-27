@@ -1,0 +1,278 @@
+'use client';
+
+import { useId, useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api, ApiError, errorMessage, key, type Schema, type Translate } from '@/lib/api';
+import { useEncounter } from '@/components/case-context';
+import { ReviewForm } from '@/components/review-form';
+import { PrescriptionBatch, RevisionComparison, timeLabel } from './pharmacy/prescriptions';
+import { AlertList, ClinicalContext, ScreeningOutput } from './pharmacy/screening';
+import './pharmacy/pharmacy.css';
+
+type Action = Schema<'EncounterActionView'>;
+type Option = Schema<'WorkflowCommandOption'>;
+type Batch = Schema<'MedicationList'>;
+type WorkTarget = { workId: string; revision: number };
+type HoldTarget = WorkTarget & { orderId: string };
+type ReviewTarget = WorkTarget & { checkpointId: string };
+
+function sameWork(option: Option | undefined, target: WorkTarget) {
+  return option?.work_item_id === target.workId && option.expected_revision === target.revision;
+}
+
+function failureText(code: string, t: Translate) {
+  switch (code) {
+    case 'compile_failed': return t('The screening graph could not be built.', 'ไม่สามารถสร้างกราฟเพื่อคัดกรองยาได้');
+    case 'reader_failed': return t('A screening input could not be read.', 'ไม่สามารถอ่านข้อมูลที่ใช้คัดกรองได้');
+    case 'graph_failed': return t('The screening run failed.', 'การประมวลผลเพื่อคัดกรองล้มเหลว');
+    case 'review_output_missing': return t('The screening run produced no reviewable result.', 'การคัดกรองไม่สร้างผลลัพธ์ที่ทบทวนได้');
+    default: return t('Screening could not be completed.', 'ไม่สามารถคัดกรองยาให้เสร็จได้');
+  }
+}
+
+function ReviewReceipt({ action, reviewer, t }: { action: Action; reviewer: string; t: Translate }) {
+  return <article className="rx-receipt stack">
+    <div className="rx-row"><h3>{t('Pharmacy review recorded', 'บันทึกผลทบทวนยาแล้ว')}</h3><time className="muted" dateTime={action.created_at}>{timeLabel(action.created_at, t)}</time></div>
+    <dl className="rx-meta">
+      <div><dt>{t('Reviewer', 'ผู้ทบทวน')}</dt><dd>{reviewer}</dd></div>
+      <div><dt>{t('Reviewed batches', 'ชุดใบสั่งยาที่ทบทวน')}</dt><dd className="rx-code">{(action.reviewed_order_ids ?? []).join(', ') || '—'}</dd></div>
+      {action.graph_id && <div><dt>{t('Screening graph', 'กราฟคัดกรองยา')}</dt><dd className="rx-code">{action.graph_id}</dd></div>}
+      {action.confirmation_item_id && <div><dt>{t('Decision record', 'บันทึกผลการทบทวน')}</dt><dd className="rx-code">{action.confirmation_item_id}</dd></div>}
+    </dl>
+    {action.snapshot_hash && <details className="rx-details"><summary>{t('Evidence reference', 'ข้อมูลอ้างอิงของหลักฐาน')}</summary>
+      <div className="rx-details-body"><code className="rx-code">{action.snapshot_hash}</code></div>
+    </details>}
+  </article>;
+}
+
+export function PharmacyPanel() {
+  const { user, workflow, timeline, checkpoints, t, runCommand } = useEncounter();
+  const reasonId = useId();
+  const [holdTarget, setHoldTarget] = useState<HoldTarget | null>(null);
+  const [holdReason, setHoldReason] = useState('');
+  const [reviewTarget, setReviewTarget] = useState<ReviewTarget | null>(null);
+  const [busy, setBusy] = useState<'hold' | 'review' | 'retry' | null>(null);
+  const [requestError, setRequestError] = useState<{ action: 'hold' | 'retry'; message: string } | null>(null);
+  const [lastReceipt, setLastReceipt] = useState<Action | null>(null);
+  const encounterId = workflow.encounter.encounter_id;
+  const records = workflow.actions ?? [];
+  const orders = new Map(timeline.filter((item): item is Batch => item.data_type === 'MedicationList'
+    && item.encounter_id === encounterId && item.list_kind === 'new_order').map((item) => [item.item_id, item]));
+  const activeIds = workflow.active_order_ids ?? [];
+  const heldOrders = new Map(records.filter((action) => action.kind === 'hold_prescription' && action.order_item_id
+    && !records.some((later) => later.kind === 'order_revised' && later.related_action_id === action.action_id))
+    .map((action) => [action.order_item_id, action]));
+  const review = workflow.reviews?.find((attempt) => attempt.stage === 't3');
+  const task = workflow.work_items.find((item) => item.kind === 'pharmacy_review' && item.compile_job_id === review?.job_id
+    && (item.status === 'open' || item.status === 'blocked'));
+  const hold = workflow.available_commands?.find((option) => option.kind === 'hold_prescription' && option.work_item_id === task?.work_item_id);
+  const record = workflow.available_commands?.find((option) => option.kind === 'record_pharmacy_review' && option.work_item_id === task?.work_item_id);
+  const retry = workflow.available_commands?.find((option) => option.kind === 'retry_stage' && option.work_item_id === task?.work_item_id);
+  const checkpoint = checkpoints.find((item) => item.reviewer_role === 'pharmacist' && item.status === 'waiting'
+    && item.graph_id === review?.graph_id && item.node_id === review.checkpoint_node_id);
+  const hasReportGraph = review && (review.last_usable_graph_id === review.graph_id
+    || review.failure_code === 'review_output_missing' || review.failure_code === 'graph_failed');
+  const currentGraphId = (checkpoint || hasReportGraph) ? review?.graph_id : undefined;
+  const priorGraphId = review?.last_usable_graph_id !== review?.graph_id ? review?.last_usable_graph_id : undefined;
+  const graph = useQuery({
+    queryKey: ['pharmacy', user.user_id, 'graph', currentGraphId],
+    queryFn: ({ signal }) => api.get<Schema<'GraphDetail'>>(`/graphs/${key(currentGraphId!)}`, signal),
+    enabled: !!currentGraphId,
+  });
+  const basis = useQuery({
+    queryKey: ['pharmacy', user.user_id, 'snapshot', currentGraphId],
+    queryFn: ({ signal }) => api.get<Schema<'Snapshot'>>(`/graphs/${key(currentGraphId!)}/snapshot`, signal),
+    enabled: !!currentGraphId,
+    staleTime: Infinity,
+  });
+  const priorGraph = useQuery({
+    queryKey: ['pharmacy', user.user_id, 'previous', priorGraphId],
+    queryFn: ({ signal }) => api.get<Schema<'GraphDetail'>>(`/graphs/${key(priorGraphId!)}`, signal),
+    enabled: !!priorGraphId,
+    staleTime: Infinity,
+  });
+  const result = (checkpoint?.outputs ?? graph.data?.outputs)?.find((output) => output.output_type === 'MedicationIssues');
+  const previousResult = priorGraph.data?.outputs.find((output) => output.output_type === 'MedicationIssues');
+  const redFlags = (checkpoint?.outputs ?? graph.data?.outputs)?.flatMap((output) => output.output_type === 'Alerts' ? output.alerts ?? [] : []) ?? [];
+  const fallbackFlags = (workflow.alerts ?? []).filter((alert) => alert.graph_id !== currentGraphId && !!alert.alerts?.length);
+  const successReceipts = records.filter((action) => action.kind === 'pharmacy_review_recorded');
+  if (lastReceipt?.kind === 'pharmacy_review_recorded' && lastReceipt.encounter_id === encounterId
+    && !successReceipts.some((action) => action.action_id === lastReceipt.action_id)) successReceipts.push(lastReceipt);
+  const currentReceipt = successReceipts.find((action) => action.graph_id === review?.graph_id);
+  const priorReceipts = successReceipts.filter((action) => action.action_id !== currentReceipt?.action_id).reverse();
+  const signed = successReceipts.some((action) => action.graph_id === checkpoint?.graph_id);
+  const staleText = t('This review changed. Reopen the action for the latest screening report.', 'ผลการทบทวนเปลี่ยนแปลง โปรดเปิดรายการใหม่เพื่อใช้ผลคัดกรองล่าสุด');
+  const hasCurrentBasis = !!(currentGraphId && basis.data);
+  const mayConfirm = !!(record && checkpoint && result && !signed && hasCurrentBasis);
+  const selectedBatch = holdTarget ? orders.get(holdTarget.orderId) : undefined;
+  const holdIsCurrent = !!(holdTarget && selectedBatch && sameWork(hold, holdTarget)
+    && hold?.order_item_ids?.includes(holdTarget.orderId) && hasCurrentBasis);
+  const currentReviewForm = !!(reviewTarget && mayConfirm && sameWork(record, reviewTarget)
+    && checkpoint?.checkpoint_id === reviewTarget.checkpointId);
+
+  const actorLabel = (id: string | null | undefined) => id === user.user_id ? user.display_name
+    : id || t('Prescriber not recorded', 'ไม่ได้บันทึกผู้สั่งยา');
+
+  function holdRouting(orderId: string) {
+    const work = workflow.work_items.find((item) => item.kind === 'order_revision' && item.order_item_id === orderId
+      && (item.status === 'open' || item.status === 'blocked'));
+    if (work?.assignee_id) return `${t('Assigned to', 'มอบหมายให้')} ${actorLabel(work.assignee_id)}`;
+    if (work?.blocked_reason === 'prescriber_unavailable') return t('The prescriber is unavailable. This request is unassigned.', 'ผู้สั่งยาไม่พร้อมรับงาน คำขอนี้ยังไม่ได้มอบหมาย');
+    return undefined;
+  }
+
+  function openHold(option: Option, orderId: string) {
+    setRequestError(null); setHoldReason(''); setReviewTarget(null);
+    setHoldTarget({ orderId, workId: option.work_item_id, revision: option.expected_revision });
+  }
+
+  async function holdOrder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!holdIsCurrent || !holdTarget || busy) return;
+    if (!holdReason.trim()) { setRequestError({ action: 'hold', message: t('Enter a reason for the revision.', 'ระบุเหตุผลที่ขอแก้ไข') }); return; }
+    setBusy('hold'); setRequestError(null);
+    try {
+      setLastReceipt(await runCommand('hold_prescription', {
+        work_item_id: holdTarget.workId, order_item_id: holdTarget.orderId, reason: holdReason.trim(),
+      }));
+      setHoldTarget(null); setHoldReason('');
+    } catch (error) { setRequestError({ action: 'hold', message: errorMessage(error, t) }); }
+    finally { setBusy(null); }
+  }
+
+  async function recordReview(decision: Schema<'DecisionRequest'>) {
+    if (!currentReviewForm || !reviewTarget || busy) throw new ApiError(409, 'stale_work_item', staleText);
+    setBusy('review');
+    try {
+      setLastReceipt(await runCommand('record_pharmacy_review', { work_item_id: reviewTarget.workId, decision }));
+      setReviewTarget(null);
+    } finally { setBusy(null); }
+  }
+
+  async function retryScreening() {
+    if (!retry || busy) return;
+    setBusy('retry'); setRequestError(null);
+    try { await runCommand('retry_stage', { work_item_id: retry.work_item_id }); }
+    catch (error) { setRequestError({ action: 'retry', message: errorMessage(error, t) }); }
+    finally { setBusy(null); }
+  }
+
+  return <div className="stack pharmacy-workspace">
+    <section className="panel stack" aria-labelledby="rx-prescriptions">
+      <header className="panel-header rx-row"><div><h2 id="rx-prescriptions">{t('Prescriptions', 'ใบสั่งยา')}</h2>
+        <p className="muted">{t('Active order batches for this visit', 'ชุดใบสั่งยาปัจจุบันของการเข้ารับบริการครั้งนี้')}</p></div>
+        <strong className="rx-count">{activeIds.length}</strong>
+      </header>
+      {!activeIds.length && <p className="muted">{t('No active prescription in this visit.', 'ยังไม่มีใบสั่งยาในครั้งนี้')}</p>}
+      {activeIds.map((id) => {
+        const batch = orders.get(id);
+        const held = heldOrders.get(id) ?? (lastReceipt?.kind === 'hold_prescription' && lastReceipt.encounter_id === encounterId
+          && lastReceipt.order_item_id === id ? lastReceipt : undefined);
+        if (!batch) return <p className="rx-hold-note" key={id}>{t('Order details unavailable', 'ไม่พบรายละเอียดใบสั่งยา')} · <span className="rx-code">{id}</span></p>;
+        const previousId = batch.supersedes_item_id;
+        const replacement = records.find((action) => action.kind === 'order_revised' && action.replacement_item_id === id);
+        const originalHold = records.find((action) => action.action_id === replacement?.related_action_id);
+        return <div className="stack" key={id}>
+          <PrescriptionBatch batch={batch} held={held} holdRouting={holdRouting(id)} prescriber={actorLabel(batch.ordered_by)}
+            canHold={!!hold?.order_item_ids?.includes(id) && hasCurrentBasis && !busy} onHold={() => hold && openHold(hold, id)} t={t} />
+          {previousId && <RevisionComparison previousId={previousId} previous={orders.get(previousId)} replacement={batch} hold={originalHold} t={t} />}
+        </div>;
+      })}
+      {holdTarget && <form onSubmit={holdOrder} className="stack rx-action" aria-labelledby="rx-hold-title">
+        <h3 id="rx-hold-title">{t('Request prescription revision', 'ขอแก้ไขใบสั่งยา')}</h3>
+        <p>{t('Order batch', 'ชุดใบสั่งยา')} · <span className="rx-code">{holdTarget.orderId}</span></p>
+        <p>{t('Recorded prescriber', 'ผู้สั่งยาที่บันทึกไว้')} · {actorLabel(selectedBatch?.ordered_by)}</p>
+        {!holdIsCurrent && <p className="rx-hold-note" role="alert">{staleText}</p>}
+        <label className="field" htmlFor={reasonId}>{t('Reason for revision', 'เหตุผลที่ขอแก้ไข')}
+          <textarea id={reasonId} value={holdReason} onChange={(event) => setHoldReason(event.target.value)}
+            autoFocus required maxLength={4000} rows={4} disabled={busy === 'hold'} />
+        </label>
+        {requestError?.action === 'hold' && <p className="notice notice-error" role="alert">{requestError.message}</p>}
+        <div className="inline">
+          <button className="btn btn-danger" type="submit" disabled={!holdIsCurrent || !!busy || !holdReason.trim()}>{busy === 'hold' ? t('Sending…', 'กำลังส่ง…') : t('Send revision request', 'ส่งคำขอแก้ไข')}</button>
+          <button className="btn btn-secondary" type="button" disabled={!!busy} onClick={() => { setHoldTarget(null); setRequestError(null); }}>{t('Cancel', 'ยกเลิก')}</button>
+        </div>
+      </form>}
+      {lastReceipt?.kind === 'hold_prescription' && lastReceipt.encounter_id === encounterId && lastReceipt.order_item_id
+        && activeIds.includes(lastReceipt.order_item_id) && (
+        <div className="rx-receipt" role="status">
+          <strong>{t('Revision requested', 'ส่งคำขอแก้ไขแล้ว')}</strong>
+          <p>{t('Order batch', 'ชุดใบสั่งยา')} · <span className="rx-code">{lastReceipt.order_item_id}</span></p>
+          <p>{holdRouting(lastReceipt.order_item_id) || `${t('Recorded prescriber', 'ผู้สั่งยาที่บันทึกไว้')} · ${actorLabel(orders.get(lastReceipt.order_item_id)?.ordered_by)}`}</p>
+          <p>{t('Reason', 'เหตุผล')} · {lastReceipt.reason}</p>
+        </div>
+      )}
+    </section>
+
+    <ClinicalContext timeline={timeline} encounterId={encounterId} snapshot={basis.data} t={t} />
+
+    <section className="panel stack" aria-labelledby="rx-screening">
+      <header className="panel-header"><div><h2 id="rx-screening">{t('Medication screening', 'ผลคัดกรองยา')}</h2>
+        {review && <p className="muted rx-code">{review.graph_id}</p>}
+      </div></header>
+      {review?.failure_code && <div className="rx-hold-note" role="status">
+        <p>{failureText(review.failure_code, t)}</p>
+        {retry && <button className="btn btn-secondary" type="button" disabled={!!busy} onClick={() => void retryScreening()}>
+          {busy === 'retry' ? t('Requesting retry…', 'กำลังขอลองใหม่…') : t('Retry screening', 'ลองคัดกรองอีกครั้ง')}
+        </button>}
+        {requestError?.action === 'retry' && <p className="notice notice-error" role="alert">{requestError.message}</p>}
+      </div>}
+      {!result && !review?.failure_code && <p className="muted" role="status">{review ? t('Screening in progress.', 'กำลังคัดกรองยา')
+        : t('A screening report appears after an order is submitted.', 'ผลคัดกรองจะแสดงหลังส่งใบสั่งยา')}</p>}
+      {currentGraphId && basis.isPending && <p className="muted" role="status">{t('Loading the screening evidence…', 'กำลังโหลดหลักฐานการคัดกรอง…')}</p>}
+      {(graph.isError || basis.isError) && <div className="rx-hold-note" role="alert">
+        <p>{errorMessage(graph.error ?? basis.error, t)}</p>
+        <button className="btn btn-secondary" type="button" onClick={() => {
+          if (graph.isError) void graph.refetch();
+          if (basis.isError) void basis.refetch();
+        }}>{t('Reload screening evidence', 'โหลดหลักฐานการคัดกรองอีกครั้ง')}</button>
+      </div>}
+      {result && <ScreeningOutput result={result} t={t} />}
+      {!!redFlags.length && <div className="stack"><h3>{t('Red flags in this review', 'สัญญาณอันตรายในการทบทวนครั้งนี้')}</h3><AlertList alerts={redFlags} t={t} /></div>}
+      {!!fallbackFlags.length && <details className="rx-details">
+        <summary>{t('Red flags from other assessments', 'สัญญาณอันตรายจากการประเมินอื่น')}</summary>
+        <div className="stack rx-details-body">{fallbackFlags.map((report) => <div className="stack" key={report.output_id}>
+          <div className="muted rx-code">{report.graph_id} · {timeLabel(report.produced_at, t)}</div>
+          <AlertList alerts={report.alerts ?? []} t={t} />
+        </div>)}</div>
+      </details>}
+      {priorGraphId && <details className="rx-details">
+        <summary>{t('Previous screening report', 'ผลคัดกรองก่อนหน้า')}</summary>
+        <div className="stack rx-details-body">
+          <p className="rx-hold-note">{t('This report is from an earlier assessment. Review requires the current screening.', 'ผลนี้มาจากการประเมินก่อนหน้า ต้องใช้ผลคัดกรองปัจจุบันในการทบทวน')}</p>
+          <span className="rx-code muted">{priorGraphId}</span>
+          {priorGraph.isError ? <p role="alert">{errorMessage(priorGraph.error, t)}</p>
+            : previousResult ? <ScreeningOutput result={previousResult} t={t} />
+              : <p className="muted">{priorGraph.isPending ? t('Loading previous report…', 'กำลังโหลดผลคัดกรองก่อนหน้า…')
+                : t('No medication screening found in this earlier assessment.', 'ไม่พบผลคัดกรองยาในการประเมินก่อนหน้านี้')}</p>}
+        </div>
+      </details>}
+    </section>
+
+    <section className="panel stack" aria-labelledby="rx-signoff">
+      <header className="panel-header"><h2 id="rx-signoff">{t('Clinical review', 'ทบทวนใบสั่งยาโดยเภสัชกร')}</h2></header>
+      {currentReceipt && <ReviewReceipt action={currentReceipt} reviewer={actorLabel(currentReceipt.actor_id)} t={t} />}
+      {heldOrders.size > 0 && <p className="rx-hold-note" role="status">{t('Waiting for the prescriber to revise the held batch. A replacement starts a new screening.', 'รอผู้สั่งยาแก้ไขชุดใบสั่งยาที่ส่งกลับ ฉบับแก้ไขจะเริ่มการคัดกรองใหม่')}</p>}
+      {mayConfirm && !reviewTarget && !holdTarget && record && checkpoint && <div className="inline">
+        <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => {
+          setRequestError(null); setReviewTarget({ workId: record.work_item_id, revision: record.expected_revision, checkpointId: checkpoint.checkpoint_id });
+        }}>{t('Review screening results', 'ทบทวนผลคัดกรองยา')}</button>
+      </div>}
+      {reviewTarget && <div className="stack rx-action">
+        {currentReviewForm && checkpoint && record ? <>
+          <p><strong>{t('Batches covered by this review', 'ชุดใบสั่งยาที่อยู่ในการทบทวนนี้')}</strong> <span className="rx-code">{record.order_item_ids?.join(', ')}</span></p>
+          <ReviewForm key={`${reviewTarget.checkpointId}-${reviewTarget.revision}`} checkpoint={checkpoint} onSubmit={recordReview}
+            submitLabel={t('Record pharmacy review', 'บันทึกการทบทวนใบสั่งยา')} disabled={!!busy} />
+        </> : <p className="rx-hold-note" role="alert">{staleText}</p>}
+        <div><button className="btn btn-secondary" type="button" disabled={!!busy} onClick={() => setReviewTarget(null)}>{t('Close review form', 'ปิดแบบทบทวน')}</button></div>
+      </div>}
+      {!mayConfirm && !currentReceipt && !heldOrders.size && !reviewTarget && <p className="muted">{result
+        ? !hasCurrentBasis ? t('Load the screening evidence before recording a review.', 'ต้องโหลดหลักฐานการคัดกรองก่อนบันทึกผล')
+          : t('Review recording is currently unavailable for this visit.', 'ขณะนี้ยังบันทึกผลทบทวนใบสั่งยาสำหรับครั้งนี้ไม่ได้')
+        : t('A current, reviewable screening is required to record this review.', 'ต้องมีผลคัดกรองล่าสุดที่พร้อมทบทวนก่อนบันทึกผล')}</p>}
+      {!!priorReceipts.length && <details className="rx-details"><summary>{t('Previous pharmacy reviews', 'ประวัติการทบทวนโดยเภสัชกร')} ({priorReceipts.length})</summary>
+        <div className="stack rx-details-body">{priorReceipts.map((action) => <ReviewReceipt key={action.action_id} action={action} reviewer={actorLabel(action.actor_id)} t={t} />)}</div>
+      </details>}
+    </section>
+  </div>;
+}

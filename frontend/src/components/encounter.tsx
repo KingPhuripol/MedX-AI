@@ -1,0 +1,212 @@
+'use client';
+
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowDown, ArrowLeft, ArrowRight, ClipboardPlus, FileClock, Network, RotateCcw } from 'lucide-react';
+import Link from 'next/link';
+import { useRef, useState } from 'react';
+import { api, ApiError, errorMessage, key, type Schema, type Timeline, type Translate } from '@/lib/api';
+import { EncounterProvider, type EncounterContext } from './case-context';
+import { BlockedLabel, displayDate, Failure, Loading, RoleLabel, WorkLabel } from './common';
+import { DoctorPanel } from './doctor';
+import { NursePanel } from './nurse';
+import { PharmacyPanel } from './pharmacy';
+import { useLocale } from './providers';
+import { OutputDetails, OutputLabel } from './review-form';
+import { useStaff } from './staff-shell';
+import { patientOptions, workflowOptions } from './worklist';
+
+const views = ['work', 'evidence', 'history'] as const;
+export type View = typeof views[number];
+const actionLabels: Record<string, [string, string]> = {
+  encounter_opened: ['Encounter opened', 'เปิดการรับบริการ'], intake_retired: ['Intake moved to history', 'ย้ายการรับผู้ป่วยไปยังประวัติ'],
+  nurse_handoff: ['Nurse handoff confirmed', 'ยืนยันส่งต่อโดยพยาบาล'], completed_no_medication: ['Completed without medication', 'เสร็จสิ้นโดยไม่สั่งยา'],
+  hold_prescription: ['Sent for prescriber review', 'ส่งให้แพทย์ผู้สั่งยาทบทวน'], order_revised: ['Prescription revised', 'แก้ไขใบสั่งยาแล้ว'],
+  pharmacy_review_recorded: ['Pharmacy review recorded', 'บันทึกการทบทวนยาแล้ว'], stage_retried: ['Processing retried', 'เริ่มประมวลผลใหม่'],
+};
+const stageLabels = (stage: string, t: Translate) => stage === 't1' ? t('Intake review', 'ทบทวนการคัดกรอง') : stage === 't2' ? t('Results review', 'ทบทวนผลตรวจ') : t('Pharmacy review', 'ทบทวนการสั่งยา');
+const tabLabels: Record<View, [string, string]> = { work: ['Visit work', 'งานในเคส'], evidence: ['Clinical evidence', 'หลักฐานทางคลินิก'], history: ['Visit history', 'ประวัติเคส'] };
+const itemLabels: Record<string, [string, string]> = {
+  ClinicalText: ['Clinical note', 'บันทึกทางคลินิก'], Vitals: ['Vital signs', 'สัญญาณชีพ'],
+  AllergyHistory: ['Allergy history', 'ประวัติการแพ้'], HomeMedicationReview: ['Home medication review', 'ทบทวนยาที่ใช้ประจำ'],
+  MedicationList: ['Medication list', 'รายการยา'], LabSeries: ['Lab results', 'ผลตรวจทางห้องปฏิบัติการ'],
+  CXRImage: ['Chest image', 'ภาพถ่ายทรวงอก'], ConfirmedResult: ['Staff review', 'การทบทวนโดยบุคลากร'],
+};
+
+export function Encounter({ id, view }: { id: string; view: View }) {
+  const user = useStaff();
+  const { t, language } = useLocale();
+  const cache = useQueryClient();
+  const wf = useQuery({ ...workflowOptions(id), refetchInterval: 20_000 });
+  const pid = wf.data?.encounter.patient_id || '';
+  const patient = useQuery({ ...patientOptions(pid), enabled: !!pid });
+  const timeline = useQuery({ queryKey: ['timeline', pid], enabled: !!pid, queryFn: () => api.get<Timeline>(`/patients/${key(pid)}/timeline`) });
+  const waiting = useQuery({ queryKey: ['checkpoints', pid], enabled: !!pid, queryFn: () => api.get<Schema<'Checkpoint'>[]>(`/checkpoints?patient_id=${key(pid)}&status=waiting`) });
+  const writes = useRef(new Map<string, Record<string, unknown>>());
+  const [retryError, setRetryError] = useState<unknown>();
+  const [retrying, setRetrying] = useState<string>();
+
+  async function refresh() {
+    return Promise.all([
+      cache.invalidateQueries({ queryKey: ['workflow', id] }), cache.invalidateQueries({ queryKey: ['checkpoint'] }),
+      cache.invalidateQueries({ queryKey: ['checkpoints', pid] }), cache.invalidateQueries({ queryKey: ['timeline', pid] }),
+      cache.invalidateQueries({ queryKey: ['work-items'] }), cache.invalidateQueries({ queryKey: ['patient', pid] }),
+      cache.invalidateQueries({ queryKey: ['patient-encounters', pid] }),
+    ]);
+  }
+
+  async function mutate<T>(path: string, payload: Record<string, unknown>, mutationKey?: string): Promise<T> {
+    try {
+      const result = await api.post<T>(path, payload);
+      if (mutationKey) writes.current.delete(mutationKey);
+      await refresh();
+      return result;
+    } catch (error) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        if (mutationKey) writes.current.delete(mutationKey);
+        if (error.status === 409) await refresh();
+      }
+      throw error;
+    }
+  }
+
+  if (wf.isPending) return <Loading/>;
+  if (wf.isError && !wf.data) return <Failure error={wf.error} retry={() => void wf.refetch()}/>;
+  if (!wf.data) return <Loading/>;
+  if (patient.isError && !patient.data) return <Failure error={patient.error} retry={() => void patient.refetch()}/>;
+  if (!patient.data) return <Loading/>;
+  const workflow = wf.data;
+  const scoped = timeline.data?.filter(item => item.encounter_id === id) || [];
+  const selectableStages = (workflow.reviews || []).map(review => [review.graph_id, review.checkpoint_node_id].join(':'));
+  const checkpoints = (waiting.data || []).filter(cp => selectableStages.includes(cp.checkpoint_id));
+  const openWork = workflow.work_items.filter(item => item.status === 'open' || item.status === 'blocked');
+  const context: EncounterContext = {
+    user, patient: patient.data, workflow, timeline: timeline.data || [], checkpoints, t, refresh,
+    saveItem(values) {
+      const signature = JSON.stringify(['item', id, values]);
+      let payload = writes.current.get(signature);
+      if (!payload) {
+        payload = { ...values, item_id: values.item_id || `i-${crypto.randomUUID()}`, patient_id: pid, encounter_id: id,
+          available_at: new Date().toISOString(), source: { kind: 'staff_entry' }, data_policy: 'local_only' };
+        writes.current.set(signature, payload);
+      }
+      return mutate(`/patients/${key(pid)}/items`, payload, signature);
+    },
+    runCommand(kind, details = {}) {
+      const option = workflow.available_commands?.find(candidate => candidate.kind === kind
+        && (!details.work_item_id || details.work_item_id === candidate.work_item_id)
+        && (kind !== 'hold_prescription' || candidate.order_item_ids?.includes(String(details.order_item_id))));
+      if (!option) return Promise.reject(new ApiError(409, 'stale_work_item', 'Refresh the encounter to find current work.'));
+      const body = { ...details, kind, work_item_id: option.work_item_id, expected_revision: option.expected_revision };
+      const signature = JSON.stringify(['command', id, body]);
+      let payload = writes.current.get(signature);
+      if (!payload) { payload = { ...body, command_id: crypto.randomUUID() }; writes.current.set(signature, payload); }
+      return mutate(`/encounters/${key(id)}/actions`, payload, signature);
+    },
+    decide(checkpoint, body) { return mutate(`/checkpoints/${key(checkpoint.checkpoint_id)}/decision`, body); },
+  };
+  async function retry(workItemId: string) {
+    setRetrying(workItemId); setRetryError(undefined);
+    try { await context.runCommand('retry_stage', { work_item_id: workItemId }); }
+    catch (error) { setRetryError(error); }
+    finally { setRetrying(undefined); }
+  }
+
+  return <EncounterProvider value={context}><div className="stack page-stack">
+    <Link href={view === 'history' ? `/history?patient=${key(pid)}` : '/worklist'} className="back-link"><ArrowLeft size={16} aria-hidden/>{view === 'history' ? t('Back to visit history', 'กลับไปยังประวัติการรับบริการ') : t('Back to worklist', 'กลับไปยังรายการงาน')}</Link>
+    <header className="page-heading case-heading"><div><p className="eyebrow">{t('Encounter', 'การรับบริการ')}</p><h1>{patient.data.display_name}</h1><p className="machine">{pid} <span aria-hidden>·</span> {id}</p></div>
+      <div className="stack compact"><span className={`badge ${workflow.encounter.retired_at ? 'badge-warm' : 'badge-mint'}`}>{workflow.encounter.retired_at ? t('Previous intake', 'การรับผู้ป่วยครั้งก่อน') : t('Current intake', 'การรับผู้ป่วยปัจจุบัน')}</span><time className="muted" dateTime={workflow.encounter.opened_at}>{displayDate(workflow.encounter.opened_at, language)}</time></div></header>
+    <nav className="segments case-nav" aria-label={t('Encounter navigation', 'เมนูการรับบริการ')}>{views.map(tab => <Link key={tab} href={`/encounters/${key(id)}${tab === 'work' ? '' : `?view=${tab}`}`} className={view === tab ? 'selected' : ''} aria-current={view === tab ? 'page' : undefined}>{t(...tabLabels[tab])}</Link>)}</nav>
+    {view === 'work' && user.role === 'pharmacist' && <div className="inline"><a className="btn btn-secondary" href="#rx-signoff"><ArrowDown size={16} aria-hidden/>{t('Go to clinical review', 'ไปยังการทบทวนใบสั่งยา')}</a></div>}
+    {view === 'work' && user.role === 'nurse' && checkpoints.some(cp => cp.reviewer_role === 'nurse') && <div className="inline"><a className="btn btn-secondary" href="#referral-title"><ArrowDown size={16} aria-hidden/>{t('Go to department referral', 'ไปยังการส่งต่อแผนก')}</a></div>}
+    {wf.isError && <Failure error={wf.error} retry={() => void refresh()}/>}
+    {view === 'history' ? <EncounterHistory {...{ workflow, timeline: scoped, id, t, language, pid }}/> : view === 'evidence' ? <ClinicalEvidence {...{ workflow, timeline: scoped, id }}/>
+      : <div className="encounter-grid">
+        <div className="stack">
+          {(waiting.isError || timeline.isError) && <Failure error={waiting.error || timeline.error} retry={() => void refresh()}/>}
+          {waiting.isPending || timeline.isPending ? <Loading/> : user.role === 'nurse' ? <NursePanel/> : user.role === 'doctor' ? <DoctorPanel/> : user.role === 'pharmacist' ? <PharmacyPanel/> : <section className="panel"><h2>{t('Staff assignments', 'งานที่ได้รับมอบหมาย')}</h2><p className="muted">{t('This account can inspect assignments and retry processing.', 'บัญชีนี้สามารถตรวจสอบการมอบหมายและเริ่มประมวลผลใหม่ได้')}</p></section>}
+        </div>
+        <aside className="stack encounter-side" aria-label={t('Encounter status', 'สถานะการรับบริการ')}>
+          <section className="panel stack"><div className="panel-header"><h2><ClipboardPlus size={19} aria-hidden/> {t('Current work', 'งานปัจจุบัน')}</h2></div>
+            {openWork.length === 0 ? <p className="muted">{t('No open work for this encounter.', 'ไม่มีงานคงค้างสำหรับการรับบริการนี้')}</p> : <ul className="clean-list status-list">{openWork.map(item => <li key={item.work_item_id}><strong>{WorkLabel(item.kind, t)}</strong><span className="muted">{RoleLabel(item.owner_role, t)}{item.assignee_id && ` · ${item.assignee_id}`}</span><span className={`badge ${item.status === 'open' ? 'badge-mint' : 'badge-warm'}`}>{item.status === 'open' ? t('Ready', 'พร้อมดำเนินการ') : BlockedLabel(item.blocked_reason, t)}</span></li>)}</ul>}
+            {(workflow.available_commands || []).filter(option => option.kind === 'retry_stage').map(option => <button type="button" className="btn btn-secondary" key={option.work_item_id} onClick={() => void retry(option.work_item_id)} disabled={!!retrying}><RotateCcw size={16} aria-hidden/>{retrying === option.work_item_id ? t('Retrying…', 'กำลังลองใหม่…') : t('Retry processing', 'ประมวลผลใหม่')}</button>)}
+            {retryError !== undefined && <p className="notice notice-error" role="alert">{errorMessage(retryError, t)}</p>}
+          </section>
+          <GraphLinks {...{ workflow, id }}/>
+          <Alerts workflow={workflow}/>
+        </aside>
+      </div>}
+  </div></EncounterProvider>;
+}
+
+function GraphLinks({ workflow, id }: { workflow: Schema<'EncounterWorkflow'>; id: string }) {
+  const { t } = useLocale();
+  return <section className="panel stack"><div className="panel-header"><h2><Network size={19} aria-hidden/> {t('Case Graph', 'กราฟเคส')}</h2></div>
+    {!workflow.reviews?.length && <p className="muted">{t('Processing attempts appear here after evidence is saved.', 'การประมวลผลจะแสดงที่นี่หลังบันทึกหลักฐาน')}</p>}
+    {workflow.reviews?.map(review => <div className="stack compact" key={review.stage}>
+      <Link className="text-link" href={`/encounters/${key(id)}/graph/${key(review.graph_id)}`}>{stageLabels(review.stage, t)} <ArrowRight size={15} aria-hidden/></Link>
+      {review.failure_code && <span className="badge badge-warm">{BlockedLabel(review.failure_code, t)}</span>}
+      {review.last_usable_graph_id && review.last_usable_graph_id !== review.graph_id && <Link className="text-link small" href={`/encounters/${key(id)}/graph/${key(review.last_usable_graph_id)}`}>{t('Previous review evidence', 'หลักฐานการทบทวนก่อนหน้า')}</Link>}
+    </div>)}
+  </section>;
+}
+
+function Alerts({ workflow }: { workflow: Schema<'EncounterWorkflow'> }) {
+  const { t, language } = useLocale();
+  const latest = useQueries({ queries: (workflow.reviews || []).map(review => ({
+    queryKey: ['graph', review.graph_id],
+    queryFn: () => api.get<Schema<'GraphDetail'>>(`/graphs/${key(review.graph_id)}`),
+  })) });
+  const groups = (workflow.alerts || []).filter(output => !!output.alerts?.length);
+  if (!groups.length) return null;
+  const present = new Set(latest.flatMap(query => query.data?.outputs.map(output => output.output_id) || []));
+  const current = groups.filter(output => present.has(output.output_id));
+  const previous = groups.filter(output => !present.has(output.output_id));
+  const previousCritical = previous.reduce((count, output) => count + (output.alerts || []).filter(alert => alert.severity === 'critical').length, 0);
+  const render = (output: Schema<'Alerts'>) => <div className="evidence-card" key={output.output_id}>
+    <OutputDetails output={output}/>
+    <Link className="text-link small" href={`/encounters/${key(workflow.encounter.encounter_id)}/graph/${key(output.graph_id)}`}>{t('Source graph', 'กราฟต้นทาง')} · {displayDate(output.produced_at, language)}</Link>
+  </div>;
+  return <section className="panel stack"><h2>{t('Clinical alerts', 'สัญญาณเตือนทางคลินิก')}</h2>
+    {current.length > 0 && <div className="stack compact"><strong>{t('Latest assessments', 'การประเมินล่าสุด')}</strong>{current.map(render)}</div>}
+    {previous.length > 0 && <details open={current.length === 0 && previousCritical > 0}>
+      <summary>{t('Earlier or awaiting reassessment', 'ก่อนหน้าหรือรอการประเมินใหม่')}{previousCritical > 0 && <span className="badge badge-danger">{t(`${previousCritical} critical`, `วิกฤต ${previousCritical} รายการ`)}</span>}</summary>
+      <div className="stack compact">{previous.map(render)}</div>
+    </details>}
+  </section>;
+}
+
+function ClinicalEvidence({ workflow, timeline, id }: { workflow: Schema<'EncounterWorkflow'>; timeline: Timeline; id: string }) {
+  const { t } = useLocale();
+  return <div className="encounter-grid"><section className="panel stack"><h2>{t('Encounter evidence', 'หลักฐานการรับบริการ')}</h2>
+    {!timeline.length && <p className="muted">{t('No evidence saved yet.', 'ยังไม่มีหลักฐานที่บันทึก')}</p>}
+    {timeline.map(item => <EvidenceItem item={item} key={item.item_id}/>)}
+  </section><div className="stack"><GraphLinks {...{ workflow, id }}/><Alerts workflow={workflow}/></div></div>;
+}
+
+export function EvidenceItem({ item }: { item: Timeline[number] }) {
+  const { t, language } = useLocale();
+  const label = itemLabels[item.data_type] ? t(...itemLabels[item.data_type]) : item.data_type;
+  return <article className="evidence-card"><div className="panel-header"><h3>{label}</h3><time dateTime={item.available_at}>{displayDate(item.available_at, language)}</time></div>
+    {item.data_type === 'ClinicalText' && <p className="source-text" lang={item.language || undefined}>{item.text}</p>}
+    {item.data_type === 'Vitals' && <dl className="facts">{([['heart_rate', 'HR'], ['spo2', 'SpO₂'], ['sbp', 'SBP'], ['dbp', 'DBP'], ['temp_c', '°C'], ['resp_rate', 'RR']] as const).map(([name, short]) => name in item && item[name as keyof typeof item] != null && <div key={name}><dt>{short}</dt><dd>{String(item[name as keyof typeof item])}</dd></div>)}</dl>}
+    {item.data_type === 'LabSeries' && <ul className="clean-list">{item.results.map((lab, i) => <li key={i}>{lab.name} · {lab.value ?? lab.value_text} {lab.unit}</li>)}</ul>}
+    {item.data_type === 'MedicationList' && <ul className="clean-list">{item.entries?.map((entry, i) => <li key={i}>{entry.name} {entry.dose_value} {entry.dose_unit} {entry.route} {entry.frequency}</li>)}</ul>}
+    {item.data_type === 'HomeMedicationReview' && <ul className="clean-list">{item.entries.map((entry, i) => <li key={i}>{entry.medication.name} · {entry.current_use}</li>)}</ul>}
+    {item.data_type === 'AllergyHistory' && <p>{item.allergens?.join(', ') || (item.status === 'confirmed_none' ? t('Confirmed no known allergies', 'ยืนยันว่าไม่มีประวัติการแพ้') : t('Allergies unknown', 'ไม่ทราบประวัติการแพ้'))}</p>}
+    {item.data_type === 'ConfirmedResult' && <div className="stack compact"><p>{RoleLabel(item.actor_role, t)} · {item.actor_id}</p>{item.comment && <p>{item.comment}</p>}{item.reviews.map(review => <div key={review.output_id}><span className="badge">{review.decision}</span> {review.final_output && <><strong>{OutputLabel(review.final_output, t)}</strong><OutputDetails output={review.final_output}/></>}</div>)}</div>}
+    {item.data_type === 'CXRImage' && <><p>{item.view || t('Chest radiograph', 'ภาพรังสีทรวงอก')} · {item.format}</p>
+      <a className="text-link" href={`/api/medx/patients/${key(item.patient_id)}/files/${key(item.file.sha256)}`} download>{t('Download saved chest image', 'ดาวน์โหลดภาพทรวงอกที่บันทึก')}</a></>}
+    <small className="muted machine">{item.item_id}</small>
+  </article>;
+}
+
+function EncounterHistory({ workflow, timeline, id, pid, t, language }: { workflow: Schema<'EncounterWorkflow'>; timeline: Timeline; id: string; pid: string; t: Translate; language: string }) {
+  return <div className="encounter-grid"><div className="stack"><section className="panel stack"><div className="panel-header"><h2><FileClock size={18} aria-hidden/> {t('Recorded actions', 'รายการที่บันทึก')}</h2><Link className="text-link" href={`/history?patient=${key(pid)}`}>{t('All visits for this patient', 'การรับบริการทั้งหมดของผู้ป่วย')}</Link></div>
+    {[...workflow.actions].reverse().map(action => <article className="evidence-card" key={action.action_id}>
+      <div className="panel-header"><h3>{actionLabels[action.kind] ? t(...actionLabels[action.kind]) : action.kind}</h3><time dateTime={action.created_at}>{displayDate(action.created_at, language)}</time></div>
+      <p className="muted">{action.actor_id}</p>{action.reason && <p>{action.reason}</p>}{action.order_item_id && <p>{t('Order', 'ใบสั่งยา')} {action.order_item_id}{action.replacement_item_id && ` → ${action.replacement_item_id}`}</p>}
+      {!!action.reviewed_order_ids?.length && <p>{t('Reviewed orders', 'ใบสั่งยาที่ทบทวน')} {action.reviewed_order_ids.join(', ')}</p>}
+      {action.graph_id && <Link className="text-link" href={`/encounters/${key(id)}/graph/${key(action.graph_id)}`}>{t('Review evidence', 'หลักฐานการทบทวน')}</Link>}
+    </article>)}
+  </section><section className="panel stack"><h2>{t('Saved clinical reviews', 'การทบทวนที่บันทึกแล้ว')}</h2>{timeline.filter(item => item.data_type === 'ConfirmedResult').map(item => <EvidenceItem key={item.item_id} item={item}/>)}</section></div><GraphLinks {...{ workflow, id }}/></div>;
+}

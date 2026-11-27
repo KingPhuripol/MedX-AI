@@ -1,0 +1,125 @@
+import type { Schema, Translate } from '@/lib/api';
+
+type Medication = Schema<'MedicationEntry'>;
+type Batch = Schema<'MedicationList'>;
+type Action = Schema<'EncounterActionView'>;
+
+export function timeLabel(value: string, t: Translate) {
+  return new Intl.DateTimeFormat(t('en-GB', 'th-TH'), {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok',
+  }).format(new Date(value));
+}
+
+function doseLabel(line: Medication) {
+  return [line.dose_value, line.dose_unit].filter((part) => part != null && part !== '').join(' ');
+}
+
+export function MedicineList({ lines, t }: { lines: Medication[]; t: Translate }) {
+  return lines.length ? (
+    <ul className="rx-medications">
+      {lines.map((line, index) => (
+        <li key={index}>
+          <div>
+            <strong>{line.name}</strong>
+            {line.generic_name && line.generic_name !== line.name && <div className="muted">{line.generic_name}</div>}
+            {(line.label_strength || line.dosage_form) && <div className="muted">{[line.label_strength, line.dosage_form].filter(Boolean).join(' / ')}</div>}
+            {line.code && <div className="rx-code muted">{line.code_system?.toUpperCase()} {line.code}</div>}
+          </div>
+          <div>
+            {[doseLabel(line), line.route, line.frequency].filter(Boolean).join(' / ') || t('Directions not entered', 'ยังไม่ได้ระบุวิธีใช้')}
+            {line.raw_text && <div className="muted">{line.raw_text}</div>}
+          </div>
+        </li>
+      ))}
+    </ul>
+  ) : <p className="muted">{t('No medication lines recorded.', 'ไม่มีรายการยาที่บันทึก')}</p>;
+}
+
+export function PrescriptionBatch({ batch, held, holdRouting, prescriber, canHold, onHold, t }: {
+  batch: Batch; held?: Action; holdRouting?: string; prescriber: string; canHold: boolean; onHold: () => void; t: Translate;
+}) {
+  return (
+    <article className="rx-batch stack">
+      <div className="rx-row">
+        <div className="rx-grow">
+          <h3>{t('Order batch', 'ชุดใบสั่งยา')} <span className="rx-code">{batch.item_id}</span></h3>
+          <div className="muted">{t('Prescriber', 'ผู้สั่งยา')} · {prescriber} · {timeLabel(batch.available_at, t)}</div>
+        </div>
+        {held ? <span className="badge rx-attention">{t('Revision requested', 'ขอแก้ไขแล้ว')}</span>
+          : canHold && <button className="btn btn-secondary" type="button" onClick={onHold}>{t('Request revision', 'ขอแก้ไขใบสั่งยา')}</button>}
+      </div>
+      {batch.supersedes_item_id && <div className="muted">{t('Replaces', 'แทนที่')} <span className="rx-code">{batch.supersedes_item_id}</span></div>}
+      <MedicineList lines={batch.entries ?? []} t={t} />
+      {held && <div className="rx-hold-note">
+        <strong>{t('Reason for revision', 'เหตุผลที่ขอแก้ไข')}</strong>
+        <p>{held.reason}</p>
+        {holdRouting && <p>{holdRouting}</p>}
+        <span className="muted">{timeLabel(held.created_at, t)}</span>
+      </div>}
+    </article>
+  );
+}
+
+type Change = { before?: Medication; after?: Medication; kind: 'unchanged' | 'changed' | 'removed' | 'added' };
+
+function identity(line: Medication) {
+  return line.code && line.code_system ? `${line.code_system}:${line.code}`
+    : (line.generic_name || line.name).trim().toLowerCase();
+}
+
+function lineValues(line: Medication) {
+  return JSON.stringify([line.name, line.generic_name, line.code, line.code_system, line.dose_value,
+    line.dose_unit, line.route, line.frequency, line.label_strength, line.dosage_form, line.raw_text]);
+}
+
+function changes(before: Medication[], after: Medication[]): Change[] {
+  const remaining = new Map(after.map((line, index) => [index, line]));
+  const exact = before.map((line): Change => ({ before: line, kind: 'removed' }));
+  for (const change of exact) {
+    const same = [...remaining].find(([, line]) => lineValues(line) === lineValues(change.before!));
+    if (!same) continue;
+    remaining.delete(same[0]);
+    change.after = same[1];
+    change.kind = 'unchanged';
+  }
+  for (const change of exact.filter((row) => row.kind === 'removed')) {
+    const replacement = [...remaining].find(([, line]) => identity(line) === identity(change.before!));
+    if (!replacement) continue;
+    remaining.delete(replacement[0]);
+    change.after = replacement[1];
+    change.kind = 'changed';
+  }
+  return [...exact, ...[...remaining.values()].map((after): Change => ({ after, kind: 'added' }))];
+}
+
+export function RevisionComparison({ previousId, previous, replacement, hold, t }: {
+  previousId: string; previous?: Batch; replacement: Batch; hold?: Action; t: Translate;
+}) {
+  const labels = {
+    unchanged: t('Unchanged', 'ไม่เปลี่ยนแปลง'), changed: t('Changed', 'เปลี่ยนแปลง'),
+    removed: t('Removed', 'นำออก'), added: t('Added', 'เพิ่ม'),
+  };
+  return (
+    <details className="rx-details">
+      <summary>{t('Compare prescription versions', 'เปรียบเทียบใบสั่งยาแต่ละฉบับ')}</summary>
+      <div className="stack rx-details-body">
+        {hold?.reason && <div className="rx-hold-note"><strong>{t('Original revision request', 'คำขอแก้ไขเดิม')}</strong><p>{hold.reason}</p></div>}
+        <div className="rx-comparison-head">
+          <div><strong>{t('Previous batch', 'ชุดเดิม')}</strong><div className="rx-code muted">{previousId}</div></div>
+          <div><strong>{t('Replacement batch', 'ชุดฉบับแก้ไข')}</strong><div className="rx-code muted">{replacement.item_id}</div></div>
+        </div>
+        {previous ? <div className="stack">
+          {changes(previous.entries ?? [], replacement.entries ?? []).map((row, index) => (
+            <div className={`rx-change${row.kind === 'unchanged' ? '' : ' rx-change-highlight'}`} key={index}>
+              <span className="badge">{labels[row.kind]}</span>
+              <div className="rx-comparison-head">
+                {row.before ? <MedicineList lines={[row.before]} t={t} /> : <span className="muted">{t('No previous line', 'ไม่มีรายการเดิม')}</span>}
+                {row.after ? <MedicineList lines={[row.after]} t={t} /> : <span className="muted">{t('No replacement line', 'ไม่มีรายการในฉบับแก้ไข')}</span>}
+              </div>
+            </div>
+          ))}
+        </div> : <p className="muted">{t('The previous batch is not available in this timeline.', 'ไม่พบชุดใบสั่งยาเดิมในประวัตินี้')}</p>}
+      </div>
+    </details>
+  );
+}

@@ -1,0 +1,311 @@
+.doctor {
+  --doctor-edge: #e3ebe7;
+  --doctor-accent: #25664d;
+  --doctor-mint: #eff8f2;
+  --doctor-paper: #f7faf8;
+  color: inherit;
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.tabs {
+  align-items: stretch;
+  border-bottom: 1px solid var(--doctor-edge);
+  display: flex;
+  flex-wrap: wrap;
+  gap: .375rem;
+}
+
+.tab {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: .5rem .5rem 0 0;
+  color: #40594c;
+  cursor: pointer;
+  display: inline-flex;
+  gap: .5rem;
+  min-height: 2.75rem;
+  padding: .625rem .875rem;
+  text-align: start;
+}
+
+.tab:hover,
+.activeTab {
+  background-color: var(--doctor-mint);
+  color: var(--doctor-accent);
+}
+
+.activeTab {
+  border-bottom-color: var(--doctor-accent);
+  font-weight: 650;
+}
+
+.tab:disabled {
+  cursor: wait;
+  opacity: .7;
+}
+
+.tab:focus-visible,
+.productButton:focus-visible,
+.details summary:focus-visible {
+  outline: 2px solid var(--doctor-accent);
+  outline-offset: 2px;
+}
+
+.sectionHeading {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  justify-content: space-between;
+}
+
+.sectionHeading h4,
+.screening h4,
+.confirmation h4,
+.comparison h4 {
+  font-size: .95rem;
+  font-weight: 650;
+  margin: 0;
+}
+
+.handoff {
+  background: var(--doctor-mint);
+  border: 1px solid var(--doctor-edge);
+  border-radius: .75rem;
+  display: grid;
+  gap: .65rem;
+  grid-template-columns: minmax(12rem, .7fr) minmax(0, 1fr);
+  padding: 1rem;
+}
+
+.handoff p,
+.hold p,
+.success p,
+.careSummary p {
+  margin: .25rem 0 0;
+}
+
+.details {
+  background-color: var(--doctor-paper);
+  border: 1px solid var(--doctor-edge);
+  border-radius: .65rem;
+  min-width: 0;
+  padding: .8rem .9rem;
+}
+
+.details summary {
+  cursor: pointer;
+  font-weight: 620;
+  min-height: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.details[open] summary {
+  margin-bottom: .65rem;
+}
+
+.details p {
+  overflow-wrap: anywhere;
+}
+
+.originalText {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.originalText,
+.evidenceExcerpt {
+  line-height: 1.6;
+}
+
+.evidenceExcerpt {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.careSummary {
+  display: grid;
+  gap: .45rem;
+}
+
+.careSummary ul {
+  list-style: disc;
+  padding-inline-start: 1.25rem;
+}
+
+.start {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.caseLink {
+  text-decoration: none;
+}
+
+.success,
+.hold {
+  border-inline-start: 3px solid #4b9a70;
+  background: var(--doctor-mint);
+  border-radius: .55rem;
+  overflow-wrap: anywhere;
+  padding: .8rem 1rem;
+}
+
+.hold {
+  background: #fff7e9;
+  border-color: #b5752c;
+}
+
+.fieldset {
+  border: 0;
+  display: grid;
+  gap: .75rem;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.compactField {
+  justify-self: start;
+  width: min(100%, 20rem);
+}
+
+.medicineEditor,
+.confirmation,
+.screening {
+  background: var(--doctor-paper);
+  border: 1px solid var(--doctor-edge);
+  border-radius: .75rem;
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+  padding: 1rem;
+}
+
+.screening {
+  background: #f7fbf8;
+  justify-items: start;
+}
+
+.confirmation {
+  background: #f1f9f3;
+  border-color: #cbded1;
+}
+
+.screening p,
+.confirmation p {
+  margin: 0;
+}
+
+.searchRow {
+  align-items: end;
+  display: grid;
+  gap: .65rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.medicationFields {
+  display: grid;
+  gap: .75rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.productResults,
+.medicationLines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+}
+
+.productResults {
+  background: white;
+  border: 1px solid var(--doctor-edge);
+  border-radius: .55rem;
+  max-height: min(16rem, 45vh);
+  overflow: auto;
+}
+
+.productResults li + li,
+.medicationLines li + li {
+  border-top: 1px solid var(--doctor-edge);
+}
+
+.productButton {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  display: grid;
+  gap: .25rem;
+  min-height: 2.75rem;
+  overflow-wrap: anywhere;
+  padding: .65rem .75rem;
+  text-align: start;
+  width: 100%;
+}
+
+.productButton:hover {
+  background-color: var(--doctor-mint);
+}
+
+.catalogueTag {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: .875rem;
+  gap: .45rem;
+  margin: 0;
+}
+
+.medicationLines li {
+  display: grid;
+  gap: .25rem;
+  overflow-wrap: anywhere;
+  padding: .6rem 0;
+}
+
+.medicationLines li:last-child {
+  padding-bottom: 0;
+}
+
+.comparison {
+  display: grid;
+  gap: .85rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.comparison > div {
+  background: white;
+  border: 1px solid var(--doctor-edge);
+  border-radius: .55rem;
+  min-width: 0;
+  padding: .8rem;
+}
+
+@media (max-width: 630px) {
+  .handoff,
+  .comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .medicationFields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 400px) {
+  .searchRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .searchRow button {
+    justify-self: start;
+  }
+}

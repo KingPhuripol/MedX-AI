@@ -1,0 +1,209 @@
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+
+const password = process.env.MEDX_TEST_STAFF_PASSWORD || 'synthetic-staff-test';
+
+type Role = 'nurse' | 'doctor' | 'pharmacist';
+type StaffSession = { page: Page; close: () => Promise<void> };
+
+async function openStaff(browser: Browser, baseURL: string | undefined, role: Role, width = 1440): Promise<StaffSession> {
+  const context = await browser.newContext({ baseURL, viewport: { width, height: 900 } });
+  const page = await context.newPage();
+  try {
+    await page.goto('/login');
+    await page.getByRole('button', { name: 'English', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Staff sign in' })).toBeVisible();
+    await page.getByRole('textbox', { name: 'Username' }).fill(`${role}-demo`);
+    await page.getByLabel('Password').fill(password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('heading', { name: `${role === 'pharmacist' ? 'Pharmacy' : role === 'doctor' ? 'Doctor' : 'Nurse'} worklist` })).toBeVisible();
+    return { page, close: () => context.close() };
+  } catch (error) {
+    await context.close();
+    throw error;
+  }
+}
+
+async function confirmOutputs(form: Locator) {
+  const decisions = form.locator('select[name^="review-"]');
+  await expect(decisions.first()).toBeVisible();
+  const count = await decisions.count();
+  for (let i = 0; i < count; i++) await decisions.nth(i).selectOption('confirm');
+}
+
+async function openFromWorklist(page: Page, name: string) {
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Worklist' }).click();
+  await page.getByRole('searchbox', { name: 'Search worklist' }).fill(name);
+  const row = page.locator('.queue-row').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  await expect(row).toHaveCount(1);
+  await row.getByRole('link', { name: 'Open visit' }).click();
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+}
+
+async function noHorizontalOverflow(page: Page) {
+  const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  expect(fits).toBe(true);
+}
+
+async function performIntake(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Start encounter' }).click();
+  await page.getByRole('textbox', { name: 'Patient display name' }).fill(name);
+  await page.getByRole('spinbutton', { name: 'Age (optional)' }).fill('42');
+  await page.getByRole('button', { name: 'Open encounter' }).click();
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  const visit = new URL(page.url()).pathname;
+  expect(visit).toMatch(/^\/encounters\/e-/);
+  await page.getByRole('textbox', { name: 'Patient’s own words' }).fill('Synthetic intake fixture. Reports mild cough since yesterday.');
+  await page.getByRole('button', { name: 'Save chief complaint' }).click();
+  await expect(page.getByText('Chief complaint saved.', { exact: true })).toBeVisible();
+  await page.getByRole('spinbutton', { name: /Systolic BP/ }).fill('119');
+  await page.getByRole('spinbutton', { name: /Diastolic BP/ }).fill('77');
+  await page.getByRole('spinbutton', { name: /Heart rate/ }).fill('73');
+  await page.getByRole('spinbutton', { name: /Oxygen saturation/ }).fill('98');
+  await page.getByRole('button', { name: 'Save vital signs' }).click();
+  await expect(page.getByText('Vital signs saved.', { exact: true })).toBeVisible();
+  const referral = page.getByRole('region', { name: 'Department referral' });
+  await expect(referral.getByText('Department suggestion', { exact: true })).toBeVisible();
+  await confirmOutputs(referral);
+  await referral.getByRole('button', { name: 'Record intake decision' }).click();
+  await expect(referral.getByText('Handoff recorded', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(referral.getByText('Handoff recorded', { exact: true })).toBeVisible();
+  if (page.viewportSize()!.width < 600) await noHorizontalOverflow(page);
+  return visit;
+}
+
+function caseNav(page: Page) {
+  return page.getByRole('navigation', { name: 'Encounter navigation' });
+}
+
+for (const withLab of [false, true]) {
+  test(`manual intake and ${withLab ? 'post-test' : 'pre-test'} no-medication closure persist`, async ({ browser, baseURL }) => {
+    const name = `Synthetic ${withLab ? 'posttest' : 'pretest'} ${randomUUID().slice(0, 8)}`;
+    const nurse = await openStaff(browser, baseURL, 'nurse', withLab ? 390 : 1440);
+    const doctor = await openStaff(browser, baseURL, 'doctor');
+    try {
+      const visit = await performIntake(nurse.page, name);
+      await openFromWorklist(doctor.page, name);
+      const page = doctor.page;
+      await expect(page.getByText('Nurse handoff recorded', { exact: true })).toBeVisible();
+      if (withLab) {
+        await page.getByRole('button', { name: 'Lab result', exact: true }).click();
+        await page.getByRole('textbox', { name: 'Test name' }).fill('Synthetic haemoglobin');
+        await page.getByRole('textbox', { name: 'Result value or text' }).fill('13.4');
+        await page.getByRole('textbox', { name: 'Unit', exact: true }).fill('g/dL');
+        await page.getByRole('button', { name: 'Save lab results' }).click();
+        await expect(page.getByText('Lab results saved.', { exact: false })).toBeVisible();
+        const care = page.getByRole('region', { name: 'Care review' });
+        await expect(care.getByRole('button', { name: 'Record care review' })).toBeVisible();
+        await confirmOutputs(care);
+        await care.getByRole('button', { name: 'Record care review' }).click();
+        await expect(care.getByText('Care review recorded', { exact: false })).toBeVisible();
+      } else {
+        await expect(page.getByText('No tests have been recorded.', { exact: false })).toBeVisible();
+      }
+      await page.getByRole('button', { name: 'Complete without medication' }).click();
+      await page.getByRole('textbox', { name: 'Closing note (optional)' }).fill('Synthetic completion receipt.');
+      await page.getByRole('button', { name: 'Confirm completion' }).click();
+      await expect(page.getByText('Visit completed without medication', { exact: true })).toBeVisible();
+      await page.reload();
+      await expect(page.getByText('Visit completed without medication', { exact: true })).toBeVisible();
+      await caseNav(page).getByRole('link', { name: 'Visit history' }).click();
+      await expect(page.getByRole('heading', { name: 'Completed without medication', exact: true })).toBeVisible();
+      await expect(page.getByText('Synthetic completion receipt.', { exact: true })).toBeVisible();
+      await page.getByRole('link', { name: 'All visits for this patient' }).click();
+      await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Open history' })).toHaveAttribute('href', `${visit}?view=history`);
+      await page.getByRole('link', { name: 'Open history' }).click();
+      await expect(page.getByRole('heading', { name: 'Recorded actions' })).toBeVisible();
+    } finally {
+      await Promise.all([nurse.close(), doctor.close()]);
+    }
+  });
+}
+
+async function selectMedication(editor: Locator, fixture: string) {
+  await editor.getByRole('textbox', { name: 'Medication name' }).fill(fixture);
+  await editor.getByRole('button', { name: 'Search TMT', exact: true }).click();
+  await editor.getByRole('button', { name: new RegExp(fixture) }).click();
+}
+
+test('prescription hold, original prescriber revision and current pharmacy review survive reload', async ({ browser, baseURL }) => {
+  const name = `Synthetic pharmacy ${randomUUID().slice(0, 8)}`;
+  const nurse = await openStaff(browser, baseURL, 'nurse');
+  const doctor = await openStaff(browser, baseURL, 'doctor');
+  const pharmacist = await openStaff(browser, baseURL, 'pharmacist', 390);
+  try {
+    const visit = await performIntake(nurse.page, name);
+    await openFromWorklist(doctor.page, name);
+    await doctor.page.getByRole('button', { name: 'Prescriptions', exact: true }).click();
+    await doctor.page.getByRole('button', { name: 'New prescription', exact: true }).click();
+    const medication = (index: number) => doctor.page.getByRole('region', { name: `Medication ${index}`, exact: true });
+    await selectMedication(medication(1), 'Fixture Alpha');
+    await medication(1).getByRole('spinbutton', { name: 'Dose', exact: true }).fill('10');
+    await medication(1).getByRole('textbox', { name: 'Dose unit', exact: true }).fill('mg');
+    await doctor.page.getByRole('button', { name: 'Add medication' }).click();
+    await selectMedication(medication(2), 'Fixture Beta');
+    await doctor.page.getByRole('button', { name: 'Screen selected products' }).click();
+    await expect(doctor.page.getByRole('region', { name: 'Draft screening result' })).toBeVisible();
+    await doctor.page.getByRole('button', { name: 'Review draft' }).click();
+    await expect(doctor.page.getByRole('heading', { name: 'Confirm new prescription' })).toBeVisible();
+    await doctor.page.getByRole('button', { name: 'Save prescription' }).click();
+    await expect(doctor.page.getByText('Prescription saved', { exact: true })).toBeVisible();
+
+    await openFromWorklist(pharmacist.page, name);
+    const pharmacy = pharmacist.page;
+    await expect(pharmacy.getByRole('button', { name: 'Review screening results' })).toBeVisible();
+    await noHorizontalOverflow(pharmacy);
+    await pharmacy.getByRole('button', { name: 'Request revision', exact: true }).click();
+    await pharmacy.getByRole('textbox', { name: 'Reason for revision' }).fill('Synthetic review request: recheck first line amount.');
+    await pharmacy.getByRole('button', { name: 'Send revision request' }).click();
+    await expect(pharmacy.getByText('Waiting for the prescriber to revise the held batch.', { exact: false })).toBeVisible();
+    await expect(pharmacy.getByRole('button', { name: 'Review screening results' })).toHaveCount(0);
+    await pharmacy.reload();
+    await expect(pharmacy.getByText('Synthetic review request: recheck first line amount.', { exact: false }).first()).toBeVisible();
+
+    await openFromWorklist(doctor.page, name);
+    await expect(doctor.page.getByRole('heading', { name: 'Prescription on hold' })).toBeVisible();
+    await doctor.page.getByRole('button', { name: 'Revise prescription' }).click();
+    await medication(1).getByRole('spinbutton', { name: 'Dose', exact: true }).fill('5');
+    await doctor.page.getByRole('button', { name: 'Review draft' }).click();
+    await expect(doctor.page.getByRole('heading', { name: 'Confirm replacement' })).toBeVisible();
+    await doctor.page.getByRole('button', { name: 'Save replacement' }).click();
+    await expect(doctor.page.getByText('Replacement batch saved', { exact: true })).toBeVisible();
+
+    await expect(pharmacy.getByRole('button', { name: 'Review screening results' })).toBeVisible();
+    const compare = pharmacy.getByText('Compare prescription versions', { exact: true });
+    await compare.click();
+    await expect(pharmacy.getByText('Original revision request', { exact: true })).toBeVisible();
+    await pharmacy.getByRole('button', { name: 'Review screening results' }).click();
+    const review = pharmacy.getByRole('region', { name: 'Clinical review', exact: true });
+    await confirmOutputs(review);
+    await review.getByRole('button', { name: 'Record pharmacy review' }).click();
+    await expect(pharmacy.getByRole('heading', { name: 'Pharmacy review recorded', exact: true })).toBeVisible();
+    await pharmacy.reload();
+    await expect(pharmacy.getByRole('heading', { name: 'Pharmacy review recorded', exact: true })).toBeVisible();
+    await noHorizontalOverflow(pharmacy);
+
+    await caseNav(pharmacy).getByRole('link', { name: 'Visit history' }).click();
+    await expect(pharmacy.getByRole('heading', { name: 'Prescription revised', exact: true })).toBeVisible();
+    await expect(pharmacy.getByRole('heading', { name: 'Pharmacy review recorded', exact: true })).toBeVisible();
+    await caseNav(pharmacy).getByRole('link', { name: 'Clinical evidence' }).click();
+    await pharmacy.getByRole('link', { name: 'Pharmacy review', exact: true }).click();
+    await expect(pharmacy).toHaveURL(new RegExp(`${visit}/graph/`));
+    await expect(pharmacy.getByRole('heading', { name: 'Case Graph', exact: true })).toBeVisible();
+    await expect(pharmacy.getByRole('heading', { name: 'Graph connections' })).toBeVisible();
+    await expect(pharmacy.getByRole('region', { name: 'Graph connections' }).getByText('pharmacist_check · MedicationIssues')).toBeVisible();
+    await pharmacy.getByRole('button', { name: 'Node runs' }).click();
+    await expect(pharmacy.getByRole('heading', { name: 'Recorded node runs' })).toBeVisible();
+    await pharmacy.getByRole('button', { name: 'Evidence snapshot' }).click();
+    await expect(pharmacy.getByRole('heading', { name: 'Evidence at assessment' })).toBeVisible();
+    const [download] = await Promise.all([
+      pharmacy.waitForEvent('download'), pharmacy.getByRole('button', { name: 'Export graph JSON' }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/^g-[\w-]+\.json$/);
+    await noHorizontalOverflow(pharmacy);
+  } finally {
+    await Promise.all([nurse.close(), doctor.close(), pharmacist.close()]);
+  }
+});
