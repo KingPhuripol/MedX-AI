@@ -114,6 +114,7 @@ async def stream(
     sessionmaker: async_sessionmaker[AsyncSession],
     *,
     patient_id: str | None = None,
+    workflow: bool = False,
     last_event_id: int | None = None,
     heartbeat: float = HEARTBEAT_SECONDS,
     user_id: str | None = None,
@@ -148,7 +149,7 @@ async def stream(
                 if not await _still_logged_in(session, user_id, until):
                     yield ": login ended\n\n"
                     return
-                rows = await events.after(session, cursor, patient_id=patient_id)
+                rows = await events.after(session, cursor, patient_id=patient_id, workflow=workflow)
                 messages = [sse_message(r) for r in rows]
             if rows:
                 cursor = rows[-1].id

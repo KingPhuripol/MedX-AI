@@ -254,6 +254,7 @@ class EventType(StrEnum):
     CHECKPOINT_WAITING = "checkpoint_waiting"
     CHECKPOINT_DECIDED = "checkpoint_decided"
     VOICE_SESSION_UPDATED = "voice_session_updated"
+    WORKFLOW_UPDATED = "workflow_updated"
 
 
 class Event(Contract):
@@ -278,6 +279,16 @@ def build_app():
     """Stub app used only to generate the OpenAPI document. Requires the `api` extra."""
     from fastapi import FastAPI, File, Header, HTTPException, Path, Query, Response, UploadFile
     from fastapi.openapi.utils import get_openapi
+
+    from .workflow import (
+        EncounterActionView,
+        EncounterCreate,
+        EncounterView,
+        EncounterVoiceRequest,
+        EncounterWorkflow,
+        WorkflowCommand,
+        WorkItemView,
+    )
 
     app = FastAPI(
         title="MedX Backend API",
@@ -336,6 +347,43 @@ def build_app():
 
     @app.get("/patients/{patient_id}", response_model=Patient, tags=["patients"], responses=errors)
     def get_patient(patient_id: str = Path()):
+        todo()
+
+    @app.post(
+        "/patients/{patient_id}/encounters",
+        response_model=EncounterView, status_code=201, tags=["encounters"],
+        responses={**errors, 409: {"model": Problem}, 422: {"model": Problem}},
+    )
+    def create_encounter(patient_id: str, body: EncounterCreate):
+        todo()
+
+    @app.get(
+        "/patients/{patient_id}/encounters",
+        response_model=list[EncounterView], tags=["encounters"], responses=errors,
+    )
+    def list_encounters(patient_id: str):
+        todo()
+
+    @app.get(
+        "/encounters/{encounter_id}/workflow",
+        response_model=EncounterWorkflow, tags=["encounters"], responses=errors,
+    )
+    def get_workflow(encounter_id: str):
+        todo()
+
+    @app.post(
+        "/encounters/{encounter_id}/actions",
+        response_model=EncounterActionView, status_code=201, tags=["encounters"],
+        responses={**errors, 409: {"model": Problem}, 422: {"model": Problem}},
+    )
+    def apply_workflow_action(encounter_id: str, body: WorkflowCommand):
+        todo()
+
+    @app.get("/work-items", response_model=list[WorkItemView], tags=["encounters"], responses=errors)
+    def list_work_items(
+        role: StaffRole | None = Query(default=None, description="Defaults to the caller's role."),
+        encounter_id: str | None = Query(default=None),
+    ):
         todo()
 
     @app.get(
@@ -493,6 +541,14 @@ def build_app():
     def voice_session(body: VoiceSessionRequest):
         todo()
 
+    @app.post(
+        "/encounters/{encounter_id}/voice/sessions",
+        response_model=VoiceSession, status_code=201, tags=["voice"],
+        responses={**errors, 409: {"model": Problem}, 422: {"model": Problem}},
+    )
+    def encounter_voice_session(encounter_id: str, body: EncounterVoiceRequest):
+        todo()
+
     @app.get(
         "/voice/sessions",
         response_model=list[VoiceSession],
@@ -532,6 +588,7 @@ def build_app():
     )
     def events(
         patient_id: str | None = Query(default=None),
+        workflow: bool = Query(default=False, description="Include workflow_updated notifications."),
         last_event_id: int | None = Header(default=None, alias="Last-Event-ID", ge=0),
     ):
         todo()

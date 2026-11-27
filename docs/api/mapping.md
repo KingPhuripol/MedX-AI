@@ -1,6 +1,6 @@
 # Contract ↔ backend ↔ tasks ↔ roles
 
-What maps to what in the MedX backend, as of 25 Nov 2026 (contract v1.6.0; `backend/tests/test_docs.py` keeps Tables 1 and 2 complete). How to call each endpoint is in [README.md](README.md).
+What maps to what in the MedX backend, as of 28 Nov 2026 (contract v1.7.0; `backend/tests/test_docs.py` keeps Tables 1 and 2 complete). How to call each endpoint is in [README.md](README.md).
 
 Paths: backend code is under `backend/src/medx_backend/`, backend tests under `backend/tests/`, the contract under `src/medx_contracts/`. Task IDs are in the Notion "Tasks" database. `backend/tests/test_docs.py` fails if a contract or internal endpoint is missing from Table 1 or 2.
 
@@ -19,8 +19,13 @@ Every route is also covered by `test_routes_need_auth.py` (401 without a valid t
 | `POST /medications/screen` | `FestScreeningReport` | `api/medications.py:screen_medications` | `read_patient`: all staff | — | built | test_contract, test_routes_need_auth, graph/test_fest |
 | `POST /patients` | `Patient` | `api/patients.py:create_patient` | `create_patient`: nurse, doctor, admin | S1-R62 | built | test_api |
 | `GET /patients/{patient_id}` | `Patient` | `api/patients.py:get_patient` | `read_patient`: all staff | S1-R62 | built | test_api |
+| `POST /patients/{patient_id}/encounters` | `EncounterView` | `api/workflow.py:start_visit` → `workflow.py:open_encounter` | `create_patient`: nurse, doctor, admin | — | built | test_contract |
+| `GET /patients/{patient_id}/encounters` | `list[EncounterView]` | `api/workflow.py:patient_visits` | `read_patient`: all staff | — | built | test_contract |
+| `GET /encounters/{encounter_id}/workflow` | `EncounterWorkflow` | `api/workflow.py:get_workflow` → `workflow.py:workflow_view` | `read_patient`: all staff | — | built | test_contract |
+| `POST /encounters/{encounter_id}/actions` | `EncounterActionView` | `api/workflow.py:act` → `workflow.py:apply_command` | Command permission plus work ownership and assignment | — | built | test_contract |
+| `GET /work-items` | `list[WorkItemView]` | `api/workflow.py:work_items` → `workflow.py:list_work_items` | `read_patient`: assignment and role filters for clinical staff | — | built | test_contract |
 | `GET /patients/{patient_id}/timeline` | `list[PatientDataItem]` | `api/patients.py:timeline` | `read_patient`: all staff | S1-R62 | built | test_api, test_files |
-| `POST /patients/{patient_id}/items` | `ItemCreated` | `api/patients.py:add_item`, rules in `permissions.py:check_item` | by source: `add_item:staff_entry` all staff; `enter_new_order` doctor; `add_item:import` admin; `add_item:voice_agent` scope `items:voice` | S1-R62, S1-R63, S1-R33 | partial: `graph_id` always null until S1-R65 | test_api, test_auth, test_events, test_voice |
+| `POST /patients/{patient_id}/items` | `ItemCreated` | `api/patients.py:add_item`, rules in `permissions.py:check_item` | by source: `add_item:staff_entry` all staff; `enter_new_order` doctor; `add_item:import` admin | S1-R62, S1-R63, S1-R33 | built; returns a graph ID when the item triggers compilation | test_api, test_auth, test_events, test_runtime |
 | `POST /patients/{patient_id}/files` | `FileRef` | `api/patients.py:upload_file`, `storage.py` | `upload_file`: all staff | S1-R60, S1-R62 | built | test_api, test_files |
 | `GET /patients/{patient_id}/files/{sha256}` | bytes | `api/patients.py:download_file` | `read_patient`: all staff | S1-R60 | built | test_files, test_security |
 | `GET /patients/{patient_id}/graphs` | `list[GraphSummary]` | `api/graphs.py:list_graphs` | `read_patient`: all staff | S1-R64, S1-R67 | built (graphs come from the seed until S1-R65) | test_api |
@@ -28,12 +33,13 @@ Every route is also covered by `test_routes_need_auth.py` (401 without a valid t
 | `GET /graphs/{graph_id}/snapshot` | `Snapshot` | `api/graphs.py:get_snapshot` | `read_patient`: all staff | S1-R64, S1-R68 | built | test_api |
 | `POST /graphs/{graph_id}/regenerate` | `GraphSummary` | `api/graphs.py:regenerate` | `regenerate`: all staff | S1-R68 | done (experiment graph) | test_runtime |
 | `GET /checkpoints` | `list[Checkpoint]` | `api/checkpoints.py:list_checkpoints` → `checkpoints.py:views` | `read_patient`: all staff | S1-R64 | built | test_api |
-| `POST /checkpoints/{checkpoint_id}/decision` | `ConfirmedResult` | `api/checkpoints.py:decide` → `checkpoints.py:decide` | `decide_checkpoint`: nurse, doctor, pharmacist, and only the checkpoint's `reviewer_role` (`permissions.py:check_reviewer`) | S1-R64, S1-R63 | built | test_api, test_auth, test_events |
+| `POST /checkpoints/{checkpoint_id}/decision` | `ConfirmedResult` | `api/checkpoints.py:decide` → `checkpoints.py:decide` | `decide_checkpoint`: nurse, doctor, pharmacist, and only the checkpoint's `reviewer_role` (`permissions.py:check_reviewer`) | S1-R64, S1-R63 | built; managed pharmacy sign-off uses the encounter action endpoint | test_api, test_auth, test_events |
 | `GET /patients/{patient_id}/confirmations` | `list[ConfirmedResult]` | `api/checkpoints.py:confirmations` | `read_patient`: all staff | S1-R64 | built | test_api |
 | `POST /voice/sessions` | `VoiceSession` | `api/voice.py:create_voice_session`, `voice_tokens.py` | `use_voice_session`: all staff | S1-R33, S2-R46 | built | test_voice |
+| `POST /encounters/{encounter_id}/voice/sessions` | `VoiceSession` | `api/voice.py:create_encounter_voice_session` | `use_voice_session` and current managed intake | S1-R33, S2-R46 | built | test_workflow_voice_events |
 | `GET /voice/sessions` | `list[VoiceSession]` | `api/voice.py:list_voice_sessions` | `use_voice_session`: all staff | S1-R33, S2-R46 | built | test_voice |
 | `GET /voice/sessions/{session_id}` | `VoiceSession` | `api/voice.py:get_voice_session` | `use_voice_session`: all staff | S1-R33, S2-R46 | built | test_voice |
-| `GET /events` | `text/event-stream` of `Event` | `api/events.py:events` → `live.py:stream` | `read_events`: all staff | S1-R63 | built; only backend-written event types occur until S1-R66 | test_events, test_contract |
+| `GET /events` | `text/event-stream` of `Event` | `api/events.py:events` → `live.py:stream` | `read_events`: all staff | S1-R63 | built; managed updates are opt-in | test_events, test_contract, test_workflow_voice_events |
 
 ## Table 2. Endpoints not in the contract
 
@@ -59,6 +65,10 @@ From `permissions.py:RULES` and `KIND_SCOPES`. ✓ = allowed. Services can only 
 |---|---|---|---|---|---|---|
 | `read_patient` (patients, timeline, graphs, Snapshots, checkpoints, confirmations, queue, file download, medication catalogue and screening) | ✓ | ✓ | ✓ | ✓ | | |
 | `create_patient` | ✓ | ✓ | | ✓ | | |
+| `complete_encounter` | | ✓ | | | | |
+| `hold_prescription` | | | ✓ | | | |
+| `record_pharmacy_review` | | | ✓ | | | |
+| `retry_work_item` (ownership and assignment checks apply to clinical staff) | ✓ | ✓ | ✓ | ✓ | | |
 | `add_item:staff_entry` | ✓ | ✓ | ✓ | ✓ | | |
 | `enter_new_order` (MedicationList `new_order`) | | ✓ | | | | |
 | `record_allergy_history` (AllergyHistory) | ✓ | ✓ | ✓ | | | |
@@ -78,10 +88,13 @@ From `permissions.py:RULES` and `KIND_SCOPES`. ✓ = allowed. Services can only 
 
 ## Table 4. Contract types → tables → endpoints
 
-Tables are in `models.py`; migrations in `backend/migrations/versions/`. Contract records are stored whole as JSONB (`payload`, `graph`, `snapshot`) plus indexed columns. Append-only tables (Postgres triggers refuse updates and deletes): `data_items`, `outputs`, `checkpoint_decisions`, `audit_log`, `events`, `voice_usage`; `graphs` may only change `status`.
+Tables are in `models.py`; migrations in `backend/migrations/versions/`. Clinical records are stored whole as JSONB (`payload`, `graph`, `snapshot`) plus indexed columns. Postgres triggers prevent updates and deletes in `data_items`, `outputs`, `checkpoint_decisions`, `audit_log`, `events`, `voice_usage`, and `encounter_actions`. Only the `status` column can change in `graphs`.
 
 | Contract type | Table: main columns | Written by | Read by |
 |---|---|---|---|
+| `EncounterView` | `encounters` (patient, opening actor and time, retirement time, revision) | encounter creation and closure, workflow reconciliation | encounter history and workflow |
+| `EncounterActionView` | `encounter_actions` (actor, command scope, references to work and exact evidence or order, saved receipt) | staff workflow and managed checkpoint decisions | encounter workflow and command replay |
+| `WorkItemView` | `work_items` (encounter, owner, assignee, status, revision, compile attempt, checkpoint or order) | workflow and runtime reconciliation | worklist, encounter workflow, queue and checkpoint discovery |
 | `User` | `users`: user_id, username, display_name, role, password_hash, active | seed, admin CLI | `POST /auth/login`, `GET /me`, every auth check |
 | (none) service account | `service_accounts`: service_id, name, kind, scopes, key_hash, active | admin CLI | every request with an `mxs_` token |
 | `Patient`, `PatientCreate` | `patients`: patient_id, display_name, sex, age_years, encounter_id, synthetic, created_by; internal `external_speech_ok` (not in the contract) | `POST /patients`, seed; `external_speech_ok` only by the seed and `admin allow-external-speech` | `GET /patients/{patient_id}`, `GET /queue`, every patient lookup |

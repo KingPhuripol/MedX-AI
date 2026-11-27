@@ -29,9 +29,11 @@ data: {"type":"checkpoint_decided","patient_id":"p-demo-001","graph_id":"g-demo-
 | `graph_compiled` | The runtime saved a new live graph | `graph_id` | Compile job | `GET /patients/{patient_id}/graphs` or `GET /graphs/{graph_id}` |
 | `node_updated` | A node run changed status, for example running, cached, done or failed | `graph_id`, `node_id` | Postgres RunStore | `GET /graphs/{graph_id}` |
 | `checkpoint_waiting` | A Human Checkpoint is ready for its reviewer | `graph_id`, `node_id` | Postgres RunStore | `GET /checkpoints` or `GET /queue` |
+| `workflow_updated` | Managed encounter work or action history changed. Delivered with `GET /events?workflow=true` | Standard patient-level fields | Managed workflow | Worklist, patient encounters or open encounter workflow |
 
 Notes:
 - A live graph typically emits `item_added` → `graph_compiled` → `node_updated` → `checkpoint_waiting`. Independent node updates can interleave. Decisions emit `item_added` for the confirmation, then `checkpoint_decided`. The demo graph `g-demo-t1` is seeded without events.
+- For a managed review, the runtime saves the current work item in the `checkpoint_waiting` transaction. Reviews blocked by processing failure use `workflow_updated` so the worklist can expose a retry.
 - For model work, fetch the graph and read the node's provider and `node_runs[].gateway_call_ids`. There is no separate model-call event. An abstention is a node output.
 - Reading an active voice session mints a token but writes no event; only status changes do.
 - Experiment graphs (Regenerate / Ablation) write **no events**: no `graph_compiled`, `node_updated` or `checkpoint_waiting` for them, and no `item_added` or `checkpoint_decided` for a decision on their checkpoint. They are not live data, and the `Event` type has no field to mark them. Follow an experiment with `GET /graphs/{graph_id}`; the Regenerate and decision responses return its ids.

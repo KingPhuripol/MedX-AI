@@ -1,5 +1,14 @@
 # Changelog
 
+## Contract 1.7.0
+
+- Add managed encounter creation and history, encounter workflow and worklist reads, and typed
+  actions for no-medication completion, prescription holds, pharmacy review and stage retry.
+- Add encounter-bound Thai Cascade voice sessions and an opt-in workflow update notification
+  on the existing event stream.
+- Require an accepted department decision for managed handoff, publish actionable checkpoint work
+  with the event, and separate encounter-opening and work action command IDs.
+
 ## Contract 1.6.0
 
 - The Red-flag Node accepts ClinicalText. The Compiler gives it the encounter's chief complaint and

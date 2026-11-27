@@ -10,6 +10,7 @@ Who writes which event:
   decision creates) and `checkpoint_decided`;
 - the Case Graph Executor (S1-R65): `graph_compiled`, `node_updated` and `checkpoint_waiting`;
 - voice sessions (S1-R33): `voice_session_updated`.
+- managed encounters: `workflow_updated`.
 
 Call these last, just before `commit()`. Each call flushes the session, then takes a lock that is
 held until the transaction ends. That makes event ids become visible in id order: a stream that
@@ -30,6 +31,15 @@ CHANNEL = "medx_events"
 
 _ORDER_LOCK = 0x6D656478_6576
 """Key for pg_advisory_xact_lock that orders event inserts. Any constant works; this one spells "medxev"."""
+
+LEGACY_TYPES = (
+    EventType.ITEM_ADDED,
+    EventType.GRAPH_COMPILED,
+    EventType.NODE_UPDATED,
+    EventType.CHECKPOINT_WAITING,
+    EventType.CHECKPOINT_DECIDED,
+    EventType.VOICE_SESSION_UPDATED,
+)
 
 
 async def record(
@@ -105,6 +115,11 @@ async def voice_session_updated(session: AsyncSession, *, patient_id: str, sessi
     return await record(session, EventType.VOICE_SESSION_UPDATED, patient_id=patient_id, session_id=session_id)
 
 
+async def workflow_updated(session: AsyncSession, *, patient_id: str) -> models.EventRow:
+    """The staff client should refresh this patient's managed workflow."""
+    return await record(session, EventType.WORKFLOW_UPDATED, patient_id=patient_id)
+
+
 # ---------------------------------------------------------------- reading
 
 
@@ -126,10 +141,11 @@ async def newest_id(session: AsyncSession) -> int:
 
 
 async def after(
-    session: AsyncSession, after_id: int, *, patient_id: str | None = None, limit: int = 500
+    session: AsyncSession, after_id: int, *, patient_id: str | None = None, workflow: bool = False, limit: int = 500
 ) -> list[models.EventRow]:
     """Events with id > after_id, oldest first."""
-    q = select(models.EventRow).where(models.EventRow.id > after_id)
+    allowed = (*LEGACY_TYPES, EventType.WORKFLOW_UPDATED) if workflow else LEGACY_TYPES
+    q = select(models.EventRow).where(models.EventRow.id > after_id, models.EventRow.type.in_(allowed))
     if patient_id is not None:
         q = q.where(models.EventRow.patient_id == patient_id)
     return list((await session.scalars(q.order_by(models.EventRow.id).limit(limit))).all())

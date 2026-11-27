@@ -30,8 +30,9 @@ from medx_graph import CachedRun, CacheScope, Claim, LeaseLost, RunState
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from .. import events, models, store
+from .. import events, models, store, workflow_state
 from ..checkpoints import pharmacy_review_is_stale
+from .jobs import is_current_attempt
 
 REUSABLE = (NodeStatus.DONE, NodeStatus.CACHED)
 CACHE_CANDIDATES = 20
@@ -253,7 +254,19 @@ class PostgresRunStore:
                 await store.lock_patient(s, patient_id)
             self._copy(await self._lock_run(s, run), run)  # the checkpoint run before the graph row, like decide()
             await self._set_status(s, run.graph_id, GraphStatus.WAITING_CONFIRMATION)
-            await self._node_updated(s, run, waiting=not await pharmacy_review_is_stale(s, run.graph_id))
+            waiting = await is_current_attempt(s, run.graph_id) and not await pharmacy_review_is_stale(s, run.graph_id)
+            changed = False
+            if not experiment and waiting:
+                scope = await workflow_state.managed_graph_scope(s, run.graph_id)
+                if scope is not None:
+                    _, encounter_id = scope
+                    changed = await workflow_state.reconcile_encounter(s, encounter_id, emit=False)
+                    waiting = bool(await s.scalar(select(
+                        workflow_state.actionable_review(encounter_id, run.graph_id, run.node_id),
+                    )))
+            await self._node_updated(s, run, waiting=waiting)
+            if changed:
+                await events.workflow_updated(s, patient_id=patient_id)
             await self._still_live(s, claim)
 
     # ------------------------------------------------------------ giving up on a graph

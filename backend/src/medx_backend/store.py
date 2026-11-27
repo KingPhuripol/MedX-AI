@@ -40,6 +40,13 @@ async def lock_patient(session: AsyncSession, patient_id: str) -> None:
     )
 
 
+async def try_lock_patient(session: AsyncSession, patient_id: str) -> bool:
+    """Take the same write lock only if it is immediately available to periodic repair."""
+    return bool(await session.scalar(
+        text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": f"medx-patient:{patient_id}"}
+    ))
+
+
 async def next_item_seq(session: AsyncSession, patient_id: str) -> int:
     """The next per-patient item seq. Call with the patient's lock held (`lock_patient`)."""
     d = models.DataItem
