@@ -5,6 +5,7 @@ Each tick it:
 2. finds graphs that are `compiled` or `running` with no live lease (new graphs, Regenerate
    children, and graphs whose worker died: an expired lease is reclaimed) and runs each with
    `medx_graph.execute` as an asyncio task.
+3. reconciles managed work from committed runtime state in separate, patient-locked transactions.
 
 A tick runs when woken (the compile trigger after an item is saved, a Regenerate) and every
 `scan_s` seconds anyway, so neither a lost wake-up nor a crash loses work. Several processes may
@@ -80,6 +81,7 @@ class Runtime:
         self._wake = asyncio.Event()
         self._loop: asyncio.Task | None = None
         self._tick_lock = asyncio.Lock()
+        self._workflow_cursor = ""
         self._on_stop = on_stop
         self.stop_timeout_s = stop_timeout_s
 
@@ -133,6 +135,8 @@ class Runtime:
 
     async def tick(self) -> list[str]:
         """Compile ready jobs, then start every runnable graph not already running here. Returns started ids."""
+        from ..workflow_state import reconcile_workflows
+
         async with self._tick_lock:
             self._wake.clear()
             while (done := await compile_next(self.sessionmaker, self.profile)) is not None:
@@ -142,6 +146,7 @@ class Runtime:
             for graph_id in await self.runnable():
                 if self.launch(graph_id):
                     started.append(graph_id)
+            self._workflow_cursor = await reconcile_workflows(self.sessionmaker, after_id=self._workflow_cursor)
             return started
 
     async def runnable(self) -> list[str]:
@@ -178,9 +183,11 @@ class Runtime:
             except Exception as e:  # the scan retries after a backoff, then gives up
                 log.exception("running a graph failed")
                 await self._failed(graph_id, e)
+                self.wake()
                 return None
         if status is not None:
             log.info("graph run finished with status %s", status)
+            self.wake()
         return status
 
     async def _failed(self, graph_id: str, error: Exception) -> None:
@@ -206,11 +213,14 @@ class Runtime:
 
     async def drain(self, *, rounds: int = 20) -> None:
         """Tick and wait for the started runs, until nothing new starts (tests and scripts)."""
+        from ..workflow_state import reconcile_workflows
+
         for _ in range(rounds):
             await self.tick()
             if not self.tasks:
                 return
             await asyncio.gather(*list(self.tasks.values()), return_exceptions=True)
+        self._workflow_cursor = await reconcile_workflows(self.sessionmaker, after_id=self._workflow_cursor)
 
 
 def build_runtime(settings, sessionmaker: async_sessionmaker[AsyncSession], s3, *,

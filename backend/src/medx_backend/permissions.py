@@ -46,6 +46,10 @@ class Action(StrEnum):
     READ_PATIENT = "read_patient"
     """Patients, timelines, graphs, Snapshots, checkpoints, confirmations and the queue."""
     CREATE_PATIENT = "create_patient"
+    COMPLETE_ENCOUNTER = "complete_encounter"
+    HOLD_PRESCRIPTION = "hold_prescription"
+    RECORD_PHARMACY_REVIEW = "record_pharmacy_review"
+    RETRY_WORK_ITEM = "retry_work_item"
     ADD_STAFF_ENTRY = "add_item:staff_entry"
     IMPORT_ITEM = "add_item:import"
     """Dataset and synthetic items, which keep their own available_at."""
@@ -86,6 +90,10 @@ CLINICAL = frozenset({StaffRole.NURSE, StaffRole.DOCTOR, StaffRole.PHARMACIST})
 RULES: dict[Action, Rule] = {
     Action.READ_PATIENT: Rule(ALL_STAFF),
     Action.CREATE_PATIENT: Rule(frozenset({StaffRole.NURSE, StaffRole.DOCTOR, StaffRole.ADMIN})),
+    Action.COMPLETE_ENCOUNTER: Rule(frozenset({StaffRole.DOCTOR})),
+    Action.HOLD_PRESCRIPTION: Rule(frozenset({StaffRole.PHARMACIST})),
+    Action.RECORD_PHARMACY_REVIEW: Rule(frozenset({StaffRole.PHARMACIST})),
+    Action.RETRY_WORK_ITEM: Rule(ALL_STAFF),
     Action.ADD_STAFF_ENTRY: Rule(ALL_STAFF),
     Action.IMPORT_ITEM: Rule(frozenset({StaffRole.ADMIN})),
     Action.ADD_VOICE_ITEM: Rule(frozenset(), Scope.ITEMS_VOICE),

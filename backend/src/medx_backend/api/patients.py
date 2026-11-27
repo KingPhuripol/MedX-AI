@@ -27,11 +27,12 @@ from medx_contracts.api import CheckpointStatus, ItemCreated, Patient, PatientCr
 from medx_contracts.common import DataPolicy, Timestamp, stable_hash
 from medx_contracts.graph import GraphStatus
 from medx_contracts.outputs import AlertSeverity
-from sqlalchemy import func, select
+from medx_contracts.workflow import WorkStatus
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import checkpoints, events, models, permissions, storage, store
+from .. import checkpoints, events, models, permissions, storage, store, workflow
 from ..compile_trigger import fire
 from ..db import get_session
 from ..deps import current_principal, require
@@ -220,14 +221,22 @@ async def add_item(
         # One path only, so a saved intake can't be left on a failed session (api/voice.py).
         raise ApiError(422, "voice_agent items are saved with POST /internal/voice/sessions/{id}/finalize",
                        "use_voice_finalize")
-    patient = await store.get_patient(session, patient_id)
     request_hash = stable_hash(body)
 
     # Serialize replacement checks and re-posts with other writes to this patient.
     await store.lock_patient(session, patient_id)
+    patient = await store.get_patient(session, patient_id)
     existing = await session.get(models.DataItem, body.item_id)
     if existing is not None:
         return await _repost(session, existing, request_hash)
+
+    target = await session.get(models.Encounter, body.encounter_id) if body.encounter_id else None
+    if target is not None and target.patient_id != patient_id:
+        raise ApiError(422, "This encounter belongs to a different patient.", "wrong_encounter")
+    if body.source.kind == SourceKind.STAFF_ENTRY and target is None:
+        e = models.Encounter
+        if await session.scalar(select(e.encounter_id).where(e.patient_id == patient_id).limit(1)):
+            raise ApiError(409, "Name a managed encounter for this patient.", "encounter_required")
 
     # The patient's write lock before the time stamp, so seq order, available_at order and commit order agree.
     now = store.now()
@@ -256,6 +265,11 @@ async def add_item(
         item = store.ITEM.validate_python(store.ITEM.dump_python(body, mode="json") | update)
     if isinstance(item, MedicationList) and item.supersedes_item_id is not None:
         await _check_supersession(session, item)
+    hold = None
+    if target is not None and isinstance(item, MedicationList) and item.list_kind == MedicationListKind.NEW_ORDER:
+        if item.source.kind != SourceKind.STAFF_ENTRY:
+            raise ApiError(422, "A managed prescription must be entered by a doctor.", "managed_order_requires_staff")
+        hold = await workflow.check_order(session, target, actor, item)
     await _check_file(session, item)
 
     service = actor if isinstance(actor, models.ServiceAccount) else None
@@ -270,9 +284,23 @@ async def add_item(
     )
     try:
         await session.flush()  # the item first: a duplicate id fails here, and the job points to it
-        refresh = await jobs.pharmacy_refresh_stage(session, item)
-        job = jobs.enqueue(session, item, seq=row.seq, created_at=now, refresh=refresh)
+        if hold is not None:
+            await workflow.record_action(
+                session, target, actor.user_id, "order_revised", order_item_id=hold.order_item_id,
+                replacement_item_id=item.item_id, related_action_id=hold.action_id,
+            )
+        scheduled = await jobs.enqueue_for_item(session, item, seq=row.seq, created_at=now)
+        job = scheduled[0] if scheduled else None
+        managed = {job.managed_encounter_id for job in scheduled if job.managed_encounter_id}
+        if target is not None:
+            managed.add(target.encounter_id)
+        for encounter_id in sorted(managed):
+            changed = await workflow.reconcile_encounter(session, encounter_id, emit=False)
+            if not changed and target is not None and encounter_id == target.encounter_id:
+                target.revision += 1
         await events.item_added(session, item)
+        if managed:
+            await events.workflow_updated(session, patient_id=patient_id)
         await session.commit()
     except IntegrityError as e:
         await session.rollback()
@@ -453,6 +481,14 @@ async def queue(
     """
     role = role or StaffRole(user.role)
     patients = (await session.scalars(select(models.Patient).order_by(models.Patient.created_at))).all()
+    e, w = models.Encounter, models.WorkItem
+    managed = {row.encounter_id: row for row in await session.scalars(select(e))}
+    managed_work = defaultdict(list)
+    work_query = select(w).where(w.status.in_([WorkStatus.OPEN, WorkStatus.BLOCKED]))
+    if role != StaffRole.ADMIN:
+        work_query = work_query.where(w.owner_role == role, or_(w.assignee_id.is_(None), w.assignee_id == user.user_id))
+    for work in await session.scalars(work_query.order_by(w.created_at, w.work_item_id)):
+        managed_work[work.encounter_id].append(work)
 
     waiting: dict[tuple[str, str | None], list] = defaultdict(list)
     for v in await checkpoints.views(session, status=CheckpointStatus.WAITING):
@@ -491,7 +527,9 @@ async def queue(
         select(g.patient_id, g.encounter_id, out.payload)
         .join(run, run.graph_id == g.graph_id)
         .join(out, run.output_ids.contains(func.jsonb_build_array(out.output_id)))
-        .where(~g.experiment, g.status.in_([GraphStatus.COMPILED.value, GraphStatus.RUNNING.value]),
+        .where(~g.experiment,
+               or_(g.status.in_([GraphStatus.COMPILED.value, GraphStatus.RUNNING.value]),
+                   g.encounter_id.in_(list(managed))),
                out.output_type == TypeName.ALERTS.value, out.origin == "node")
     ):
         early_critical[(pid, encounter_id)].update(
@@ -510,6 +548,23 @@ async def queue(
     for p in patients:
         visit = (p.patient_id, p.encounter_id)
         pending = waiting.get(visit, [])
+        if p.encounter_id in managed:
+            work = managed_work[p.encounter_id]
+            if not work and role != StaffRole.ADMIN:
+                continue
+            first = next((task for task in work if task.status == WorkStatus.OPEN), None)
+            first = first or (work[0] if work else None)
+            entries.append(QueueEntry(
+                patient=patient_out(p),
+                stage=STAGE_OF_ROLE[StaffRole(first.owner_role)] if first else Stage.DONE,
+                waiting_for=StaffRole(first.owner_role) if first else None,
+                latest_graph_id=first.graph_id if first else None,
+                pending_checkpoints=sum(task.checkpoint_node_id is not None and task.compile_job_id is not None
+                                        and task.status == WorkStatus.OPEN for task in work),
+                critical_alerts=len(early_critical.get(visit, set())),
+                updated_at=max((task.updated_at for task in work), default=last_item.get(visit, p.created_at)),
+            ))
+            continue
         if role != StaffRole.ADMIN and pending:
             pending = [cp for cp in pending if cp.reviewer_role == role]
             if not pending:

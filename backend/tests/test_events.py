@@ -299,7 +299,9 @@ def test_events_endpoint(client, monkeypatch):
     assert r.headers["content-type"].startswith("text/event-stream")
     assert r.headers["cache-control"] == "no-cache"
     until = seen.pop("until")
-    assert seen == {"patient_id": PATIENT, "last_event_id": 7, "user_id": "nurse-demo"}
+    assert seen == {"patient_id": PATIENT, "last_event_id": 7, "user_id": "nurse-demo", "workflow": False}
+    assert client.get("/events", params={"workflow": "true"}, headers=nurse).status_code == 200
+    assert seen["workflow"] is True
     assert timedelta(minutes=1) < until - datetime.now(UTC) <= timedelta(minutes=client.app.state.settings.jwt_ttl_minutes + 1)
 
 

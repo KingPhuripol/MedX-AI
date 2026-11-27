@@ -3,7 +3,7 @@
   "info": {
     "title": "MedX Backend API",
     "description": "Draft contract (Sem1 R53) between the Clinical Dashboard, Voice Agent and Backend. All times are ISO 8601 with timezone. Data items use the shared types from medx_contracts.",
-    "version": "1.6.0"
+    "version": "1.7.0"
   },
   "paths": {
     "/auth/login": {
@@ -498,6 +498,460 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Patient"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/patients/{patient_id}/encounters": {
+      "post": {
+        "tags": [
+          "encounters"
+        ],
+        "summary": "Create Encounter",
+        "operationId": "create_encounter_patients__patient_id__encounters_post",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EncounterCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EncounterView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "encounters"
+        ],
+        "summary": "List Encounters",
+        "operationId": "list_encounters_patients__patient_id__encounters_get",
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EncounterView"
+                  },
+                  "title": "Response List Encounters Patients  Patient Id  Encounters Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/encounters/{encounter_id}/workflow": {
+      "get": {
+        "tags": [
+          "encounters"
+        ],
+        "summary": "Get Workflow",
+        "operationId": "get_workflow_encounters__encounter_id__workflow_get",
+        "parameters": [
+          {
+            "name": "encounter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Encounter Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EncounterWorkflow"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/encounters/{encounter_id}/actions": {
+      "post": {
+        "tags": [
+          "encounters"
+        ],
+        "summary": "Apply Workflow Action",
+        "operationId": "apply_workflow_action_encounters__encounter_id__actions_post",
+        "parameters": [
+          {
+            "name": "encounter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Encounter Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CompleteNoMedication"
+                  },
+                  {
+                    "$ref": "#/components/schemas/HoldPrescription"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RecordPharmacyReview"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RetryStage"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "kind",
+                  "mapping": {
+                    "complete_no_medication": "#/components/schemas/CompleteNoMedication",
+                    "hold_prescription": "#/components/schemas/HoldPrescription",
+                    "record_pharmacy_review": "#/components/schemas/RecordPharmacyReview",
+                    "retry_stage": "#/components/schemas/RetryStage"
+                  }
+                },
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EncounterActionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
+    "/work-items": {
+      "get": {
+        "tags": [
+          "encounters"
+        ],
+        "summary": "List Work Items",
+        "operationId": "list_work_items_work_items_get",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StaffRole"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to the caller's role.",
+              "title": "Role"
+            },
+            "description": "Defaults to the caller's role."
+          },
+          {
+            "name": "encounter_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Encounter Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkItemView"
+                  },
+                  "title": "Response List Work Items Work Items Get"
                 }
               }
             }
@@ -1738,6 +2192,98 @@
         }
       }
     },
+    "/encounters/{encounter_id}/voice/sessions": {
+      "post": {
+        "tags": [
+          "voice"
+        ],
+        "summary": "Encounter Voice Session",
+        "operationId": "encounter_voice_session_encounters__encounter_id__voice_sessions_post",
+        "parameters": [
+          {
+            "name": "encounter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Encounter Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EncounterVoiceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        }
+      }
+    },
     "/voice/sessions/{session_id}": {
       "get": {
         "tags": [
@@ -1834,6 +2380,18 @@
               ],
               "title": "Patient Id"
             }
+          },
+          {
+            "name": "workflow",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Include workflow_updated notifications.",
+              "default": false,
+              "title": "Workflow"
+            },
+            "description": "Include workflow_updated notifications."
           },
           {
             "name": "Last-Event-ID",
@@ -2931,6 +3489,53 @@
         ],
         "title": "CodeSystem"
       },
+      "CompleteNoMedication": {
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Command Id"
+          },
+          "work_item_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Work Item Id"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "complete_no_medication",
+            "title": "Kind"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "command_id",
+          "work_item_id",
+          "expected_revision",
+          "kind"
+        ],
+        "title": "CompleteNoMedication"
+      },
       "ConfirmedResult": {
         "properties": {
           "item_id": {
@@ -3296,6 +3901,313 @@
           "type"
         ],
         "title": "Edge"
+      },
+      "EncounterActionView": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "title": "Action Id"
+          },
+          "encounter_id": {
+            "type": "string",
+            "title": "Encounter Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "actor_id": {
+            "type": "string",
+            "title": "Actor Id"
+          },
+          "command_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "work_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Item Id"
+          },
+          "graph_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Id"
+          },
+          "checkpoint_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkpoint Node Id"
+          },
+          "order_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Item Id"
+          },
+          "replacement_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replacement Item Id"
+          },
+          "related_action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Related Action Id"
+          },
+          "confirmation_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Item Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reviewed_order_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reviewed Order Ids"
+          },
+          "snapshot_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Hash"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_id",
+          "encounter_id",
+          "kind",
+          "actor_id",
+          "created_at"
+        ],
+        "title": "EncounterActionView"
+      },
+      "EncounterCreate": {
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Command Id"
+          },
+          "expected_current_encounter_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Current Encounter Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "command_id"
+        ],
+        "title": "EncounterCreate"
+      },
+      "EncounterView": {
+        "properties": {
+          "encounter_id": {
+            "type": "string",
+            "title": "Encounter Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "title": "Patient Id"
+          },
+          "opened_by": {
+            "type": "string",
+            "title": "Opened By"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "retired_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retired At"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "encounter_id",
+          "patient_id",
+          "opened_by",
+          "opened_at",
+          "revision"
+        ],
+        "title": "EncounterView"
+      },
+      "EncounterVoiceRequest": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "cascade",
+            "title": "Mode",
+            "default": "cascade"
+          },
+          "language": {
+            "type": "string",
+            "const": "th",
+            "title": "Language",
+            "default": "th"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EncounterVoiceRequest"
+      },
+      "EncounterWorkflow": {
+        "properties": {
+          "encounter": {
+            "$ref": "#/components/schemas/EncounterView"
+          },
+          "work_items": {
+            "items": {
+              "$ref": "#/components/schemas/WorkItemView"
+            },
+            "type": "array",
+            "title": "Work Items"
+          },
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/EncounterActionView"
+            },
+            "type": "array",
+            "title": "Actions"
+          },
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/Alerts"
+            },
+            "type": "array",
+            "title": "Alerts"
+          },
+          "active_order_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Active Order Ids"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowReviewView"
+            },
+            "type": "array",
+            "title": "Reviews"
+          },
+          "available_commands": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowCommandOption"
+            },
+            "type": "array",
+            "title": "Available Commands"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "encounter",
+          "work_items",
+          "actions"
+        ],
+        "title": "EncounterWorkflow"
       },
       "FestClassificationSupport": {
         "properties": {
@@ -4071,6 +4983,55 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HoldPrescription": {
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Command Id"
+          },
+          "work_item_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Work Item Id"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "hold_prescription",
+            "title": "Kind"
+          },
+          "order_item_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Order Item Id"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "command_id",
+          "work_item_id",
+          "expected_revision",
+          "kind",
+          "order_item_id",
+          "reason"
+        ],
+        "title": "HoldPrescription"
       },
       "HomeMedicationDecision": {
         "properties": {
@@ -5595,6 +6556,45 @@
         ],
         "title": "ReasoningTask"
       },
+      "RecordPharmacyReview": {
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Command Id"
+          },
+          "work_item_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Work Item Id"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "record_pharmacy_review",
+            "title": "Kind"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/DecisionRequest"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "command_id",
+          "work_item_id",
+          "expected_revision",
+          "kind",
+          "decision"
+        ],
+        "title": "RecordPharmacyReview"
+      },
       "RegenerateRequest": {
         "properties": {
           "provider_overrides": {
@@ -5618,6 +6618,41 @@
         "type": "object",
         "title": "RegenerateRequest",
         "description": "Build a new graph version from an existing one.\n\nTargets are node_ids of the parent graph, so one of two CXR readers can be swapped alone.\nThe Backend rejects ids that don't exist and removals that aren't Reader nodes\n(mandatory nodes can never be removed), then runs check_graph on the result."
+      },
+      "RetryStage": {
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Command Id"
+          },
+          "work_item_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Work Item Id"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "retry_stage",
+            "title": "Kind"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "command_id",
+          "work_item_id",
+          "expected_revision",
+          "kind"
+        ],
+        "title": "RetryStage"
       },
       "ReviewRequest": {
         "properties": {
@@ -6567,6 +7602,272 @@
         ],
         "title": "VoiceSessionStatus"
       },
+      "WorkItemView": {
+        "properties": {
+          "work_item_id": {
+            "type": "string",
+            "title": "Work Item Id"
+          },
+          "encounter_id": {
+            "type": "string",
+            "title": "Encounter Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WorkKind"
+          },
+          "owner_role": {
+            "$ref": "#/components/schemas/StaffRole"
+          },
+          "assignee_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkStatus"
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "compile_job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compile Job Id"
+          },
+          "graph_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Id"
+          },
+          "checkpoint_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkpoint Node Id"
+          },
+          "order_item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Item Id"
+          },
+          "trigger_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Seq"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "work_item_id",
+          "encounter_id",
+          "kind",
+          "owner_role",
+          "status",
+          "revision",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "WorkItemView"
+      },
+      "WorkKind": {
+        "type": "string",
+        "enum": [
+          "intake",
+          "t1_review",
+          "doctor_consult",
+          "t2_review",
+          "pharmacy_review",
+          "order_revision"
+        ],
+        "title": "WorkKind"
+      },
+      "WorkStatus": {
+        "type": "string",
+        "enum": [
+          "open",
+          "blocked",
+          "completed",
+          "superseded"
+        ],
+        "title": "WorkStatus"
+      },
+      "WorkflowCommandOption": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "work_item_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Work Item Id"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Revision"
+          },
+          "order_item_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Order Item Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "work_item_id",
+          "expected_revision"
+        ],
+        "title": "WorkflowCommandOption"
+      },
+      "WorkflowReviewView": {
+        "properties": {
+          "stage": {
+            "type": "string",
+            "enum": [
+              "t1",
+              "t2",
+              "t3"
+            ],
+            "title": "Stage"
+          },
+          "job_id": {
+            "type": "integer",
+            "title": "Job Id"
+          },
+          "graph_id": {
+            "type": "string",
+            "title": "Graph Id"
+          },
+          "checkpoint_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkpoint Node Id"
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code"
+          },
+          "stale_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Reason"
+          },
+          "last_usable_graph_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Usable Graph Id"
+          },
+          "last_usable_checkpoint_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Usable Checkpoint Node Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "stage",
+          "job_id",
+          "graph_id"
+        ],
+        "title": "WorkflowReviewView"
+      },
       "EventType": {
         "enum": [
           "item_added",
@@ -6574,7 +7875,8 @@
           "node_updated",
           "checkpoint_waiting",
           "checkpoint_decided",
-          "voice_session_updated"
+          "voice_session_updated",
+          "workflow_updated"
         ],
         "title": "EventType",
         "type": "string"

@@ -31,6 +31,7 @@ from medx_contracts import (
 )
 from medx_contracts.api import Checkpoint, CheckpointStatus, DecisionRequest
 from medx_contracts.common import most_restrictive, stable_hash
+from medx_contracts.workflow import WorkStatus
 from sqlalchemy import exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -162,6 +163,16 @@ async def views(
             (models.NodeRunRow.status == NodeStatus.WAITING_CONFIRMATION) | models.CheckpointDecision.node_id.is_not(None)
         )
     q = q.where(models.CheckpointDecision.node_id.is_not(None) | ~_stale_pharmacy_review())
+    # In managed visits only the current actionable work can be signed. Keep the old
+    # graphs and decided checkpoints readable, including experiment results by ID.
+    encounter, item, graph, run = models.Encounter, models.WorkItem, models.Graph, models.NodeRunRow
+    managed = exists().where(encounter.encounter_id == graph.encounter_id, encounter.patient_id == graph.patient_id)
+    current = exists().where(
+        item.encounter_id == graph.encounter_id, item.graph_id == graph.graph_id, item.checkpoint_node_id == run.node_id,
+        or_(item.status == WorkStatus.OPEN,
+            (item.status == WorkStatus.BLOCKED) & (item.blocked_reason == "active_hold")),
+    )
+    q = q.where(or_(models.CheckpointDecision.node_id.is_not(None), graph.experiment, ~managed, current))
     rows = (await session.execute(q.order_by(models.Graph.created_at, models.NodeRunRow.node_id))).all()
     if not rows:
         return []
@@ -232,8 +243,12 @@ def _final_output(original: Any, review, now: datetime, existing_ids: set[str]) 
     return store.OUTPUT.validate_python(payload)
 
 
-async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: models.User) -> ConfirmedResult:
-    """Save one reviewer's decision on one checkpoint. Commits; raises ApiError on any problem."""
+async def save_decision(
+    session: AsyncSession, cid: str, body: DecisionRequest, user: models.User, *, managed_pharmacy: bool = False,
+) -> ConfirmedResult:
+    """Write a decision so the caller can commit it with its workflow outcome."""
+    from . import workflow
+
     graph_id, node_id = split_id(cid)
 
     graph_row = await session.get(models.Graph, graph_id)
@@ -242,6 +257,7 @@ async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: m
     # The patient's write lock first (a graph's patient never changes), then the checkpoint's run row so
     # two reviewers can't both pass the checks below. The ConfirmedResult is stamped after both.
     await store.lock_patient(session, graph_row.patient_id)
+    await session.refresh(graph_row)
     run = await session.scalar(
         select(models.NodeRunRow)
         .where(models.NodeRunRow.graph_id == graph_id, models.NodeRunRow.node_id == node_id)
@@ -261,6 +277,15 @@ async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: m
         raise ApiError(409, f"checkpoint is not waiting for a decision (node is {run.status})", "not_waiting")
     if await pharmacy_review_is_stale(session, graph_id):
         raise ApiError(409, "Use the newer pharmacy report for this encounter.", "stale_pharmacy_review")
+
+    if not graph_row.experiment:
+        encounter = await workflow.encounter_for_patient(session, graph.patient_id, graph.encounter_id)
+        if encounter is not None:
+            if node.reviewer_role == StaffRole.PHARMACIST:
+                if not managed_pharmacy:
+                    raise ApiError(409, "Record pharmacy review through the encounter action.", "use_encounter_action")
+            else:
+                await workflow.verify_stage_review(session, encounter, graph_id, node_id, node.reviewer_role)
 
     all_runs = (await session.scalars(select(models.NodeRunRow).where(models.NodeRunRow.graph_id == graph_id))).all()
     shown = {o.output_id: o for o in shown_outputs(graph, node_id, await store.graph_outputs(session, list(all_runs)))}
@@ -310,38 +335,76 @@ async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: m
         comment=body.comment,
     )
 
+    await store.add_item_row(
+        session, confirmation, request_hash=stable_hash(confirmation), author_id=user.user_id, created_at=now
+    )
+    for out in edits:
+        session.add(store.output_row(out, origin="staff_edit", created_at=now))
+    # Flush the item before the decision row that points to it. Another patient
+    # may have used the same global edited output ID after the check above.
     try:
-        await store.add_item_row(
-            session, confirmation, request_hash=stable_hash(confirmation), author_id=user.user_id, created_at=now
-        )
-        for out in edits:
-            session.add(store.output_row(out, origin="staff_edit", created_at=now))
-        # Flush the item before the decision row that points to it.
         await session.flush()
-        session.add(
-            models.CheckpointDecision(
-                graph_id=graph_id, node_id=node_id, confirmation_item_id=confirmation.item_id, actor_id=user.user_id,
-                decided_at=now,
-            )
+    except IntegrityError as error:
+        constraint = getattr(error.orig.__cause__, "constraint_name", None)
+        if constraint in {"pk_outputs", "outputs_pkey"}:
+            raise ApiError(409, "an edited output_id is already used; give the edit a new id", "id_conflict") from error
+        raise
+    session.add(
+        models.CheckpointDecision(
+            graph_id=graph_id, node_id=node_id, confirmation_item_id=confirmation.item_id, actor_id=user.user_id,
+            decided_at=now,
         )
-        run.status = NodeStatus.DONE
-        run.finished_at = now
-        if all(r.status in FINISHED for r in all_runs):
-            graph_row.status = "completed"
-        store.audit(
-            session,
-            actor_id=user.user_id,
-            action="checkpoint_decided",
-            patient_id=graph.patient_id,
-            target_id=cid,
-            confirmation_item_id=confirmation.item_id,
-            decisions={r.output_id: str(r.decision) for r in reviews},
+    )
+    run.status = NodeStatus.DONE
+    run.finished_at = now
+    if all(r.status in FINISHED for r in all_runs):
+        graph_row.status = "completed"
+    store.audit(
+        session,
+        actor_id=user.user_id,
+        action="checkpoint_decided",
+        patient_id=graph.patient_id,
+        target_id=cid,
+        confirmation_item_id=confirmation.item_id,
+        decisions={r.output_id: str(r.decision) for r in reviews},
+    )
+    await session.flush()
+    return confirmation
+
+
+async def decision_events(session: AsyncSession, confirmation: ConfirmedResult) -> None:
+    graph = await session.get(models.Graph, confirmation.graph_id)
+    if not graph.experiment:
+        await events.item_added(session, confirmation)
+        await events.checkpoint_decided(
+            session, patient_id=graph.patient_id, graph_id=graph.graph_id, node_id=confirmation.checkpoint_node_id,
+            item_id=confirmation.item_id,
         )
-        if not graph_row.experiment:  # an experiment's review is not live data: no events (docs/api/events.md)
-            await events.item_added(session, confirmation)
-            await events.checkpoint_decided(
-                session, patient_id=graph.patient_id, graph_id=graph_id, node_id=node_id, item_id=confirmation.item_id
+
+
+async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: models.User) -> ConfirmedResult:
+    """Save a review and its managed handoff, if any, in one transaction."""
+    from . import workflow
+
+    graph_id, node_id = split_id(cid)
+    try:
+        confirmation = await save_decision(session, cid, body, user)
+        graph_row = await session.get(models.Graph, graph_id)
+        encounter = None
+        if not graph_row.experiment:
+            encounter = await workflow.encounter_for_patient(
+                session, confirmation.patient_id, confirmation.encounter_id,
             )
+        if encounter is not None:
+            if confirmation.actor_role == StaffRole.NURSE:
+                await workflow.record_action(
+                    session, encounter, user.user_id, "nurse_handoff", graph_id=graph_id,
+                    checkpoint_node_id=node_id, confirmation_item_id=confirmation.item_id,
+                )
+            await workflow.reconcile_encounter(session, encounter.encounter_id, emit=False)
+        await decision_events(session, confirmation)
+        if encounter is not None:
+            await events.workflow_updated(session, patient_id=confirmation.patient_id)
         await session.commit()
     except IntegrityError as e:
         # The run row is locked, so this is almost always an edit id another decision just used.

@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from medx_contracts.api import Event
 
 from . import __version__, db, errors, live, logs, storage, voice_tokens
-from .api import audit, auth, checkpoints, events, graphs, health, medications, patients, voice
+from .api import audit, auth, checkpoints, events, graphs, health, medications, patients, voice, workflow
 from .compile_trigger import no_compile
 from .config import Settings, get_settings
 from .middleware import REQUEST_ID_HEADER, RequestContext, SecurityHeaders
@@ -93,7 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(SecurityHeaders, hsts=not settings.dev)
     errors.install(app)
-    for module in (health, auth, patients, graphs, checkpoints, events, voice, audit, medications):
+    for module in (health, auth, patients, graphs, checkpoints, events, voice, audit, medications, workflow):
         app.include_router(module.router)
     _add_event_schema(app)
     return app

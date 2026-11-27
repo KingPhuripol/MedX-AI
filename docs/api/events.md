@@ -29,6 +29,7 @@ data: {"type":"checkpoint_decided","patient_id":"p-demo-001","graph_id":"g-demo-
 | `graph_compiled` | The runtime saved a new live graph | `graph_id` | Compile job | `GET /patients/{patient_id}/graphs` or `GET /graphs/{graph_id}` |
 | `node_updated` | A node run changed status, for example running, cached, done or failed | `graph_id`, `node_id` | Postgres RunStore | `GET /graphs/{graph_id}` |
 | `checkpoint_waiting` | A Human Checkpoint is ready for its reviewer | `graph_id`, `node_id` | Postgres RunStore | `GET /checkpoints` or `GET /queue` |
+| `workflow_updated` | Managed encounter work or action history changed. Delivered with `GET /events?workflow=true` | Standard patient-level fields | Managed workflow | Worklist, patient encounters or open encounter workflow |
 
 Notes:
 - A live graph typically emits `item_added` → `graph_compiled` → `node_updated` → `checkpoint_waiting`. Independent node updates can interleave. Decisions emit `item_added` for the confirmation, then `checkpoint_decided`. The demo graph `g-demo-t1` is seeded without events.

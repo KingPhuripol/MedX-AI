@@ -74,6 +74,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from medx_contracts import DataPolicy, NewDataItem, SourceKind, TypeName
 from medx_contracts.api import VoiceMode, VoiceSession, VoiceSessionRequest, VoiceSessionStatus
 from medx_contracts.common import stable_hash
+from medx_contracts.workflow import EncounterVoiceRequest
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 from sqlalchemy import distinct, func, select
 from sqlalchemy.exc import IntegrityError
@@ -89,6 +90,7 @@ from ..errors import ApiError, not_found, responses
 from ..permissions import Action
 from ..runtime import jobs
 from ..voice_tokens import LiveKitMinter, TokenMinter
+from ..workflow_state import reconcile_encounter
 
 router = APIRouter()
 
@@ -329,9 +331,22 @@ async def _active(session: AsyncSession, patient_id: str) -> models.VoiceSession
     return await session.scalar(q)
 
 
-def _already_active(patient_id: str, session_id: str) -> ApiError:
+def _already_active(patient_id: str, session_id: str, status: str = Status.ACTIVE) -> ApiError:
     return ApiError(
-        409, f"patient {patient_id!r} already has an active voice session {session_id!r}", "active_session_exists"
+        409, f"patient {patient_id!r} already has an {status} voice session {session_id!r}",
+        "active_session_exists",
+    )
+
+
+async def _managed_open_session(session: AsyncSession, patient_id: str) -> models.VoiceSessionRow | None:
+    row = models.VoiceSessionRow
+    return await session.scalar(
+        select(row)
+        .where(row.patient_id == patient_id, row.status.in_(lifecycle.OPEN))
+        .order_by(row.created_at, row.session_id)
+        .limit(1)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
 
@@ -354,22 +369,79 @@ async def create_voice_session(
     If the patient already has an active session this is 409 `active_session_exists`, and the detail
     names that session, so a reloaded dashboard can pick it up. A local_only session with a LiveKit off
     MEDX_VOICE_LOCAL_ONLY_ALLOWLIST is 409 `livekit_not_allowlisted`."""
-    now = clock()
     if len(body.language) > MAX_LANGUAGE:
         raise ApiError(422, f"language: at most {MAX_LANGUAGE} characters", "validation_error")
-    patient = await store.get_patient(session, body.patient_id)
-    current = await _active(session, body.patient_id)
-    if current is not None:
-        await lifecycle.close_if_due(session, current, now)  # refreshes `current`, even if another request did it
-        if current.status == Status.ACTIVE:
-            raise _already_active(body.patient_id, current.session_id)
+    return await _create(session, request, user, clock, body.patient_id, body)
+
+
+@router.post(
+    "/encounters/{encounter_id}/voice/sessions", response_model=VoiceSession, status_code=201, tags=["voice"],
+    responses=responses(401, 403, 404, 409, 422),
+)
+async def create_encounter_voice_session(
+    encounter_id: str,
+    body: EncounterVoiceRequest,
+    request: Request,
+    user: models.User = Depends(_voice),
+    session: AsyncSession = Depends(get_session),
+    clock: Clock = Depends(clock),
+):
+    """Start Thai cascade intake for the specified managed encounter."""
+    patient_id = await session.scalar(
+        select(models.Encounter.patient_id).where(models.Encounter.encounter_id == encounter_id)
+    )
+    if patient_id is None:
+        raise not_found("encounter", encounter_id)
+    return await _create(session, request, user, clock, patient_id, body, encounter_id=encounter_id)
+
+
+async def _create(
+    session: AsyncSession,
+    request: Request,
+    user: models.User,
+    clock: Clock,
+    patient_id: str,
+    body: VoiceSessionRequest | EncounterVoiceRequest,
+    *,
+    encounter_id: str | None = None,
+) -> VoiceSession:
+    while True:
+        # Expiring an old session appends an event, so commit that outcome before creating a replacement.
+        # A new transaction must take the patient lock and validate the encounter again.
+        await store.lock_patient(session, patient_id)
+        patient = await session.get(models.Patient, patient_id, populate_existing=True)
+        if patient is None:
+            raise not_found("patient", patient_id)
+        encounter = models.Encounter
+        visits = select(encounter).where(encounter.patient_id == patient_id)
+        if encounter_id is not None:
+            active_encounter = await session.scalar(
+                visits.where(encounter.encounter_id == encounter_id, encounter.retired_at.is_(None))
+            )
+            if active_encounter is None or patient.encounter_id != encounter_id:
+                raise ApiError(409, "the encounter is no longer current for intake", "stale_encounter")
+            current = await _managed_open_session(session, patient_id)
+        else:
+            if await session.scalar(visits.with_only_columns(encounter.encounter_id).limit(1)) is not None:
+                raise ApiError(409, "start voice intake through the encounter voice endpoint", "encounter_route_required")
+            current = await _active(session, patient_id)
+        now = clock()
+        if current is None:
+            break
+        if await lifecycle.close_if_due(session, current, now):
+            await session.commit()
+            _wake_voice_loop(request)
+            continue
+        if current.status == Status.ACTIVE or (encounter_id is not None and current.status == Status.EXTRACTING):
+            raise _already_active(patient_id, current.session_id, current.status)
+        break
 
     settings = request.app.state.settings
     policy = session_policy(patient, settings)
     _check_egress(policy, _minter(request))  # before anything is written: no session, no dispatch
     session_id = f"vs-{uuid4().hex[:12]}"
     row = models.VoiceSessionRow(
-        session_id=session_id, patient_id=body.patient_id, mode=str(body.mode),
+        session_id=session_id, patient_id=patient_id, mode=str(body.mode),
         language=body.language, status=str(Status.ACTIVE), created_by=user.user_id, created_at=now,
         expires_at=now + timedelta(minutes=settings.voice_session_ttl_minutes),
         data_policy=str(policy), speaker_identity=lifecycle.speaker_identity(session_id),
@@ -380,10 +452,10 @@ async def create_voice_session(
         await session.flush()  # a second active session for the patient fails here
     except IntegrityError as e:
         await session.rollback()
-        current = await _active(session, body.patient_id)
+        current = await _active(session, patient_id)
         if current is None:
             raise
-        raise _already_active(body.patient_id, current.session_id) from e
+        raise _already_active(patient_id, current.session_id) from e
     await lifecycle.queue(session, row, lifecycle.DISPATCH, now)  # same transaction: the dispatch can't be lost
     store.audit(
         session, actor_id=user.user_id, action="voice_session_created", patient_id=row.patient_id,
@@ -454,7 +526,9 @@ def _worker_view(row: models.VoiceSessionRow) -> WorkerSession:
     )
 
 
-async def _locked(session: AsyncSession, session_id: str, clock: Clock) -> tuple[models.VoiceSessionRow, datetime]:
+async def _locked(
+    session: AsyncSession, session_id: str, clock: Clock, *, patient_id: str | None = None,
+) -> tuple[models.VoiceSessionRow, datetime]:
     """The session row, locked, and the time read once the lock is held (a request that waited on this
     lock, or on the patient's, sees the time it got it). The session is closed first if its time is up;
     that change is committed at once, and the row locked again, so it is kept even when the request
@@ -465,6 +539,8 @@ async def _locked(session: AsyncSession, session_id: str, clock: Clock) -> tuple
     now = clock()
     if await lifecycle.close_if_due(session, row, now):
         await session.commit()
+        if patient_id is not None:
+            await store.lock_patient(session, patient_id)
         row = await lifecycle.lock(session, session_id)
     return row, now
 
@@ -647,7 +723,7 @@ async def finalize_session(
     if found is None:
         raise not_found("voice session", session_id)
     await store.lock_patient(session, found.patient_id)  # before the session row, as add_item_row does it
-    row, now = await _locked(session, session_id, clock)  # `now` is read with both locks held
+    row, now = await _locked(session, session_id, clock, patient_id=found.patient_id)
     _check_claim(row, body.generation, service)
     _check_result_item(row, body.item)
     digest = content_hash(body.item)
@@ -678,10 +754,19 @@ async def finalize_session(
                 target_id=item.item_id, data_type=str(item.data_type), session_id=row.session_id,
                 **store.actor_detail(service))
     await session.flush()  # the item before the job and the session that point to it
-    job = jobs.enqueue(session, item, seq=item_row.seq, created_at=stamp)
+    pending_jobs = await jobs.enqueue_for_item(session, item, seq=item_row.seq, created_at=stamp)
+    job = pending_jobs[0] if pending_jobs else None
+    encounter = await session.get(models.Encounter, row.encounter_id) if row.encounter_id is not None else None
+    changed = (
+        encounter is not None
+        and encounter.patient_id == row.patient_id
+        and await reconcile_encounter(session, encounter.encounter_id, emit=False)
+    )
     await events.item_added(session, item)
     row.result_item_id = item.item_id
     await lifecycle.change(session, row, Status.COMPLETED, now, service, body.usage)
+    if changed:
+        await events.workflow_updated(session, patient_id=row.patient_id)
     await session.commit()
     if job is not None:
         await fire(request.app.state.compile_trigger, row.patient_id, item.item_id)  # only a wake-up hint

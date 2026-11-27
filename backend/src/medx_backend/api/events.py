@@ -42,6 +42,7 @@ router = APIRouter(tags=["events"])
 async def events(
     request: Request,
     patient_id: str | None = Query(default=None),
+    workflow: bool = Query(default=False, description="Include workflow_updated notifications."),
     last_event_id: int | None = Header(default=None, alias="Last-Event-ID", ge=0),
     user: models.User = Depends(require(Action.READ_EVENTS)),
     session: AsyncSession = Depends(get_session),
@@ -60,7 +61,7 @@ async def events(
     until = datetime.fromtimestamp(read_claims(token, state.settings)["exp"] + JWT_LEEWAY_SECONDS, UTC)
     return StreamingResponse(
         live.stream(
-            state.events, state.sessionmaker, patient_id=patient_id, last_event_id=last_event_id,
+            state.events, state.sessionmaker, patient_id=patient_id, workflow=workflow, last_event_id=last_event_id,
             user_id=user.user_id, until=until,
         ),
         media_type="text/event-stream",

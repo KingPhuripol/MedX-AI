@@ -31,16 +31,20 @@ from uuid import uuid4
 
 from medx_contracts import (
     AllergyHistory,
+    ClinicalText,
     HomeMedicationReview,
     MedicationList,
     MedicationListKind,
     NodeStatus,
     Snapshot,
     TypeName,
+    Vitals,
+    WorkKind,
+    WorkStatus,
 )
 from medx_contracts.graph import CaseGraph, GraphStatus
 from medx_graph import CompileError, GraphIdentity, ProviderProfile, Stage, compile_graph, select_stage
-from sqlalchemy import exists, func, or_, select, text, update
+from sqlalchemy import exists, func, or_, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -101,11 +105,13 @@ async def pharmacy_refresh_stage(session: AsyncSession, item: Any) -> tuple[Stag
 def enqueue(
     session: AsyncSession, item: Any, *, seq: int, created_at: datetime,
     refresh: tuple[Stage, str | None] | None = None,
+    managed_encounter_id: str | None = None,
+    cutoff: datetime | None = None,
 ) -> models.CompileJob | None:
     """Add the compile job a newly saved item starts, if any, to the item's transaction. The caller commits.
 
     `seq` and `created_at` are the item row's; the caller holds the patient's lock (store.add_item_row).
-    `refresh` is `pharmacy_refresh_stage()`'s answer: the stage and the encounter to compile instead.
+    `refresh` overrides the default stage and encounter. Managed callers set the visit scope explicitly.
     """
     stage, encounter_id = refresh or (select_stage(item), item.encounter_id)
     if stage is None:
@@ -113,9 +119,10 @@ def enqueue(
     job = models.CompileJob(
         patient_id=item.patient_id,
         encounter_id=encounter_id,
+        managed_encounter_id=managed_encounter_id,
         trigger_item_id=item.item_id,
         stage=stage.value,
-        cutoff=item.available_at,
+        cutoff=cutoff if cutoff is not None else item.available_at,
         trigger_seq=seq,
         graph_id=new_graph_id(),
         status=PENDING,
@@ -126,10 +133,179 @@ def enqueue(
     return job
 
 
-async def job_for_item(session: AsyncSession, item_id: str) -> models.CompileJob | None:
-    return await session.scalar(
-        select(models.CompileJob).where(models.CompileJob.trigger_item_id == item_id).order_by(models.CompileJob.id)
+def _outstanding_work(encounter_id, *kinds: WorkKind):
+    work = models.WorkItem
+    return exists().where(
+        work.encounter_id == encounter_id, work.kind.in_(kinds), work.status.in_((WorkStatus.OPEN, WorkStatus.BLOCKED)),
     )
+
+
+def _undecided_managed_review(encounter_id, stage: Stage):
+    """Include committed attempts even if the corresponding work has yet to be projected."""
+    job, decision = aliased(models.CompileJob), models.CheckpointDecision
+    decided = exists().where(decision.graph_id == job.graph_id).correlate(job)
+    return (
+        select(~decided)
+        .select_from(job)
+        .where(job.managed_encounter_id == encounter_id, job.stage == stage.value)
+        .order_by(job.trigger_seq.desc(), job.run_number.desc())
+        .limit(1)
+        .correlate_except(job)
+        .scalar_subquery()
+    )
+
+
+def _has_orders(patient_id: str, encounter_id, cutoff: datetime, seq: int):
+    # A replacement is itself an order. In an append-only chain at least one order at the cutoff
+    # remains active whenever any order exists.
+    orders = models.DataItem
+    return exists().where(
+        orders.patient_id == patient_id,
+        orders.encounter_id == encounter_id,
+        orders.available_at <= cutoff,
+        orders.seq <= seq,
+        orders.data_type == TypeName.MEDICATION_LIST,
+        orders.payload["list_kind"].astext == MedicationListKind.NEW_ORDER,
+    )
+
+
+def _has_home_review(patient_id: str, encounter_id, cutoff: datetime, seq: int):
+    items = models.DataItem
+    return exists().where(
+        items.patient_id == patient_id,
+        items.encounter_id == encounter_id,
+        items.available_at <= cutoff,
+        items.seq <= seq,
+        items.data_type == TypeName.HOME_MEDICATION_REVIEW,
+    )
+
+
+async def enqueue_for_item(
+    session: AsyncSession, item: Any, *, seq: int, created_at: datetime,
+) -> list[models.CompileJob]:
+    """Schedule all affected live stages in the saved item's transaction under the patient lock."""
+    encounter = models.Encounter
+    patient_encounters = select(encounter.encounter_id).where(encounter.patient_id == item.patient_id)
+    managed_id = await session.scalar(patient_encounters.where(encounter.encounter_id == item.encounter_id))
+    targets: list[tuple[Stage, str | None, str | None]] = []
+    stage = select_stage(item)
+    if stage is not None:
+        targets.append((stage, item.encounter_id, managed_id))
+
+    if managed_id is None and stage is None:
+        refresh = await pharmacy_refresh_stage(session, item)
+        if refresh is not None:
+            legacy_stage, target_id = refresh
+            target_is_managed = await session.scalar(patient_encounters.where(encounter.encounter_id == target_id))
+            if target_is_managed is None:
+                targets.append((legacy_stage, target_id, None))
+
+    if managed_id is not None and isinstance(item, (ClinicalText, Vitals)):
+        for refresh_stage, work_kind in ((Stage.T1, WorkKind.T1_REVIEW), (Stage.T2, WorkKind.T2_REVIEW)):
+            if stage is not refresh_stage and await session.scalar(
+                patient_encounters.where(
+                    encounter.encounter_id == managed_id,
+                    or_(
+                        _outstanding_work(encounter.encounter_id, work_kind),
+                        _undecided_managed_review(encounter.encounter_id, refresh_stage),
+                    ),
+                )
+            ):
+                targets.append((refresh_stage, managed_id, managed_id))
+
+    prior = isinstance(item, MedicationList) and item.list_kind is MedicationListKind.PRIOR
+    longitudinal = isinstance(item, AllergyHistory) or prior
+    # Backdated imports can supersede a managed attempt by sequence. Keep evidence already
+    # available at the write time; the trigger sequence still excludes subsequent writes.
+    managed_cutoff = max(item.available_at, created_at)
+    if longitudinal:
+        patient = models.Patient
+        current = select(patient.encounter_id).where(patient.patient_id == item.patient_id).scalar_subquery()
+        is_current = (encounter.encounter_id == current).is_(True)
+        candidates = (
+            patient_encounters
+            .where(
+                _has_orders(item.patient_id, encounter.encounter_id, managed_cutoff, seq),
+                or_(
+                    is_current,
+                    _outstanding_work(encounter.encounter_id, WorkKind.PHARMACY_REVIEW, WorkKind.ORDER_REVISION),
+                    _undecided_managed_review(encounter.encounter_id, Stage.T3),
+                ),
+            )
+            .order_by(is_current.desc(), encounter.opened_at.desc(), encounter.encounter_id)
+        )
+        if prior:
+            candidates = candidates.where(or_(
+                encounter.encounter_id == managed_id,
+                ~_has_home_review(item.patient_id, encounter.encounter_id, managed_cutoff, seq),
+            ))
+        affected = await session.scalars(candidates)
+        targets.extend((Stage.T3, target, target) for target in affected)
+    elif (
+        managed_id is not None
+        and (
+            isinstance(item, (ClinicalText, Vitals, HomeMedicationReview))
+            or isinstance(item, MedicationList) and item.list_kind is MedicationListKind.PATIENT_REPORTED
+        )
+        and await session.scalar(select(_has_orders(item.patient_id, managed_id, managed_cutoff, seq)))
+    ):
+        targets.append((Stage.T3, managed_id, managed_id))
+
+    jobs = []
+    for target_stage, target_id, scope in targets:
+        job = enqueue(
+            session, item, seq=seq, created_at=created_at,
+            refresh=(target_stage, target_id), managed_encounter_id=scope,
+            cutoff=managed_cutoff if scope is not None else None,
+        )
+        assert job is not None  # Every target has an explicit stage.
+        jobs.append(job)
+    return jobs
+
+
+def enqueue_retry(
+    session: AsyncSession, current: models.CompileJob, *, created_at: datetime,
+) -> models.CompileJob:
+    """Schedule a fresh attempt at a validated failed basis while holding the patient lock."""
+    if current.managed_encounter_id is None:
+        raise ValueError("only a managed compile job can be retried")
+    job = models.CompileJob(
+        patient_id=current.patient_id,
+        encounter_id=current.encounter_id,
+        managed_encounter_id=current.managed_encounter_id,
+        trigger_item_id=current.trigger_item_id,
+        stage=current.stage,
+        cutoff=current.cutoff,
+        trigger_seq=current.trigger_seq,
+        run_number=current.run_number + 1,
+        graph_id=new_graph_id(),
+        status=PENDING,
+        attempts=0,
+        created_at=created_at,
+    )
+    session.add(job)
+    return job
+
+
+async def job_for_item(session: AsyncSession, item_id: str) -> models.CompileJob | None:
+    """The original primary job, including after fan-out or retry."""
+    return await session.scalar(
+        select(models.CompileJob).where(models.CompileJob.trigger_item_id == item_id).order_by(models.CompileJob.id).limit(1)
+    )
+
+
+async def is_current_attempt(session: AsyncSession, graph_id: str) -> bool:
+    """Check that a managed graph still names the latest trigger and run for its visit and stage."""
+    origin, newer = aliased(models.CompileJob), aliased(models.CompileJob)
+    superseded = exists().where(
+        newer.managed_encounter_id == origin.managed_encounter_id,
+        newer.stage == origin.stage,
+        tuple_(newer.trigger_seq, newer.run_number) > tuple_(origin.trigger_seq, origin.run_number),
+    ).correlate(origin)
+    stale = await session.scalar(select(origin.id).where(
+        origin.graph_id == graph_id, origin.managed_encounter_id.is_not(None), superseded,
+    ))
+    return stale is None
 
 
 # ---------------------------------------------------------------- Snapshot and saving a graph
@@ -181,8 +357,10 @@ class Compiled:
 def _ready():
     """Pending jobs that may be claimed: past their lease or backoff, with no earlier pending job of the patient."""
     j, k = models.CompileJob, aliased(models.CompileJob)
-    earlier = exists(select(k.id).where(k.patient_id == j.patient_id, k.status == PENDING,
-                                        k.trigger_seq < j.trigger_seq))
+    earlier = exists(select(k.id).where(
+        k.patient_id == j.patient_id, k.status == PENDING,
+        tuple_(k.trigger_seq, k.id) < tuple_(j.trigger_seq, j.id),
+    ))
     return (j.status == PENDING, or_(j.not_before.is_(None), j.not_before <= func.clock_timestamp()), ~earlier)
 
 
@@ -215,7 +393,7 @@ async def _claim(sessionmaker: async_sessionmaker[AsyncSession]) -> Compiled | N
 async def compile_next(sessionmaker: async_sessionmaker[AsyncSession], profile: ProviderProfile) -> Compiled | None:
     """Claim and compile the oldest ready job. None when no job is ready.
 
-    Per patient, jobs run one at a time and in trigger_seq order: a job waits while an earlier
+    Per patient, jobs run one at a time in (trigger_seq, id) order: a job waits while an earlier
     pending job of the same patient exists, even one that is claimed or backing off. An earlier
     job can't commit after a later one (the patient's lock orders item commits), and an advisory
     lock per patient backs this up.
@@ -237,9 +415,11 @@ async def compile_next(sessionmaker: async_sessionmaker[AsyncSession], profile: 
             )
             snapshot = await build_snapshot(session, job.patient_id, job.encounter_id, job.cutoff, job.trigger_seq)
             stage = Stage(job.stage)
-            # A refresh (home review or allergy history) reviews every active order; an order reviews itself.
+            # A refresh reviews every active order; a new-order trigger must belong to this visit.
             order_trigger = any(
-                isinstance(item, MedicationList) and item.item_id == job.trigger_item_id
+                isinstance(item, MedicationList)
+                and item.list_kind is MedicationListKind.NEW_ORDER
+                and item.item_id == job.trigger_item_id
                 for item in snapshot.items
             )
             try:

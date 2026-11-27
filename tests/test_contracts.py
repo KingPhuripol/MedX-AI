@@ -870,7 +870,7 @@ def test_contract_1_1_0_additions():
     from medx_contracts.api import build_app
     from medx_contracts.common import CONTRACT_VERSION
 
-    assert CONTRACT_VERSION == "1.6.0"
+    assert CONTRACT_VERSION == "1.7.0"
     spec = build_app().openapi()
     assert spec["info"]["version"] == CONTRACT_VERSION
     download = spec["paths"]["/patients/{patient_id}/files/{sha256}"]["get"]
@@ -888,7 +888,7 @@ def test_contract_1_1_0_additions():
     assert all(code in decision for code in ("already_decided", "not_waiting", "id_conflict"))
     events = spec["paths"]["/events"]["get"]
     names = {p["name"]: p["in"] for p in events["parameters"]}
-    assert names == {"patient_id": "query", "Last-Event-ID": "header"}
+    assert names == {"patient_id": "query", "workflow": "query", "Last-Event-ID": "header"}
 
 
 def test_new_order_replacement_is_additive_and_keeps_old_serialization():
@@ -941,3 +941,44 @@ def test_contract_1_6_0_red_flag_accepts_clinical_text():
     for graph, snap in (demo_t1_graph(), demo_t2_graph(), demo_t3_graph()):
         assert graph.node("red_flag").input_item_ids == ["it-vitals", "it-intake"]
         assert check_graph(graph, snap) == []
+
+
+def test_managed_workflow_command_and_voice_contract():
+    from pydantic import TypeAdapter, ValidationError
+
+    from medx_contracts.workflow import EncounterVoiceRequest, EncounterWorkflow, HoldPrescription, WorkflowCommand
+
+    commands = TypeAdapter(WorkflowCommand)
+    body = {
+        "kind": "hold_prescription",
+        "command_id": "cmd-1",
+        "work_item_id": "work-1",
+        "expected_revision": 2,
+        "order_item_id": "order-1",
+        "reason": "Needs prescriber review",
+    }
+    assert isinstance(commands.validate_python(body), HoldPrescription)
+    assert set(commands.json_schema()["discriminator"]["mapping"]) == {
+        "complete_no_medication", "hold_prescription", "record_pharmacy_review", "retry_stage",
+    }
+    with pytest.raises(ValidationError):
+        commands.validate_python({**body, "reason": " "})
+    with pytest.raises(ValidationError):
+        commands.validate_python({**body, "expected_revision": 0})
+    with pytest.raises(ValidationError):
+        commands.validate_python({**body, "kind": "retry_stage"})
+    assert EncounterVoiceRequest().model_dump(mode="json") == {"mode": "cascade", "language": "th"}
+    with pytest.raises(ValidationError):
+        EncounterVoiceRequest(mode="realtime", language="en")
+    workflow = EncounterWorkflow.model_validate({
+        "encounter": {
+            "encounter_id": "encounter-1",
+            "patient_id": "patient-1",
+            "opened_by": "nurse-1",
+            "opened_at": "2026-11-28T10:00:00Z",
+            "revision": 1,
+        },
+        "work_items": [],
+        "actions": [],
+    })
+    assert workflow.active_order_ids == workflow.reviews == workflow.available_commands == []

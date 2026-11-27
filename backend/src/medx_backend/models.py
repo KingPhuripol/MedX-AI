@@ -6,7 +6,7 @@ stays the single source of truth: payloads are validated with the contract types
 and on the way out.
 
 Append-only (DESIGN.md C12): data items, outputs, checkpoint decisions, the audit log, live
-events and the voice usage log can't be updated or deleted, and a graph can't be deleted or
+events, encounter actions and the voice usage log can't be updated or deleted, and a graph can't be deleted or
 changed except for its `status`. The migrations add triggers that enforce this in Postgres. Node
 runs, voice sessions and the voice outbox do change: they are run state, not records.
 """
@@ -84,6 +84,29 @@ class Patient(Base):
     )
     created_at: Mapped[datetime] = mapped_column(TZ)
     created_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id"))
+
+
+class Encounter(Base):
+    """Managed visit identity. Retirement frees the patient's current intake slot."""
+
+    __tablename__ = "encounters"
+
+    encounter_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    patient_id: Mapped[str] = mapped_column(ForeignKey("patients.patient_id"))
+    opened_by: Mapped[str] = mapped_column(ForeignKey("users.user_id"))
+    opened_at: Mapped[datetime] = mapped_column(TZ)
+    retired_at: Mapped[datetime | None] = mapped_column(TZ)
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+
+    __table_args__ = (
+        Index("ix_encounters_patient_opened", "patient_id", "opened_at"),
+        Index(
+            "uq_encounters_current_patient", "patient_id", unique=True,
+            postgresql_where=text("retired_at IS NULL"),
+        ),
+        CheckConstraint("revision > 0", name="positive_revision"),
+        CheckConstraint("retired_at IS NULL OR retired_at >= opened_at", name="retirement_after_opening"),
+    )
 
 
 class DataItem(Base):
@@ -205,12 +228,114 @@ class CompileJob(Base):
     error: Mapped[str | None] = mapped_column(Text, comment="Why the compile failed (CompileError problems).")
     created_at: Mapped[datetime] = mapped_column(TZ)
     finished_at: Mapped[datetime | None] = mapped_column(TZ)
+    managed_encounter_id: Mapped[str | None] = mapped_column(ForeignKey("encounters.encounter_id"))
+    run_number: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
 
     __table_args__ = (
-        UniqueConstraint("trigger_item_id", "stage", name="uq_compile_jobs_trigger_stage"),
+        Index(
+            "uq_compile_jobs_trigger_stage", "trigger_item_id", "stage", unique=True,
+            postgresql_where=text("managed_encounter_id IS NULL"),
+        ),
+        Index(
+            "uq_compile_jobs_managed_run", "trigger_item_id", "stage", "managed_encounter_id", "run_number",
+            unique=True, postgresql_where=text("managed_encounter_id IS NOT NULL"),
+        ),
+        Index("ix_compile_jobs_managed_encounter", "managed_encounter_id", "stage", "trigger_seq", "run_number"),
         Index("ix_compile_jobs_pending", "patient_id", "trigger_seq", postgresql_where=text("status = 'pending'")),
         CheckConstraint("status IN ('pending', 'done', 'failed')", name="known_status"),
         CheckConstraint("status <> 'failed' OR error IS NOT NULL", name="failed_has_error"),
+        CheckConstraint("run_number > 0", name="positive_run_number"),
+        CheckConstraint(
+            "managed_encounter_id IS NULL OR managed_encounter_id IS NOT DISTINCT FROM encounter_id",
+            name="managed_encounter_matches",
+        ),
+    )
+
+
+class WorkItem(Base):
+    """Persisted staff work for one managed encounter."""
+
+    __tablename__ = "work_items"
+
+    work_item_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    encounter_id: Mapped[str] = mapped_column(ForeignKey("encounters.encounter_id"))
+    kind: Mapped[str] = mapped_column(String(32))
+    owner_role: Mapped[str] = mapped_column(String(32))
+    assignee_id: Mapped[str | None] = mapped_column(ForeignKey("users.user_id"))
+    status: Mapped[str] = mapped_column(String(16))
+    blocked_reason: Mapped[str | None] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    compile_job_id: Mapped[int | None] = mapped_column(ForeignKey("compile_jobs.id"))
+    graph_id: Mapped[str | None] = mapped_column(ForeignKey("graphs.graph_id"))
+    checkpoint_node_id: Mapped[str | None] = mapped_column(String(128))
+    order_item_id: Mapped[str | None] = mapped_column(ForeignKey("data_items.item_id"))
+    trigger_seq: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(TZ)
+    updated_at: Mapped[datetime] = mapped_column(TZ)
+
+    __table_args__ = (
+        ForeignKeyConstraint(["graph_id", "checkpoint_node_id"], ["node_runs.graph_id", "node_runs.node_id"]),
+        CheckConstraint(
+            "kind IN ('intake','t1_review','doctor_consult','t2_review','pharmacy_review','order_revision')",
+            name="known_kind",
+        ),
+        CheckConstraint("owner_role IN ('nurse','doctor','pharmacist','admin')", name="known_role"),
+        CheckConstraint("status IN ('open','blocked','completed','superseded')", name="known_status"),
+        CheckConstraint(
+            "status <> 'blocked' OR (blocked_reason IS NOT NULL AND btrim(blocked_reason) <> '')",
+            name="blocked_has_reason",
+        ),
+        CheckConstraint("revision > 0", name="positive_revision"),
+        CheckConstraint("checkpoint_node_id IS NULL OR graph_id IS NOT NULL", name="checkpoint_has_graph"),
+        CheckConstraint("kind <> 'order_revision' OR order_item_id IS NOT NULL", name="revision_has_order"),
+        Index("ix_work_items_encounter_updated", "encounter_id", "updated_at"),
+        Index("ix_work_items_role_status", "owner_role", "status", "assignee_id", "updated_at"),
+        Index(
+            "uq_work_items_active_slot", "encounter_id", "kind", unique=True,
+            postgresql_where=text("kind <> 'order_revision' AND status IN ('open','blocked')"),
+        ),
+        Index(
+            "uq_work_items_active_order_revision", "order_item_id", unique=True,
+            postgresql_where=text("kind = 'order_revision' AND status IN ('open','blocked')"),
+        ),
+    )
+
+
+class EncounterAction(Base):
+    """An append-only workflow fact, including the saved result of a command."""
+
+    __tablename__ = "encounter_actions"
+
+    action_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    encounter_id: Mapped[str] = mapped_column(ForeignKey("encounters.encounter_id"))
+    kind: Mapped[str] = mapped_column(String(32))
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.user_id"))
+    command_id: Mapped[str | None] = mapped_column(String(128))
+    request_hash: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(TZ)
+    work_item_id: Mapped[str | None] = mapped_column(ForeignKey("work_items.work_item_id"))
+    graph_id: Mapped[str | None] = mapped_column(ForeignKey("graphs.graph_id"))
+    checkpoint_node_id: Mapped[str | None] = mapped_column(String(128))
+    order_item_id: Mapped[str | None] = mapped_column(ForeignKey("data_items.item_id"))
+    replacement_item_id: Mapped[str | None] = mapped_column(ForeignKey("data_items.item_id"))
+    related_action_id: Mapped[str | None] = mapped_column(ForeignKey("encounter_actions.action_id"))
+    confirmation_item_id: Mapped[str | None] = mapped_column(
+        ForeignKey("checkpoint_decisions.confirmation_item_id"), unique=True,
+    )
+    reason: Mapped[str | None] = mapped_column(Text)
+    receipt: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+
+    __table_args__ = (
+        ForeignKeyConstraint(["graph_id", "checkpoint_node_id"], ["node_runs.graph_id", "node_runs.node_id"]),
+        UniqueConstraint("encounter_id", "actor_id", "command_id", name="uq_encounter_actions_command"),
+        CheckConstraint("(command_id IS NULL) = (request_hash IS NULL)", name="command_has_digest"),
+        CheckConstraint("checkpoint_node_id IS NULL OR graph_id IS NOT NULL", name="checkpoint_has_graph"),
+        CheckConstraint("replacement_item_id IS NULL OR related_action_id IS NOT NULL", name="replacement_has_hold"),
+        Index("ix_encounter_actions_encounter_created", "encounter_id", "created_at"),
+        Index(
+            "uq_encounter_actions_hold_replacement", "related_action_id", unique=True,
+            postgresql_where=text("replacement_item_id IS NOT NULL"),
+        ),
     )
 
 
@@ -486,4 +611,6 @@ class VoiceUsage(Base):
     tts_model: Mapped[str | None] = mapped_column(String(128))
 
 
-APPEND_ONLY_TABLES = ("data_items", "outputs", "checkpoint_decisions", "audit_log", "events", "voice_usage")
+APPEND_ONLY_TABLES = (
+    "data_items", "outputs", "checkpoint_decisions", "audit_log", "events", "voice_usage", "encounter_actions",
+)

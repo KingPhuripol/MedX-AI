@@ -3,7 +3,7 @@
 The [Clinical Front Door walkthrough](../clinical-front-door-walkthrough.md) follows a nurse, doctor and pharmacist through a synthetic visit and identifies each API call, event and model-backed step.
 
 For people who build the Clinical Dashboard and the Voice Agent. The current contract is
-**v1.6.0**. See [home medication review and screening](../tmt-reconciliation.md)
+**v1.7.0**. See [home medication review and screening](../tmt-reconciliation.md)
 for the catalogue and medication screening endpoints.
 
 - The contract is the source of truth for types: `src/medx_contracts/api.py` and the exported [`schemas/openapi.json`](../../schemas/openapi.json). Generate frontend types from it; don't copy them from here.
@@ -15,7 +15,7 @@ for the catalogue and medication screening endpoints.
 1. [Run it](#run-it)
 2. [Auth](#auth)
 3. [Conventions](#conventions): errors, request ids, retries, server-owned fields
-4. [Endpoints](#endpoints): auth, patients and items, files, graphs and Snapshots, checkpoints, queue, live events, voice sessions, health
+4. [Endpoints](#endpoints): auth, patients and items, managed encounters, files, graphs and Snapshots, checkpoints, queue, live events, voice sessions, health
 5. [Internal endpoints](#internal-endpoints) (not in the contract)
 6. [Open implementation and verification work](#open-implementation-and-verification-work)
 7. [Open questions](#open-questions)
@@ -24,7 +24,7 @@ for the catalogue and medication screening endpoints.
 
 ```bash
 docker compose up --build        # Postgres 16, SeaweedFS (S3) and the backend
-curl -s localhost:8000/health    # {"status":"ok","version":"0.1.0","contract_version":"1.1.0"}
+curl -s localhost:8000/health    # {"status":"ok","version":"0.1.0","contract_version":"1.7.0"}
 ```
 
 - **Base URL:** `http://localhost:8000` in dev. There is no path prefix and no version prefix.
@@ -116,6 +116,7 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 403 | `staff_only` | A service token on a staff endpoint |
 | 403 | `service_only` | A staff token on a service endpoint |
 | 403 | `wrong_reviewer` | The checkpoint belongs to another role, e.g. a doctor deciding the nurse checkpoint |
+| 403 | `not_prescribing_doctor` | Only the original prescriber may submit the linked replacement for a held order batch |
 | 404 | `not_found` | The patient, graph, checkpoint, file or voice session doesn't exist |
 | 404 | `graph_pending` | The graph id came from `ItemCreated` and its compile job hasn't finished; it appears with a `graph_compiled` event |
 | 404 | `compile_failed` | The graph id came from `ItemCreated` and its compile failed; `detail` gives the Compiler's reasons |
@@ -124,6 +125,21 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 409 | `stale_pharmacy_review` | Orders, a staff-reviewed home list or the allergy history changed. Open the newer pharmacy report. |
 | 409 | `not_waiting` | The checkpoint's node is not waiting for a decision |
 | 409 | `active_session_exists` | The patient already has an active voice session; `detail` names it |
+| 409 | `stale_encounter` | The managed encounter has changed or its intake has been retired. Refresh the patient's managed encounters. |
+| 409 | `encounter_route_required` | Use the explicit managed encounter voice route to start this intake. |
+| 409 | `active_encounter` | An existing managed intake still holds the patient's current slot |
+| 409 | `active_voice_session` | An active or extracting voice session blocks visit rollover or completion |
+| 409 | `encounter_required` | A new staff item must name a managed encounter belonging to the patient |
+| 409 | `encounter_closed` | A recorded no-medication or pharmacy disposition closes prescribing for that encounter. |
+| 409 | `pending_review_exists` | A required nurse handoff or a current clinical review is incomplete |
+| 409 | `active_orders_exist` | The encounter has active prescriptions and cannot be completed as a no-medication visit |
+| 409 | `active_hold` | This prescription batch is already on hold |
+| 409 | `idempotency_conflict` | The actor already used this command ID in the same command scope with a different request |
+| 409 | `invalid_transition` | The action requires a different work state, such as a current pharmacy review or a current failed stage |
+| 409 | `review_blocked` | A required review has not become actionable or has a blocking condition |
+| 409 | `stale_checkpoint` | The checkpoint no longer targets the current managed review. Refresh the encounter workflow. |
+| 409 | `stale_work_item` | The work revision has changed or the work is no longer active |
+| 409 | `use_encounter_action` | Record a managed pharmacy review through `POST /encounters/{encounter_id}/actions` |
 | 409 | `livekit_not_allowlisted` | The voice session is `local_only` and the LiveKit URLs (`MEDX_LIVEKIT_URL` and the server API URL) are not on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`: no session, dispatch or token |
 | 409 | `bad_transition` | The voice worker asked for a status change the lifecycle doesn't allow, or finalized a session that isn't `extracting` or with another item (internal) |
 | 409 | `session_not_active` | The voice worker tried to claim a session that is no longer `active` (internal) |
@@ -135,7 +151,10 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 422 | `wrong_patient` | The item's `patient_id` differs from the one in the path, or from the voice session's patient |
 | 422 | `use_voice_finalize` | A `voice_agent` item on `POST /patients/{patient_id}/items`; the Voice Agent saves it with its session's finalize |
 | 422 | `wrong_session` | The finalize item's `source` isn't `voice_agent` with `record_id` = the session id (internal) |
-| 422 | `wrong_encounter` | The finalize item names another encounter than the voice session's (internal) |
+| 422 | `wrong_encounter` | The staff item names another patient's encounter, or the finalize item names an encounter different from the voice session's |
+| 422 | `empty_order_list` | A managed prescription must contain at least one medication |
+| 422 | `managed_order_requires_staff` | A managed prescription must be entered by a staff doctor. Import cannot create a managed new order. |
+| 422 | `invalid_order_target` | The requested batch is outside the active prescription set of the pharmacy review |
 | 422 | `policy_too_open` | The finalize item's `data_policy` is less strict than the session's (internal) |
 | 422 | `bad_source` | An item with source `human_checkpoint`; those only come from a checkpoint decision |
 | 422 | `unknown_file` | The item's `FileRef` wasn't uploaded for this patient with this sha256 |
@@ -160,6 +179,8 @@ Every response has an `X-Request-ID` header. Send your own (1–64 characters of
 |---|---|---|
 | `POST /patients/{patient_id}/items` | 201 with the same `ItemCreated`; nothing new is stored, no new event, no compile trigger | 409 `id_conflict` |
 | `POST /patients/{patient_id}/files` | 201 with the same `FileRef` (same bytes for the same patient) | n/a: the id is the sha256 |
+| `POST /patients/{patient_id}/encounters` | 201 with the original encounter receipt for the actor, patient and command ID | 409 `idempotency_conflict` |
+| `POST /encounters/{encounter_id}/actions` | 201 with the original action receipt for the actor, encounter and command ID | 409 `idempotency_conflict` |
 | `POST /checkpoints/{checkpoint_id}/decision` | 409 `already_decided`: the first decision wins, even if it was yours | 409 `already_decided` |
 | `POST /voice/sessions` | 409 `active_session_exists` while the first is active; use the session named in `detail` | n/a |
 | `POST /internal/voice/sessions/{session_id}/claim` | 200 with the same `generation` for the same `worker_id` | 409 `already_claimed` for another worker |
@@ -174,7 +195,7 @@ Every response has an `X-Request-ID` header. Send your own (1–64 characters of
 The client sends these, because the types require them, but the server decides them:
 - `available_at` of live items (`staff_entry` and `voice_agent` sources) becomes the receipt time. Imported items keep their own.
 - A staff entry with an omitted or null `encounter_id` uses the patient's current encounter. An explicit encounter ID is preserved. Imported records keep their original encounter, including null.
-- To replace a new-order MedicationList, send the complete new list and its predecessor's item ID in `supersedes_item_id`. The predecessor must already exist in the same encounter and cannot have a later `available_at`. An invalid target returns 422 `invalid_order_target`. A second replacement of the same target returns 409 `order_already_replaced`.
+- To replace a new-order MedicationList, send the complete new list and its predecessor's item ID in `supersedes_item_id`. The predecessor must already exist in the same encounter and cannot have a later `available_at`. An invalid target returns 422 `invalid_order_target`. A second replacement of the same target returns 409 `order_already_replaced`. For a managed encounter, the predecessor needs an open hold (409 `invalid_transition`) and the replacement must come from the original prescriber (403 `not_prescribing_doctor`).
 - `ordered_by` of a doctor's new-order MedicationList becomes the doctor's user id.
 - The author of an item is the caller (stored with the item, not in its JSON).
 - In a checkpoint decision: the ConfirmedResult's `item_id`, actor, role, times and `data_policy` (most restrictive of every output reviewed, rejections included). An edited output gets `produced_at` = now and the original's `data_policy`.
@@ -187,6 +208,40 @@ Client-made ids are `item_id` and the `output_id` of an edit. Records are never 
 Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. The backend answers in UTC.
 
 ## Endpoints
+
+### Managed encounters and work items
+
+- `POST /patients/{patient_id}/encounters` opens an encounter. Send a client-generated
+  `command_id` and the patient's `encounter_id` as `expected_current_encounter_id`. Send `null` when the
+  patient has no encounter pointer. A managed intake awaiting its nurse handoff or an active voice
+  session blocks opening.
+  Replaying the same command returns the original encounter receipt.
+- `GET /patients/{patient_id}/encounters` lists managed encounters, including retired intakes. Use
+  `GET /encounters/{encounter_id}/workflow` for the visit's work, action history and recorded alerts.
+  Retirement marks the end of the intake slot. Prescribing or review work can still be active on that visit.
+- The workflow read gives the current prescription batch IDs under `active_order_ids` and the latest attempt for
+  each stage under `reviews`. Each attempt may include a `failure_code`. When a replacement is pending or failed,
+  `last_usable_graph_id` and `last_usable_checkpoint_node_id` preserve the prior target. Inspect it through
+  `GET /graphs/{graph_id}`. `stale_reason` explains the newer attempt. `available_commands` gives action options for the signed-in
+  staff member with each work ID and revision. Writes recheck those options against the current workflow.
+- `GET /work-items` returns open or blocked work. Clinical staff see their own role's unassigned work and
+  work assigned to them. Admins can list across roles or filter with `role`. The optional `encounter_id`
+  scopes the list to a visit. Work history on the encounter also includes `completed` and `superseded`
+  records. Use the work revision and its graph, checkpoint or order reference for display and actions.
+- `POST /encounters/{encounter_id}/actions` takes `command_id`, `work_item_id`, `expected_revision`
+  and a `kind`. The doctor uses `complete_no_medication` with an optional note. The pharmacist uses
+  `hold_prescription` with an exact `order_item_id` and reason, or `record_pharmacy_review` with a
+  checkpoint decision. An authorized caller can `retry_stage` against current failed work. A committed
+  command returns its saved action when replayed. Refresh the workflow after a stale revision conflict.
+- After the first managed encounter is created for a patient, new staff evidence requests on
+  `POST /patients/{patient_id}/items` must name an explicit managed `encounter_id`.
+  Managed referrals and clinical review use the existing checkpoint decision endpoint.
+  To revise a held prescription, the original prescribing doctor submits a nonempty replacement with
+  `supersedes_item_id` pointing to the held order. Pharmacy reviews use `record_pharmacy_review`.
+- `POST /encounters/{encounter_id}/voice/sessions` starts Thai Cascade voice intake for the explicit
+  current managed encounter. The request defaults to `{"mode":"cascade","language":"th"}`.
+- Subscribe to `GET /events?workflow=true` for `workflow_updated`. On reconnect or after an update,
+  fetch the relevant worklist and encounter workflow again.
 
 "Who" names the `Action` in `permissions.py` and the roles that have it. Every endpoint can also answer 401, 403 and 422 as above. Contract types are in `src/medx_contracts/` (most in `api.py`).
 
