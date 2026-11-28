@@ -228,7 +228,7 @@ export function ClinicalContext({ timeline, encounterId, snapshot, t }: {
   const homeSummary = reviewed ? reviewed.entries.map(entry => `${entry.medication.name} (${homeMedicationUseLabel(t, entry.current_use)})`).join(', ')
     || t('Reviewed, none listed', 'ทบทวนแล้ว ไม่มีรายการ') : t('No verified review', 'ยังไม่ได้ยืนยัน');
   return <section className="panel stack rx-context" aria-labelledby="rx-clinical-context">
-    <h2 id="rx-clinical-context">{snapshot ? t('Medication evidence in the screening snapshot', 'ข้อมูลการใช้ยาในสแนปช็อตการคัดกรอง')
+    <h2 id="rx-clinical-context" className="rx-hidden">{snapshot ? t('Medication evidence in the screening snapshot', 'ข้อมูลการใช้ยาในสแนปช็อตการคัดกรอง')
       : t('Current medication evidence', 'ข้อมูลการใช้ยาปัจจุบัน')}</h2>
     <dl className="rx-context-summary">
       <div><dt>{t('Allergies', 'ประวัติแพ้ยา')}</dt>

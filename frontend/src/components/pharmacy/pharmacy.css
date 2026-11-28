@@ -12,11 +12,6 @@
   align-items: start;
   gap: 16px;
 }
-.pharmacy-workspace .rx-workflow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 10px 18px; }
-.pharmacy-workspace .rx-workflow .badge { margin-inline-start: auto; }
-.pharmacy-workspace .rx-phase { display: inline-flex; gap: 7px; align-items: center; font-size: 14px; font-weight: 600; }
-.pharmacy-workspace .rx-phase-number { display: grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; color: var(--rx-blue); background: var(--primary-light); }
-.pharmacy-workspace .rx-phase-divider { width: 32px; height: 1px; background: var(--line); }
 .pharmacy-workspace .rx-context { gap: 4px 18px; padding: 9px 16px; }
 .pharmacy-workspace .rx-context h2 { font-size: 16px; }
 .pharmacy-workspace .rx-context-summary { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; }
@@ -189,4 +184,73 @@
 @media (max-width: 760px) {
   .pharmacy-workspace .rx-medications li:has(> .rx-line-actions) { grid-template-columns: minmax(0, 1fr); }
   .pharmacy-workspace .rx-line-actions { justify-content: flex-start; }
+}
+
+/* Figma "Case -- Pharmacist": chip strip, 3-step progress, medicine cards, side column and the bottom bar. */
+.pharmacy-workspace .rx-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+.pharmacy-workspace .rx-context { flex-direction: row; flex-wrap: wrap; align-items: center; padding: 8px 16px; }
+.pharmacy-workspace .rx-context > .rx-context-source { flex: 1 1 100%; }
+.pharmacy-workspace .rx-context > .rx-context-source:not([open]) { flex: 0 1 auto; margin-inline-start: auto; }
+
+.pharmacy-workspace .rx-steps {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+  margin: 0; padding: 12px 18px; list-style: none;
+}
+.pharmacy-workspace .rx-steps li { display: flex; align-items: center; gap: 10px; min-width: 0; position: relative; }
+.pharmacy-workspace .rx-steps li + li::before {
+  content: ''; position: absolute; inset-inline-start: -10px; top: 50%; width: 8px; height: 1px; background: var(--line);
+}
+.pharmacy-workspace .rx-steps li > span:last-child { display: grid; gap: 1px; min-width: 0; }
+.pharmacy-workspace .rx-steps strong { font-size: 14px; }
+.pharmacy-workspace .rx-steps .muted { font-size: 12.5px; overflow-wrap: anywhere; }
+.pharmacy-workspace .rx-step-number {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  border: 1.5px solid var(--line); color: var(--muted); font-size: 13px; font-weight: 700; background: #fff;
+}
+.pharmacy-workspace .rx-steps li[data-state='current'] .rx-step-number { border-color: var(--primary); background: var(--primary); color: #fff; }
+.pharmacy-workspace .rx-steps li[data-state='done'] .rx-step-number { border-color: #2e8a5a; background: #2e8a5a; color: #fff; }
+.pharmacy-workspace .rx-steps li[data-tone='warn'] .rx-step-number { border-color: var(--warm-ink); background: var(--warm); color: var(--warm-ink); }
+.pharmacy-workspace .rx-steps li[data-state='upcoming'] strong { color: var(--muted); }
+
+.pharmacy-workspace .rx-med-cards { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.pharmacy-workspace .rx-med-card {
+  display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; overflow-wrap: anywhere;
+}
+.pharmacy-workspace .rx-med-card[data-checked] { border-color: #9fd3b8; background: #f2faf6; }
+.pharmacy-workspace .rx-med-card[data-problem] { border-color: #ebc1bb; background: #fff7f5; }
+.pharmacy-workspace .rx-med-main { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; }
+.pharmacy-workspace .rx-med-text { display: grid; gap: 2px; flex: 1 1 16rem; min-width: 0; }
+.pharmacy-workspace .rx-med-text .muted { font-size: 13.5px; }
+.pharmacy-workspace .rx-problem[aria-pressed='true'] { background: var(--danger-bg); border-color: var(--danger); }
+.pharmacy-workspace .rx-problem-form { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); gap: 10px; padding-top: 10px; border-top: 1px dashed #ebc1bb; }
+.pharmacy-workspace .rx-problem-form textarea { min-height: 2.6rem; }
+.pharmacy-workspace .rx-batch-bare { padding: 0; border: 0; }
+
+.pharmacy-workspace .rx-side { gap: 16px; }
+.pharmacy-workspace .rx-quote { margin: 0; padding: 10px 12px; border-inline-start: 3px solid var(--primary); border-radius: 6px; background: var(--canvas); font-style: italic; }
+.pharmacy-workspace .rx-activity { border-top: 1px solid var(--line); padding-top: 10px; }
+.pharmacy-workspace .rx-activity > summary { display: flex; justify-content: space-between; cursor: pointer; font-weight: 600; font-size: 14px; }
+.pharmacy-workspace .rx-activity .rx-link { color: var(--primary-dark); font-weight: 500; font-size: 13px; }
+.pharmacy-workspace .rx-activity[open] .rx-link { visibility: hidden; }
+.pharmacy-workspace .rx-activity ol { display: grid; gap: 8px; margin-top: 10px; }
+.pharmacy-workspace .rx-activity li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font-size: 14px; }
+.pharmacy-workspace .rx-activity-reason { flex: 1 1 100%; margin: 0; white-space: pre-line; font-size: 13px; }
+
+.pharmacy-workspace .rx-action-bar { display: flex; flex-wrap: wrap; gap: 8px 10px; }
+.pharmacy-workspace .rx-bar-text { display: grid; gap: 1px; margin-inline-end: auto; min-width: 0; font-size: 14px; }
+.pharmacy-workspace .rx-bar-text .muted { font-size: 13px; }
+.pharmacy-workspace .rx-bar-error { color: var(--danger); font-size: 13px; }
+.pharmacy-workspace .rx-bar-confirm { font-weight: 600; font-size: 14px; }
+.pharmacy-workspace .rx-action-bar .rx-revise { border-color: #ebc1bb; color: var(--danger); }
+.pharmacy-workspace .rx-action-bar .btn { min-height: 40px; }
+
+@media (max-width: 760px) {
+  .pharmacy-workspace .rx-steps { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .pharmacy-workspace .rx-steps li + li::before { display: none; }
+  .pharmacy-workspace .rx-problem-form { grid-template-columns: minmax(0, 1fr); }
+  .pharmacy-workspace .rx-action-bar > .btn, .pharmacy-workspace .rx-action-bar > .rx-select-batch { flex: 1 1 auto; }
+  .pharmacy-workspace .rx-bar-text { flex: 1 1 100%; }
 }

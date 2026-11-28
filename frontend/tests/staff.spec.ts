@@ -275,19 +275,30 @@ test('prescription hold, original prescriber revision and current pharmacy revie
     await expect(pharmacy.getByRole('status').filter({ hasText: 'Pharmacist reviewing' })).toBeVisible();
     await expect(pharmacy.getByText('Synthetic acute upper respiratory infection', { exact: true })).toBeVisible();
     await expect(pharmacy.getByText('The diagnosis changed after this prescription was written.')).toHaveCount(0);
+    const steps = pharmacy.getByRole('list', { name: 'Prescription progress' });
+    await expect(steps.getByText('Check the prescription', { exact: true })).toBeVisible();
+    await expect(steps.getByText('Review screening and sign', { exact: true })).toBeVisible();
+    await expect(steps.getByText('Call the patient and hand over', { exact: true })).toBeVisible();
+    await expect(pharmacy.getByRole('heading', { name: "Doctor's prescription" })).toBeVisible();
+    await expect(pharmacy.getByRole('heading', { name: 'From the intake' })).toBeVisible();
     await expect(pharmacy.getByText('Checked 0/2', { exact: true })).toBeVisible();
+    const reviewButton = pharmacy.getByRole('button', { name: 'Review screening results' });
+    await expect(reviewButton).toBeDisabled();
     const alphaChecked = pharmacy.getByRole('button', { name: /^Mark .*Fixture Alpha.* as checked$/i });
     await alphaChecked.click();
     await expect(alphaChecked).toHaveAttribute('aria-pressed', 'true');
     await expect(pharmacy.getByText('Checked 1/2', { exact: true })).toBeVisible();
+    await expect(reviewButton).toBeDisabled();
     await pharmacy.getByRole('button', { name: /^Report a problem with .*Fixture Beta/i }).click();
-    await expect(pharmacy.getByRole('textbox', { name: 'Reason for revision' })).toHaveValue(/Fixture Beta.*: $/i);
-    await pharmacy.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await pharmacy.getByRole('combobox', { name: 'Problem found' }).selectOption('dose');
+    await pharmacy.getByRole('textbox', { name: 'More details' }).fill('Synthetic review request: recheck first line amount.');
+    await expect(pharmacy.getByText('1 problem to send back to the doctor', { exact: true })).toBeVisible();
+    await expect(reviewButton).toBeDisabled();
     await noHorizontalOverflow(pharmacy);
-    await pharmacy.getByRole('button', { name: 'Request revision', exact: true }).click();
-    await pharmacy.getByRole('textbox', { name: 'Reason for revision' }).fill('Synthetic review request: recheck first line amount.');
-    await pharmacy.getByRole('button', { name: 'Send revision request' }).click();
+    await pharmacy.getByRole('button', { name: 'Return to doctor for revision' }).click();
+    await pharmacy.getByRole('button', { name: 'Send to the doctor' }).click();
     await expect(pharmacy.getByText('Waiting for the prescriber to revise the held batch.', { exact: false })).toBeVisible();
+    await expect(steps.getByText('Returned to the doctor for revision', { exact: true })).toBeVisible();
     await expect(pharmacy.getByRole('button', { name: 'Review screening results' })).toHaveCount(0);
     await pharmacy.reload();
     await expect(pharmacy.getByText('Synthetic review request: recheck first line amount.', { exact: false }).first()).toBeVisible();
@@ -301,7 +312,9 @@ test('prescription hold, original prescriber revision and current pharmacy revie
     await doctor.page.getByRole('button', { name: 'Save replacement' }).click();
     await expect(doctor.page.getByText('Replacement batch saved', { exact: true })).toBeVisible();
 
-    await expect(pharmacy.getByRole('button', { name: 'Review screening results' })).toBeVisible();
+    await expect(pharmacy.getByRole('button', { name: 'Review screening results' })).toBeDisabled();
+    for (const check of await pharmacy.getByRole('button', { name: /^Mark .* as checked$/i }).all()) await check.click();
+    await expect(pharmacy.getByRole('button', { name: 'Review screening results' })).toBeEnabled();
     const compare = pharmacy.getByText('Compare prescription versions', { exact: true });
     await compare.click();
     await expect(pharmacy.getByText('Original revision request', { exact: true })).toBeVisible();
@@ -312,6 +325,9 @@ test('prescription hold, original prescriber revision and current pharmacy revie
     await expect(pharmacy.getByRole('heading', { name: 'Pharmacy review recorded', exact: true })).toBeVisible();
     await pharmacy.reload();
     await expect(pharmacy.getByRole('heading', { name: 'Pharmacy review recorded', exact: true })).toBeVisible();
+    await expect(steps.getByText('Ready to hand over', { exact: true })).toBeVisible();
+    await pharmacy.getByText('Activity history', { exact: true }).click();
+    await expect(pharmacy.getByText(/^Returned to the doctor · /)).toBeVisible();
     await noHorizontalOverflow(pharmacy);
 
     await caseNav(pharmacy).getByRole('link', { name: 'Visit history' }).click();
