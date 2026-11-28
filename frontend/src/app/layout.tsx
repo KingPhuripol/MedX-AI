@@ -2,6 +2,10 @@ import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import { Providers } from '@/components/providers';
 import { voiceEnabled } from '@/lib/backend';
+import '@fontsource/ibm-plex-sans-thai/400.css';
+import '@fontsource/ibm-plex-sans-thai/500.css';
+import '@fontsource/ibm-plex-sans-thai/600.css';
+import '@fontsource/ibm-plex-sans-thai/700.css';
 import './globals.css';
 
 export const metadata: Metadata = { title: 'MedX AI · Staff workspace', description: 'MedX staff clinical workflow' };

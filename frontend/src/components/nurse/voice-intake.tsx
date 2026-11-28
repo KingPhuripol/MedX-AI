@@ -1,7 +1,7 @@
 "use client";
 
 import { ConnectionState, Room, RoomEvent, Track } from "livekit-client";
-import { Headphones, Mic, MicOff, PhoneOff } from "lucide-react";
+import { Headphones, MessageSquare, Mic, MicOff, PhoneOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useEncounter } from "@/components/case-context";
 import { useLocale } from "@/components/providers";
@@ -31,22 +31,8 @@ function voiceLine(payload: Uint8Array): { type: string; text: string } | null {
 }
 
 function SavedStatement({ item, t }: { item: Statement; t: Translate }) {
-  const fields = item.extracted;
-  const facts = [
-    { label: t("Chief complaint", "อาการสำคัญ"), value: fields?.chief_complaint },
-    { label: t("Onset", "เวลาที่เริ่มมีอาการ"), value: fields?.onset },
-    { label: t("Symptoms", "อาการ"), value: fields?.symptoms?.join(", ") },
-    { label: t("Reported allergies", "ประวัติแพ้ยาที่ผู้ป่วยแจ้ง"), value: fields?.allergies?.join(", ") },
-    { label: t("Reported medications", "ยาที่ผู้ป่วยแจ้ง"), value: fields?.medications?.map((item) => item.name).join(", ") },
-    { label: t("Past history", "ประวัติสุขภาพ"), value: fields?.past_history?.join(", ") },
-  ].filter((fact) => fact.value);
-
   return <details>
     <summary>{t("Review saved transcript", "ตรวจสอบบทสนทนาที่บันทึกแล้ว")}</summary>
-    {facts.length > 0 ? <dl className={styles.measurements}>
-      {facts.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd lang={item.language}>{value}</dd></div>)}
-    </dl> : null}
-    {fields?.missing_fields?.length ? <p className="muted">{t("Missing information", "ข้อมูลที่ยังขาด")} · {fields.missing_fields.join(", ")}</p> : null}
     <p className={styles.evidence} lang={item.language}>{item.text}</p>
   </details>;
 }
@@ -263,56 +249,62 @@ export function VoiceIntake({ editable, saved }: { editable: boolean; saved: Sta
     : latestStatement ? t("Voice intake saved", "บันทึกบทสนทนาแล้ว") : undefined;
 
   return (
-    <section className="panel stack" aria-labelledby="voice-title">
-      <div className={styles.heading}><Mic size={19} aria-hidden="true" /><h2 id="voice-title">{t("Thai voice intake", "บันทึกเสียงภาษาไทย")}</h2></div>
-      <div ref={media} hidden />
-      {label && (voiceEnabled || latestStatement) ? <p className="badge" role="status">{label}</p> : null}
-      {editable && !voiceEnabled ? <p className="notice" role="status">{t("Live voice is unavailable on this server.", "เซิร์ฟเวอร์นี้ไม่รองรับการบันทึกเสียงสด")}</p> : null}
-      {editable && voiceEnabled && (!session || !isOpen(session)) ? (
-        <div className="stack">
-          <label className="inline"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-            {t("Patient agrees to voice recording", "ผู้ป่วยยินยอมให้บันทึกเสียง")}
-          </label>
-          <div><button type="button" className="btn btn-secondary" disabled={!consent || creating} onClick={() => void start()}>
-            <Mic size={16} aria-hidden="true" /> {creating ? t("Starting…", "กำลังเริ่ม…") : t("Start voice intake", "เริ่มบันทึกเสียง")}
-          </button></div>
-        </div>
-      ) : null}
-      {voiceEnabled && session?.status === "active" ? (
-        <div className="stack">
-          {localFake ? <p className="notice" role="status">{t("Live audio is unavailable on this server. Use manual entry.", "เซิร์ฟเวอร์นี้ไม่รองรับเสียงสด กรุณากรอกข้อมูลด้วยตนเอง")}</p>
-            : !session.token ? <p className="muted" role="status">{t("Waiting for the voice agent to join…", "กำลังรอ Voice Agent เข้าร่วม…")}</p>
-            : !attached ? <div><button type="button" className="btn btn-primary" disabled={connecting} onClick={() => void join()}>
-              <Headphones size={16} aria-hidden="true" /> {connecting ? t("Connecting…", "กำลังเชื่อมต่อ…") : lines.length ? t("Reconnect voice session", "เชื่อมต่อเซสชันเสียงใหม่") : t("Join voice session", "เข้าร่วมเซสชันเสียง")}
-            </button></div> : (
-              <div className="inline">
-                {speaker ? <button type="button" className="btn btn-secondary" onClick={() => void toggleMic()}>
-                  {localMic ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
-                  {localMic ? t("Mute microphone", "ปิดไมโครโฟน") : t("Enable microphone", "เปิดไมโครโฟน")}
-                </button> : <span className="muted">{t("Listening as an observer", "กำลังฟังในฐานะผู้สังเกตการณ์")}</span>}
-                {!remoteAudio ? <button type="button" className="btn btn-secondary" onClick={() => void room.current?.startAudio().catch(() => {
-                  setError(t("Audio playback is blocked by the browser.", "เบราว์เซอร์ปิดกั้นการเล่นเสียง"));
-                })}>{t("Enable playback", "เปิดการเล่นเสียง")}</button> : null}
-                <button type="button" className="btn btn-secondary" onClick={() => void room.current?.disconnect()}>
-                  <PhoneOff size={16} aria-hidden="true" /> {t("Leave voice room", "ออกจากห้องเสียง")}
-                </button>
-              </div>
-            )}
-        </div>
-      ) : null}
-      {session?.status === "failed" && session.error ? <p className="muted">{session.error}</p> : null}
-      {monitorError ? <p className="notice" role="status">{t("Voice status disconnected. Retrying…", "ขาดการเชื่อมต่อสถานะเสียง กำลังลองใหม่…")}</p> : null}
-      {error ? <p className={`notice ${styles.error}`} role="alert">{error}</p> : null}
-      {voiceEnabled && session?.status === "active" && (lines.length > 0 || partial) ? (
-        <ol className={styles.voiceTranscript} aria-label={t("Live transcript", "บทสนทนาสด")} lang="th">
-          {lines.map(({ speaker: role, text }, index) => <li key={index}>
-            <strong>{role === "agent" ? t("Voice agent", "Voice Agent") : t("Patient", "ผู้ป่วย")}</strong><p>{text}</p>
-          </li>)}
-          {partial ? <li className="muted"><p>{partial}</p></li> : null}
-        </ol>
-      ) : null}
-      {latestStatement ? <SavedStatement item={latestStatement} t={t} /> : null}
-      {editable ? <p><a href="#complaint-title">{t("Enter the chief complaint manually", "กรอกอาการสำคัญด้วยตนเอง")}</a></p> : null}
-    </section>
+    <div className={styles.intakeMain}>
+      <section className="panel stack" aria-labelledby="voice-title">
+        <div className={styles.heading}><Mic size={19} aria-hidden="true" /><h2 id="voice-title">{t("Thai voice intake", "บันทึกเสียงภาษาไทย")}</h2></div>
+        <div ref={media} hidden />
+        {label && (voiceEnabled || latestStatement) ? <p className="badge" role="status">{label}</p> : null}
+        {editable && !voiceEnabled ? <p className="notice" role="status">{t("Live voice is unavailable on this server.", "เซิร์ฟเวอร์นี้ไม่รองรับการบันทึกเสียงสด")}</p> : null}
+        {editable && voiceEnabled && (!session || !isOpen(session)) ? (
+          <div className="stack">
+            <label className="inline"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+              {t("Patient agrees to voice recording", "ผู้ป่วยยินยอมให้บันทึกเสียง")}
+            </label>
+            <div><button type="button" className="btn btn-secondary" disabled={!consent || creating} onClick={() => void start()}>
+              <Mic size={16} aria-hidden="true" /> {creating ? t("Starting…", "กำลังเริ่ม…") : t("Start voice intake", "เริ่มบันทึกเสียง")}
+            </button></div>
+          </div>
+        ) : null}
+        {voiceEnabled && session?.status === "active" ? (
+          <div className="stack">
+            {localFake ? <p className="notice" role="status">{t("Live audio is unavailable on this server. Use manual entry.", "เซิร์ฟเวอร์นี้ไม่รองรับเสียงสด กรุณากรอกข้อมูลด้วยตนเอง")}</p>
+              : !session.token ? <p className="muted" role="status">{t("Waiting for the voice agent to join…", "กำลังรอ Voice Agent เข้าร่วม…")}</p>
+              : !attached ? <div><button type="button" className="btn btn-primary" disabled={connecting} onClick={() => void join()}>
+                <Headphones size={16} aria-hidden="true" /> {connecting ? t("Connecting…", "กำลังเชื่อมต่อ…") : lines.length ? t("Reconnect voice session", "เชื่อมต่อเซสชันเสียงใหม่") : t("Join voice session", "เข้าร่วมเซสชันเสียง")}
+              </button></div> : (
+                <div className="inline">
+                  {speaker ? <button type="button" className="btn btn-secondary" onClick={() => void toggleMic()}>
+                    {localMic ? <MicOff size={16} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
+                    {localMic ? t("Mute microphone", "ปิดไมโครโฟน") : t("Enable microphone", "เปิดไมโครโฟน")}
+                  </button> : <span className="muted">{t("Listening as an observer", "กำลังฟังในฐานะผู้สังเกตการณ์")}</span>}
+                  {!remoteAudio ? <button type="button" className="btn btn-secondary" onClick={() => void room.current?.startAudio().catch(() => {
+                    setError(t("Audio playback is blocked by the browser.", "เบราว์เซอร์ปิดกั้นการเล่นเสียง"));
+                  })}>{t("Enable playback", "เปิดการเล่นเสียง")}</button> : null}
+                  <button type="button" className="btn btn-secondary" onClick={() => void room.current?.disconnect()}>
+                    <PhoneOff size={16} aria-hidden="true" /> {t("Leave voice room", "ออกจากห้องเสียง")}
+                  </button>
+                </div>
+              )}
+          </div>
+        ) : null}
+        {session?.status === "failed" && session.error ? <p className="muted">{session.error}</p> : null}
+        {monitorError ? <p className="notice" role="status">{t("Voice status disconnected. Retrying…", "ขาดการเชื่อมต่อสถานะเสียง กำลังลองใหม่…")}</p> : null}
+        {error ? <p className={`notice ${styles.error}`} role="alert">{error}</p> : null}
+        {editable ? <p><a href="#complaint-title">{t("Enter the chief complaint manually", "กรอกอาการสำคัญด้วยตนเอง")}</a></p> : null}
+      </section>
+      <section className="panel stack" aria-labelledby="voice-transcript-title">
+        <div className={styles.heading}><MessageSquare size={19} aria-hidden="true" /><h2 id="voice-transcript-title">{t("Transcript", "บทสนทนา")}</h2></div>
+        {voiceEnabled && session?.status === "active" && (lines.length > 0 || partial) ? (
+          <ol className={styles.voiceTranscript} aria-label={t("Live transcript", "บทสนทนาสด")} lang="th">
+            {lines.map(({ speaker: role, text }, index) => <li key={index}>
+              <strong>{role === "agent" ? t("Voice agent", "Voice Agent") : t("Patient", "ผู้ป่วย")}</strong><p>{text}</p>
+            </li>)}
+            {partial ? <li className="muted"><p>{partial}</p></li> : null}
+          </ol>
+        ) : null}
+        {latestStatement ? <SavedStatement item={latestStatement} t={t} /> : null}
+        {!latestStatement && !lines.length && !partial ? <p className="muted">{t("No transcript recorded.", "ยังไม่มีบทสนทนาที่บันทึก")}</p> : null}
+      </section>
+    </div>
   );
 }

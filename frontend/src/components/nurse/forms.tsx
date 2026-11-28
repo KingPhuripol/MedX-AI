@@ -68,7 +68,7 @@ export function ComplaintForm({ latest, editable }: { latest?: Schema<"ClinicalT
           <strong>{latest.extracted?.chief_complaint ? t("Extracted chief complaint", "อาการสำคัญที่สรุปจากบทสนทนา") : t("Latest saved statement", "คำบอกเล่าที่บันทึกล่าสุด")}</strong>
           <p className={styles.evidence} lang={latest.language}>{latest.extracted?.chief_complaint || latest.text}</p>
         </div>
-      ) : null}
+      ) : !editable && <p className="muted">{t("No chief complaint recorded.", "ยังไม่ได้บันทึกอาการสำคัญ")}</p>}
       {editable ? (
         <form className="stack" onSubmit={submit}>
           <label className="field">
@@ -83,11 +83,33 @@ export function ComplaintForm({ latest, editable }: { latest?: Schema<"ClinicalT
             </select>
           </label>
           <Feedback status={write.status} />
-          <div><button className="btn btn-primary" disabled={write.busy} type="submit">{write.busy ? t("Saving…", "กำลังบันทึก…") : t("Save chief complaint", "บันทึกอาการสำคัญ")}</button></div>
+          <div className={styles.formActions}><button className="btn btn-primary" disabled={write.busy} type="submit">{write.busy ? t("Saving…", "กำลังบันทึก…") : t("Save chief complaint", "บันทึกอาการสำคัญ")}</button></div>
         </form>
       ) : null}
     </section>
   );
+}
+
+export function IntakeDetails({ transcript }: { transcript?: Schema<"ClinicalText"> }) {
+  const { t } = useEncounter();
+  if (!transcript?.extracted) return null;
+  const extracted = transcript.extracted;
+  const details = [
+    { label: t("Onset", "เวลาที่เริ่มมีอาการ"), value: extracted.onset },
+    { label: t("Symptoms", "อาการ"), value: extracted.symptoms?.join(", ") },
+    { label: t("Reported allergies", "ประวัติแพ้ยาที่ผู้ป่วยแจ้ง"), value: extracted.allergies?.join(", ") },
+    { label: t("Reported medications", "ยาที่ผู้ป่วยแจ้ง"), value: extracted.medications?.map((item) => item.name).join(", ") },
+    { label: t("Past history", "ประวัติสุขภาพ"), value: extracted.past_history?.join(", ") },
+  ].filter(({ value }) => value);
+  if (!details.length && !extracted.missing_fields?.length) return null;
+
+  return <section className="panel stack" aria-labelledby="intake-details-title">
+    <div className={styles.heading}><h2 id="intake-details-title">{t("Details extracted from the transcript", "ข้อมูลที่สรุปจากบทสนทนา")}</h2></div>
+    {!!details.length && <dl className={styles.measurements}>
+      {details.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd lang={transcript.language}>{value}</dd></div>)}
+    </dl>}
+    {!!extracted.missing_fields?.length && <p className="muted">{t("Missing information", "ข้อมูลที่ยังขาด")} · {extracted.missing_fields.join(", ")}</p>}
+  </section>;
 }
 
 const VITALS = [
@@ -142,7 +164,7 @@ export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; ed
             {VITALS.map(({ key, en, th, unit }) => latest[key] == null ? null : <div key={key}><dt>{t(en, th)}</dt><dd>{latest[key]} {unit}</dd></div>)}
           </dl>
         </div>
-      ) : null}
+      ) : !editable && <p className="muted">{t("No vital signs recorded.", "ยังไม่ได้บันทึกสัญญาณชีพ")}</p>}
       {editable ? (
         <form className="stack" onSubmit={submit}>
           <div className={styles.vitalsGrid}>
@@ -155,7 +177,7 @@ export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; ed
             ))}
           </div>
           <Feedback status={write.status} />
-          <div><button className="btn btn-primary" disabled={write.busy} type="submit">{write.busy ? t("Saving…", "กำลังบันทึก…") : t("Save vital signs", "บันทึกสัญญาณชีพ")}</button></div>
+          <div className={styles.formActions}><button className="btn btn-primary" disabled={write.busy} type="submit">{write.busy ? t("Saving…", "กำลังบันทึก…") : t("Save vital signs", "บันทึกสัญญาณชีพ")}</button></div>
         </form>
       ) : null}
     </section>
@@ -188,7 +210,8 @@ export function AllergiesForm({ latest, editable }: { latest?: Schema<"AllergyHi
   return (
     <section className="panel stack" aria-labelledby="allergy-title">
       <div className={styles.heading}><h2 id="allergy-title" tabIndex={-1}>{t("Medication allergies", "ประวัติแพ้ยา")}</h2></div>
-      {latest ? <p className={styles.evidence}>{allergyLabel(t, latest.status)}{latest.allergens?.length ? ` (${latest.allergens.join(", ")})` : ""}</p> : null}
+      {latest ? <p className={styles.evidence}>{allergyLabel(t, latest.status)}{latest.allergens?.length ? ` (${latest.allergens.join(", ")})` : ""}</p>
+        : !editable && <p className="muted">{t("No allergy assessment recorded.", "ยังไม่ได้บันทึกการประเมินประวัติแพ้ยา")}</p>}
       {editable ? (
         <form className="stack" onSubmit={submit}>
           <label className="field">
@@ -253,10 +276,11 @@ export function HomeMedsForm({ latest, editable }: { latest?: Schema<"HomeMedica
 
   return (
     <section className="panel stack" aria-labelledby="home-meds-title">
-      <div className="panel-header"><h2 id="home-meds-title">{t("Home medications", "ยาที่ใช้ก่อนมารับบริการ")}</h2></div>
+      <div className={styles.heading}><h2 id="home-meds-title">{t("Home medications", "ยาที่ใช้ก่อนมารับบริการ")}</h2></div>
       {latest ? (latest.entries.length ? <ul>
         {latest.entries.map(({ medication, current_use }, index) => <li key={`${medication.name}-${index}`}>{medication.name} ({homeUseLabel(t, current_use)})</li>)}
-      </ul> : <p>{t("No home medications reported in the saved review.", "ไม่พบรายการยาที่ใช้อยู่ในการทบทวนที่บันทึกไว้")}</p>) : null}
+      </ul> : <p>{t("No home medications reported in the saved review.", "ไม่พบรายการยาที่ใช้อยู่ในการทบทวนที่บันทึกไว้")}</p>)
+        : !editable && <p className="muted">{t("No home medication review recorded.", "ยังไม่ได้บันทึกการทบทวนยาที่ใช้อยู่")}</p>}
       {editable ? (
         <form className="stack" onSubmit={submit}>
           <label className="field">

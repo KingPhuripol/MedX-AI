@@ -99,7 +99,14 @@ export function RevisionComparison({ previousId, previous, replacement, hold, t 
     unchanged: t('Unchanged', 'ไม่เปลี่ยนแปลง'), changed: t('Changed', 'เปลี่ยนแปลง'),
     removed: t('Removed', 'นำออก'), added: t('Added', 'เพิ่ม'),
   };
+  const comparison = previous ? changes(previous.entries ?? [], replacement.entries ?? []) : [];
+  const changedDoses = comparison.flatMap(({ before, after }) => before && after && doseLabel(before) && doseLabel(after) && doseLabel(before) !== doseLabel(after)
+    ? [{ name: after.name, previous: doseLabel(before), current: doseLabel(after) }] : []);
   return (
+    <div className="stack compact">
+    {changedDoses.length > 0 && <ul className="clean-list rx-dose-changes">
+      {changedDoses.map((row, index) => <li key={index}><strong>{row.name}</strong> · {t('Dose', 'ขนาดยา')} {row.previous} → {row.current}</li>)}
+    </ul>}
     <details className="rx-details">
       <summary>{t('Compare prescription versions', 'เปรียบเทียบใบสั่งยาแต่ละฉบับ')}</summary>
       <div className="stack rx-details-body">
@@ -109,7 +116,7 @@ export function RevisionComparison({ previousId, previous, replacement, hold, t 
           <div><strong>{t('Replacement batch', 'ชุดฉบับแก้ไข')}</strong><div className="rx-code muted">{replacement.item_id}</div></div>
         </div>
         {previous ? <div className="stack">
-          {changes(previous.entries ?? [], replacement.entries ?? []).map((row, index) => (
+          {comparison.map((row, index) => (
             <div className={`rx-change${row.kind === 'unchanged' ? '' : ' rx-change-highlight'}`} key={index}>
               <span className="badge">{labels[row.kind]}</span>
               <div className="rx-comparison-head">
@@ -121,5 +128,6 @@ export function RevisionComparison({ previousId, previous, replacement, hold, t 
         </div> : <p className="muted">{t('The previous batch is not available in this timeline.', 'ไม่พบชุดใบสั่งยาเดิมในประวัตินี้')}</p>}
       </div>
     </details>
+    </div>
   );
 }

@@ -1,8 +1,8 @@
 "use client";
 
-import { ArrowUpRight, ClipboardCheck, FileHeart, History, Pill, RotateCcw, Stethoscope } from "lucide-react";
+import { ArrowUpRight, ClipboardCheck, FileHeart, HeartPulse, History, Pill, RotateCcw, Stethoscope } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import { useEncounter } from "@/components/case-context";
@@ -27,6 +27,131 @@ function CaseLink({ href, children }: { href: string; children: ReactNode }) {
   return <Link href={href} className={`btn btn-secondary ${styles.caseLink}`}>{children}<ArrowUpRight size={15} aria-hidden /></Link>;
 }
 
+export function VisitVitals() {
+  const headingId = useId();
+  const { timeline, workflow, t } = useEncounter();
+  const items = timeline.filter((item) => item.encounter_id === workflow.encounter.encounter_id);
+  const vitals = items.findLast((item) => item.data_type === "Vitals");
+  const pressure = vitals?.sbp != null || vitals?.dbp != null ? `${vitals.sbp ?? "—"}/${vitals.dbp ?? "—"}` : undefined;
+  const measurements = [
+    { label: t("Blood pressure", "ความดันโลหิต"), value: pressure, unit: "mmHg" },
+    { label: t("Heart rate", "อัตราการเต้นหัวใจ"), value: vitals?.heart_rate, unit: "bpm" },
+    { label: t("Respiratory rate", "อัตราการหายใจ"), value: vitals?.resp_rate, unit: t("/min", "/นาที") },
+    { label: t("Temperature", "อุณหภูมิ"), value: vitals?.temp_c, unit: "°C" },
+    { label: t("Oxygen saturation", "ความอิ่มตัวออกซิเจน"), value: vitals?.spo2, unit: "%" },
+    { label: t("Pain score", "คะแนนความปวด"), value: vitals?.pain_score, unit: "/10" },
+    { label: t("Weight", "น้ำหนัก"), value: vitals?.weight_kg, unit: "kg" },
+    { label: t("Height", "ส่วนสูง"), value: vitals?.height_cm, unit: "cm" },
+  ];
+  const recordedAt = vitals?.event_time ?? vitals?.available_at;
+
+  return <section className={`panel stack ${styles.vitals}`} aria-labelledby={headingId}>
+    <div className={styles.clinicalHeading}>
+      <h2 id={headingId}><HeartPulse size={18} aria-hidden />{t("Vital signs", "สัญญาณชีพ")}</h2>
+      {recordedAt && <time className="muted" dateTime={recordedAt}>{timeLabel(recordedAt, t)}</time>}
+    </div>
+    {vitals ? <dl className={styles.vitalGrid}>
+      {measurements.map(({ label, value, unit }) => <div key={label}>
+        <dt>{label}</dt>
+        <dd>{value ?? <span className="muted">{t("Unrecorded", "ไม่มีค่า")}</span>}{value != null && <small>{unit}</small>}</dd>
+      </div>)}
+    </dl> : <p className="muted">{t("No vital signs recorded for this visit.", "ยังไม่มีสัญญาณชีพที่บันทึกในการตรวจครั้งนี้")}</p>}
+  </section>;
+}
+
+export function MedicationContext() {
+  const { workflow, timeline, t } = useEncounter();
+  const items = timeline.filter((item) => item.encounter_id === workflow.encounter.encounter_id);
+  const allergies = items.findLast((item) => item.data_type === "AllergyHistory");
+  const homeMedications = items.findLast((item) => item.data_type === "HomeMedicationReview");
+  const medicationUse: Record<Schema<"HomeMedicationUse">, string> = {
+    taking: t("Taking", "ใช้อยู่"), on_hold: t("On hold", "พักการใช้"),
+    stopped: t("Stopped", "หยุดใช้แล้ว"), unsure: t("Unsure", "ไม่แน่ใจ"),
+  };
+  const allergyLabel = allergies?.status === "present" ? (allergies.allergens?.join(", ") || t("Allergies reported", "มีประวัติแพ้ยา"))
+    : allergies?.status === "confirmed_none" ? t("Confirmed no known allergies", "ยืนยันว่าไม่มีประวัติแพ้ยาที่ทราบ")
+      : allergies ? t("Unknown", "ไม่ทราบ") : t("Not recorded", "ยังไม่ได้บันทึก");
+  const medicationsLabel = homeMedications?.entries.length
+    ? homeMedications.entries.map(({ medication, current_use }) => `${medication.name} (${medicationUse[current_use]})`).join(", ")
+    : homeMedications ? t("None reported", "ไม่พบรายการยาที่ผู้ป่วยแจ้ง") : t("Not recorded", "ยังไม่ได้บันทึก");
+
+  return <dl className={styles.medicationContext} aria-label={t("Medication context", "ข้อมูลเกี่ยวกับยา")}>
+    <div>
+      <dt>{t("Medication allergies", "ประวัติแพ้ยา")}</dt>
+      <dd className={allergies?.status === "present" ? "badge badge-danger" : ""}>{allergyLabel}</dd>
+    </div>
+    <div>
+      <dt>{t("Home medications reviewed", "ยาที่ใช้ก่อนมารับบริการ")}</dt>
+      <dd>{medicationsLabel}</dd>
+    </div>
+  </dl>;
+}
+
+function PatientSummary() {
+  const { workflow, timeline, t } = useEncounter();
+  const encounterId = workflow.encounter.encounter_id;
+  const casePath = `/encounters/${encodeURIComponent(encounterId)}`;
+  const items = timeline.filter((item) => item.encounter_id === encounterId);
+  const handoff = workflow.actions.filter((action) => action.kind === "nurse_handoff").at(-1);
+  const evidence = items.filter((item) => item.data_type === "ClinicalText" || item.data_type === "LabSeries" || item.data_type === "CXRImage");
+  const statements = items.filter((item): item is Schema<"ClinicalText"> => item.data_type === "ClinicalText" && (item.kind === "chief_complaint" || item.kind === "intake_conversation"));
+  const latestStatement = statements.at(-1);
+  const confirmedHandoff = items.find((item) => item.data_type === "ConfirmedResult" && item.item_id === handoff?.confirmation_item_id);
+  const referral = confirmedHandoff?.data_type === "ConfirmedResult" ? confirmedHandoff.reviews.flatMap((item) => {
+    const output = item.final_output;
+    return output?.output_type === "DepartmentSuggestion" ? [output] : [];
+  })[0] : null;
+
+  return (
+    <div className={styles.column}>
+      <section className="panel stack" aria-labelledby="doctor-patient-summary">
+        <div className={styles.clinicalHeading}><h2 id="doctor-patient-summary"><FileHeart size={18} aria-hidden />{t("Patient summary", "สรุปข้อมูลผู้ป่วย")}</h2></div>
+        {handoff ? (
+          <div className={styles.handoff}>
+            <div><span className="badge">{t("Nurse handoff recorded", "พยาบาลส่งต่อแล้ว")}</span><p className="muted">{handoff.actor_id} · {timeLabel(handoff.created_at, t)}</p></div>
+            {referral && <div><strong>{departmentLabel(referral.department, t)}</strong><p>{referral.rationale}</p></div>}
+          </div>
+        ) : <p className="muted">{t("The nurse must record a handoff before prescribing or closing the visit.", "พยาบาลต้องบันทึกการส่งต่อก่อนสั่งยาหรือปิดการตรวจ")}</p>}
+        {latestStatement && <dl className={styles.patientFacts}>
+          <div>
+            <dt>{t("Chief complaint", "อาการสำคัญ")}</dt>
+            <dd className={styles.evidenceExcerpt} lang={latestStatement.language}>{latestStatement.extracted?.chief_complaint || latestStatement.text}</dd>
+          </div>
+        </dl>}
+        {statements.length > 0 && (
+          <details className={styles.details}>
+            <summary>{t("Original patient statement", "คำบอกเล่าของผู้ป่วย")}</summary>
+            <div className="stack">
+              {statements.map((item) => (
+                <div key={item.item_id}><p className="muted">{timeLabel(item.available_at, t)} · {item.language}</p><p className={styles.originalText} lang={item.language}>{item.text}</p></div>
+              ))}
+            </div>
+          </details>
+        )}
+        <div className={styles.sourceLinks}>
+          <CaseLink href={`${casePath}?view=evidence`}>{t("Clinical evidence", "ข้อมูลทางคลินิก")}</CaseLink>
+          <CaseLink href={`${casePath}?view=history`}>{t("Visit history", "ประวัติการตรวจ")}</CaseLink>
+        </div>
+      </section>
+      {!!evidence.length && <section className="panel stack" aria-labelledby="doctor-recorded-evidence">
+        <div className="panel-header"><h3 id="doctor-recorded-evidence">{t("Recent clinical evidence", "ข้อมูลทางคลินิกล่าสุด")}</h3><FileHeart size={19} aria-hidden /></div>
+        <ul className={styles.medicationLines}>
+          {evidence.slice(-5).reverse().map((item) => (
+            <li key={item.item_id}>
+              <strong>{item.data_type === "LabSeries" ? item.results.map((result) => result.name).join(", ")
+                : item.data_type === "CXRImage" ? t("Chest X-ray", "เอกซเรย์ทรวงอก") : t("Clinical text", "ข้อความทางคลินิก")}</strong>
+              <span className="muted">{timeLabel(item.available_at, t)}</span>
+              {item.data_type === "ClinicalText" && <span className={styles.evidenceExcerpt} lang={item.language}>{item.text}</span>}
+              {item.data_type === "LabSeries" && <span>{item.results.map((result) => [result.value ?? result.value_text, result.unit].filter((part) => part != null).join(" ")).join(" · ")}</span>}
+              {item.data_type === "CXRImage" && <span className="muted">{[item.view, item.format.toUpperCase()].filter(Boolean).join(" · ")}</span>}
+            </li>
+          ))}
+        </ul>
+      </section>}
+    </div>
+  );
+}
+
 function Consultation() {
   const { workflow, timeline, checkpoints, decide, runCommand, t } = useEncounter();
   const encounterId = workflow.encounter.encounter_id;
@@ -36,19 +161,11 @@ function Consultation() {
   const checkpoint = t2Work?.status === "open" && checkpoints.find((review) => review.reviewer_role === "doctor"
     && review.graph_id === t2Work.graph_id && review.node_id === t2Work.checkpoint_node_id);
   const priorGraph = latestT2?.last_usable_graph_id !== latestT2?.graph_id ? latestT2?.last_usable_graph_id : null;
-  const handoff = workflow.actions.filter((action) => action.kind === "nurse_handoff").at(-1);
   const noMedication = workflow.actions.find((action) => action.kind === "completed_no_medication");
   const terminal = !!noMedication || workflow.actions.some((action) => action.kind === "pharmacy_review_recorded");
   const closeOption = workflow.available_commands?.some((command) => command.kind === "complete_no_medication");
   const canRetry = !!t2Work && workflow.available_commands?.some((command) => command.kind === "retry_stage" && command.work_item_id === t2Work.work_item_id);
   const items = timeline.filter((item) => item.encounter_id === encounterId);
-  const evidence = items.filter((item) => item.data_type === "ClinicalText" || item.data_type === "LabSeries" || item.data_type === "CXRImage");
-  const statements = items.filter((item) => item.data_type === "ClinicalText" && (item.kind === "chief_complaint" || item.kind === "intake_conversation"));
-  const confirmedHandoff = items.find((item) => item.data_type === "ConfirmedResult" && item.item_id === handoff?.confirmation_item_id);
-  const referral = confirmedHandoff?.data_type === "ConfirmedResult" ? confirmedHandoff.reviews.flatMap((item) => {
-    const output = item.final_output;
-    return output?.output_type === "DepartmentSuggestion" ? [output] : [];
-  })[0] : null;
   const signed = items.find((item) => item.data_type === "ConfirmedResult" && item.graph_id === latestT2?.graph_id
     && item.checkpoint_node_id === latestT2?.checkpoint_node_id);
   const [closeForm, setCloseForm] = useState(false);
@@ -90,33 +207,6 @@ function Consultation() {
         {!terminal && <a href="#doctor-clinical-entry">{t("Record clinical evidence", "บันทึกข้อมูลทางคลินิก")}</a>}
         {closeOption && <a href="#doctor-close">{t("Visit completion", "สรุปการตรวจรักษา")}</a>}
       </nav>}
-      <section className="panel stack" aria-labelledby="doctor-consultation">
-        <div className="panel-header">
-          <h3 id="doctor-consultation">{t("Consultation", "การตรวจรักษา")}</h3>
-          <Stethoscope size={19} aria-hidden />
-        </div>
-        {handoff ? (
-          <div className={styles.handoff}>
-            <div><span className="badge">{t("Nurse handoff recorded", "พยาบาลส่งต่อแล้ว")}</span><p className="muted">{handoff.actor_id} · {timeLabel(handoff.created_at, t)}</p></div>
-            {referral && <div><strong>{departmentLabel(referral.department, t)}</strong><p>{referral.rationale}</p></div>}
-          </div>
-        ) : <p className="muted">{t("The nurse must record a handoff before prescribing or closing the visit.", "พยาบาลต้องบันทึกการส่งต่อก่อนสั่งยาหรือปิดการตรวจ")}</p>}
-        {statements.length > 0 && (
-          <details className={styles.details}>
-            <summary>{t("Original patient statement", "คำบอกเล่าของผู้ป่วย")}</summary>
-            <div className="stack">
-              {statements.map((item) => item.data_type === "ClinicalText" && (
-                <div key={item.item_id}><p className="muted">{timeLabel(item.available_at, t)} · {item.language}</p><p className={styles.originalText} lang={item.language}>{item.text}</p></div>
-              ))}
-            </div>
-          </details>
-        )}
-        <div className="inline">
-          <CaseLink href={`${casePath}?view=evidence`}>{t("Clinical evidence", "ข้อมูลทางคลินิก")}</CaseLink>
-          <CaseLink href={`${casePath}?view=history`}>{t("Visit history", "ประวัติการตรวจ")}</CaseLink>
-        </div>
-      </section>
-
       <section className="panel stack" aria-labelledby="doctor-care-review">
         <div className="panel-header"><h3 id="doctor-care-review">{t("Care review", "ทบทวนการดูแลรักษา")}</h3><ClipboardCheck size={19} aria-hidden /></div>
         {checkpoint ? (
@@ -152,22 +242,6 @@ function Consultation() {
           {priorGraph && <CaseLink href={`${casePath}/graph/${encodeURIComponent(priorGraph)}`}>{t("View earlier review", "ดูการทบทวนก่อนหน้า")}</CaseLink>}
         </div>}
       </section>
-
-      {!!evidence.length && <section className="panel stack" aria-labelledby="doctor-recorded-evidence">
-        <div className="panel-header"><h3 id="doctor-recorded-evidence">{t("Recent clinical evidence", "ข้อมูลทางคลินิกล่าสุด")}</h3><FileHeart size={19} aria-hidden /></div>
-        <ul className={styles.medicationLines}>
-          {evidence.slice(-5).reverse().map((item) => (
-            <li key={item.item_id}>
-              <strong>{item.data_type === "LabSeries" ? item.results.map((result) => result.name).join(", ")
-                : item.data_type === "CXRImage" ? t("Chest X-ray", "เอกซเรย์ทรวงอก") : t("Clinical text", "ข้อความทางคลินิก")}</strong>
-              <span className="muted">{timeLabel(item.available_at, t)}</span>
-              {item.data_type === "ClinicalText" && <span className={styles.evidenceExcerpt} lang={item.language}>{item.text}</span>}
-              {item.data_type === "LabSeries" && <span>{item.results.map((result) => [result.value ?? result.value_text, result.unit].filter((part) => part != null).join(" ")).join(" · ")}</span>}
-              {item.data_type === "CXRImage" && <span className="muted">{[item.view, item.format.toUpperCase()].filter(Boolean).join(" · ")}</span>}
-            </li>
-          ))}
-        </ul>
-      </section>}
 
       {!terminal && !closeReceipt && <ClinicalEntry />}
 
@@ -270,7 +344,7 @@ function Prescriptions({ onBeginDraft }: { onBeginDraft: () => void }) {
         );
       })}
 
-      <section className="panel stack" aria-labelledby="doctor-orders">
+      {(draft !== "new" || orders.length > 0) && <section className="panel stack" aria-labelledby="doctor-orders">
         <div className="panel-header"><h3 id="doctor-orders">{t("Prescription batches", "รายการใบสั่งยา")}</h3><Pill size={19} aria-hidden /></div>
         {orders.length === 0 && <p className="muted">{t("No prescription batches have been saved for this visit.", "ยังไม่มีรายการใบสั่งยาที่บันทึกสำหรับการตรวจนี้")}</p>}
         {activeBatches.map((batch) => (
@@ -295,7 +369,7 @@ function Prescriptions({ onBeginDraft }: { onBeginDraft: () => void }) {
         {canPrescribe && draft === null && <button type="button" className={`btn btn-primary ${styles.start}`} onClick={() => beginDraft("new")}>{t("New prescription", "สร้างใบสั่งยา")}</button>}
         {!canPrescribe && !disposition && !currentHandoff && <p className="muted">{t("A current nurse handoff is required before prescribing.", "ต้องมีการส่งต่อจากพยาบาลล่าสุดก่อนสั่งยา")}</p>}
         {!canPrescribe && !disposition && currentHandoff && requiredReview && <p className="muted">{t("Complete the pending clinical review before starting a new prescription.", "ทบทวนข้อมูลทางคลินิกที่ค้างอยู่ก่อนเริ่มใบสั่งยาใหม่")}</p>}
-      </section>
+      </section>}
 
       {draft === "new" && (
         <section className="panel stack" aria-labelledby="doctor-order-draft">
@@ -340,14 +414,21 @@ function DoctorWorkspace() {
 
   return (
     <div className={styles.doctor}>
-      <div className={styles.tabs} role="group" aria-label={t("Doctor workspace", "พื้นที่ทำงานแพทย์")}>
-        {sections.map(({ id, label, icon: Icon }) => (
-          <button key={id} type="button" className={`${styles.tab} ${active === id ? styles.activeTab : ""}`}
-            aria-pressed={active === id} onClick={() => setSelected(id)}><Icon size={18} aria-hidden />{label}</button>
-        ))}
+      <MedicationContext />
+      <VisitVitals />
+      <div className={styles.workGrid}>
+        <PatientSummary />
+        <div className={`panel ${styles.treatment}`}>
+          <div className={styles.tabs} role="group" aria-label={t("Doctor workspace", "พื้นที่ทำงานแพทย์")}>
+            {sections.map(({ id, label, icon: Icon }) => (
+              <button key={id} type="button" className={`${styles.tab} ${active === id ? styles.activeTab : ""}`}
+                aria-pressed={active === id} onClick={() => setSelected(id)}><Icon size={16} aria-hidden />{label}</button>
+            ))}
+          </div>
+          <div className={styles.treatmentContent} hidden={active !== "consultation"}><Consultation /></div>
+          <div className={styles.treatmentContent} hidden={active !== "prescriptions"}><Prescriptions onBeginDraft={() => setSelected("prescriptions")} /></div>
+        </div>
       </div>
-      <div hidden={active !== "consultation"}><Consultation /></div>
-      <div hidden={active !== "prescriptions"}><Prescriptions onBeginDraft={() => setSelected("prescriptions")} /></div>
     </div>
   );
 }

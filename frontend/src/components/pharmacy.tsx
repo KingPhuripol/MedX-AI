@@ -6,7 +6,7 @@ import { api, ApiError, errorMessage, key, type Schema, type Translate } from '@
 import { useEncounter } from '@/components/case-context';
 import { ReviewForm } from '@/components/review-form';
 import { PrescriptionBatch, RevisionComparison, timeLabel } from './pharmacy/prescriptions';
-import { AlertList, ClinicalContext, reportedPairs, ScreeningOutput } from './pharmacy/screening';
+import { AlertList, ClinicalContext, ScreeningOutput } from './pharmacy/screening';
 import './pharmacy/pharmacy.css';
 
 type Action = Schema<'EncounterActionView'>;
@@ -117,7 +117,7 @@ export function PharmacyPanel() {
         : review?.failure_code ? t('Screening failed', 'คัดกรองไม่สำเร็จ')
           : review ? t('Review pending', 'รอผลทบทวน') : t('No screening yet', 'ยังไม่มีผลคัดกรอง');
   const criticalAlerts = redFlags.filter((alert) => alert.severity === 'critical');
-  const pairFindings = result?.fest_screening ? reportedPairs(result.fest_screening).length : 0;
+  const replacementBatches = activeIds.filter(id => !!orders.get(id)?.supersedes_item_id);
 
   const actorLabel = (id: string | null | undefined) => id === user.user_id ? user.display_name
     : id || t('Prescriber not recorded', 'ไม่ได้บันทึกผู้สั่งยา');
@@ -167,15 +167,83 @@ export function PharmacyPanel() {
   }
 
   return <div className="stack pharmacy-workspace">
+    <ClinicalContext timeline={timeline} encounterId={encounterId} snapshot={basis.data} t={t} />
+    <div className="panel rx-workflow" aria-label={t('Prescription progress', 'สถานะใบสั่งยา')}>
+      <span className="rx-phase"><span className="rx-phase-number">1</span>{t('Medication screening', 'คัดกรองยา')}</span>
+      <span className="rx-phase-divider" aria-hidden/>
+      <span className="rx-phase"><span className="rx-phase-number">2</span>{t('Pharmacist review', 'เภสัชกรทบทวน')}</span>
+      <span className={`badge${currentReceipt ? ' badge-success' : mayConfirm ? ' badge-mint' : ' rx-attention'}`} role="status">{statusLabel}</span>
+    </div>
+    {criticalAlerts.length > 0 && <div className="rx-hold-note rx-critical" role="status">
+      <strong>{t('Critical alerts in the current report', 'สัญญาณวิกฤตในรายงานปัจจุบัน')}</strong>
+      <ul className="rx-critical-summary">{criticalAlerts.map((alert, index) => <li key={`${alert.rule_id}-${index}`}>{alert.message}</li>)}</ul>
+    </div>}
+    {replacementBatches.length > 0 && <p className="rx-hold-note rx-revision-status">
+      <strong>{t('Prescriber revised the order', 'ผู้สั่งยาแก้ไขใบสั่งยาแล้ว')}</strong> · {t('Compare versions in the prescription below.', 'ดูฉบับเปรียบเทียบในรายการใบสั่งยาด้านล่าง')}
+    </p>}
+    <div className="rx-work-columns">
+      <section className="panel stack" aria-labelledby="rx-prescriptions">
+        <header className="panel-header rx-row"><div><h2 id="rx-prescriptions">{t('Prescriptions', 'ใบสั่งยา')}</h2>
+          <p className="muted">{t('Active order batches for this visit', 'ชุดใบสั่งยาปัจจุบันของการเข้ารับบริการครั้งนี้')}</p></div>
+          <strong className="rx-count">{activeIds.length}</strong>
+        </header>
+        {!activeIds.length && <p className="muted">{t('No active prescription in this visit.', 'ยังไม่มีใบสั่งยาในครั้งนี้')}</p>}
+        {activeIds.map((id) => {
+          const batch = orders.get(id);
+          const held = heldOrders.get(id) ?? (lastReceipt?.kind === 'hold_prescription' && lastReceipt.encounter_id === encounterId
+            && lastReceipt.order_item_id === id ? lastReceipt : undefined);
+          if (!batch) return <p className="rx-hold-note" key={id}>{t('Order details unavailable', 'ไม่พบรายละเอียดใบสั่งยา')} · <span className="rx-code">{id}</span></p>;
+          const previousId = batch.supersedes_item_id;
+          const replacement = records.find((action) => action.kind === 'order_revised' && action.replacement_item_id === id);
+          const originalHold = records.find((action) => action.action_id === replacement?.related_action_id);
+          return <div className="stack" key={id}>
+            <PrescriptionBatch batch={batch} held={held} holdRouting={holdRouting(id)} prescriber={actorLabel(batch.ordered_by)} t={t} />
+            {previousId && <RevisionComparison previousId={previousId} previous={orders.get(previousId)} replacement={batch} hold={originalHold} t={t} />}
+          </div>;
+        })}
+      </section>
+      <section className="panel stack" aria-labelledby="rx-screening">
+        <header className="panel-header"><div><h2 id="rx-screening">{t('Medication screening', 'ผลคัดกรองยา')}</h2>
+        </div></header>
+        {!result && !review?.failure_code && <p className="muted" role="status">{review ? t('Screening in progress.', 'กำลังคัดกรองยา')
+          : t('A screening report appears after an order is submitted.', 'ผลคัดกรองจะแสดงหลังส่งใบสั่งยา')}</p>}
+        {currentGraphId && basis.isPending && <p className="muted" role="status">{t('Loading the screening evidence…', 'กำลังโหลดหลักฐานการคัดกรอง…')}</p>}
+        {(graph.isError || basis.isError) && <div className="rx-hold-note" role="alert">
+          <p>{errorMessage(graph.error ?? basis.error, t)}</p>
+          <button className="btn btn-secondary" type="button" onClick={() => {
+            if (graph.isError) void graph.refetch();
+            if (basis.isError) void basis.refetch();
+          }}>{t('Reload screening evidence', 'โหลดหลักฐานการคัดกรองอีกครั้ง')}</button>
+        </div>}
+        {!!redFlags.length && <div className="stack"><h3>{t('Red flags in this review', 'สัญญาณอันตรายในการทบทวนครั้งนี้')}</h3><AlertList alerts={redFlags} t={t} /></div>}
+        {result && <ScreeningOutput result={result} t={t} />}
+        {!!fallbackFlags.length && <details className="rx-details">
+          <summary>{t('Red flags from other assessments', 'สัญญาณอันตรายจากการประเมินอื่น')} ({fallbackFlags.length})</summary>
+          <div className="stack rx-details-body">{fallbackFlags.map((report) => <div className="stack" key={report.output_id}>
+            <div className="muted rx-code">{report.graph_id} · {timeLabel(report.produced_at, t)}</div>
+            <AlertList alerts={report.alerts ?? []} t={t} />
+          </div>)}</div>
+        </details>}
+        {priorGraphId && <details className="rx-details">
+          <summary>{t('Previous screening report', 'ผลคัดกรองก่อนหน้า')}</summary>
+          <div className="stack rx-details-body">
+            <p className="rx-hold-note">{t('This report is from an earlier assessment. Review requires the current screening.', 'ผลนี้มาจากการประเมินก่อนหน้า ต้องใช้ผลคัดกรองปัจจุบันในการทบทวน')}</p>
+            <span className="rx-code muted">{priorGraphId}</span>
+            {priorGraph.isError ? <p role="alert">{errorMessage(priorGraph.error, t)}</p>
+              : previousResult ? <ScreeningOutput result={previousResult} t={t} />
+                : <p className="muted">{priorGraph.isPending ? t('Loading previous report…', 'กำลังโหลดผลคัดกรองก่อนหน้า…')
+                  : t('No medication screening found in this earlier assessment.', 'ไม่พบผลคัดกรองยาในการประเมินก่อนหน้านี้')}</p>}
+          </div>
+        </details>}
+        {review && <details className="rx-details"><summary>{t('Screening graph reference', 'ข้อมูลอ้างอิงกราฟคัดกรอง')}</summary>
+          <p className="rx-details-body muted rx-code">{review.graph_id}</p>
+        </details>}
+      </section>
+    </div>
     <section className="panel stack rx-review-panel" aria-labelledby="rx-signoff">
       <header className="panel-header"><h2 id="rx-signoff">{t('Clinical review', 'ทบทวนใบสั่งยาโดยเภสัชกร')}</h2>
-        <span className={`badge${mayConfirm || currentReceipt ? ' badge-mint' : ' rx-attention'}`} role="status">{statusLabel}</span>
       </header>
       {basis.data && <p className="muted rx-assessment">{t('Screening assessment', 'การประเมินที่ใช้คัดกรอง')} · {timeLabel(basis.data.assessment_time, t)}</p>}
-      {criticalAlerts.length > 0 && <div className="rx-hold-note rx-critical" role="status">
-        <strong>{t('Critical alerts in the current report', 'สัญญาณวิกฤตในรายงานปัจจุบัน')}</strong>
-        <ul className="rx-critical-summary">{criticalAlerts.map((alert, index) => <li key={`${alert.rule_id}-${index}`}>{alert.message}</li>)}</ul>
-      </div>}
       {currentReceipt && <ReviewReceipt action={currentReceipt} reviewer={actorLabel(currentReceipt.actor_id)} t={t} />}
       {heldOrders.size > 0 && <p className="rx-hold-note" role="status">{t('Waiting for the prescriber to revise the held batch. A replacement starts a new screening.', 'รอผู้สั่งยาแก้ไขชุดใบสั่งยาที่ส่งกลับ ฉบับแก้ไขจะเริ่มการคัดกรองใหม่')}</p>}
       {review?.failure_code && <div className="rx-hold-note" role="status">
@@ -186,10 +254,7 @@ export function PharmacyPanel() {
         {requestError?.action === 'retry' && <p className="notice notice-error" role="alert">{requestError.message}</p>}
       </div>}
       {!reviewTarget && !holdTarget && (mayConfirm || eligibleHoldIds.length > 0) && <div className="inline rx-controls">
-        {mayConfirm && record && checkpoint && <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => {
-          setRequestError(null); setReviewTarget({ workId: record.work_item_id, revision: record.expected_revision, checkpointId: checkpoint.checkpoint_id });
-        }}>{t('Review screening results', 'ทบทวนผลคัดกรองยา')}</button>}
-        {hold && eligibleHoldIds.length === 1 && <button className="btn btn-secondary" type="button" disabled={!!busy} onClick={() => openHold(hold, eligibleHoldIds[0])}>
+        {hold && eligibleHoldIds.length === 1 && <button className="btn btn-secondary rx-revise" type="button" disabled={!!busy} onClick={() => openHold(hold, eligibleHoldIds[0])}>
           {t('Request revision', 'ขอแก้ไขใบสั่งยา')}
         </button>}
         {hold && eligibleHoldIds.length > 1 && <details className="rx-details rx-select-batch">
@@ -200,12 +265,10 @@ export function PharmacyPanel() {
             </button>
           </li>)}</ul>
         </details>}
+        {mayConfirm && record && checkpoint && <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => {
+          setRequestError(null); setReviewTarget({ workId: record.work_item_id, revision: record.expected_revision, checkpointId: checkpoint.checkpoint_id });
+        }}>{t('Review screening results', 'ทบทวนผลคัดกรองยา')}</button>}
       </div>}
-      {activeIds.length > 0 && <nav className="rx-evidence-links" aria-label={t('Pharmacy evidence', 'หลักฐานสำหรับทบทวนยา')}>
-        <a className="text-link" href="#rx-prescriptions">{t('Prescriptions', 'ใบสั่งยา')} ({activeIds.length})</a>
-        <a className="text-link" href="#rx-screening">{t('Screening findings', 'ผลคัดกรองยา')}{!!pairFindings && ` (${pairFindings} ${t('pairs with findings', 'คู่ยาที่มีผลตรวจ')})`}</a>
-        <a className="text-link" href="#rx-clinical-context">{t('Allergies and home medicines', 'ประวัติแพ้ยาและยาที่ใช้ประจำ')}</a>
-      </nav>}
       {holdTarget && <form onSubmit={holdOrder} className="stack rx-action" aria-labelledby="rx-hold-title">
         <h3 id="rx-hold-title">{t('Request prescription revision', 'ขอแก้ไขใบสั่งยา')}</h3>
         <p>{t('Order batch', 'ชุดใบสั่งยา')} · <span className="rx-code">{holdTarget.orderId}</span></p>
@@ -233,7 +296,7 @@ export function PharmacyPanel() {
       {reviewTarget && <div className="stack rx-action">
         {currentReviewForm && checkpoint && record ? <>
           <p><strong>{t('Batches covered by this review', 'ชุดใบสั่งยาที่อยู่ในการทบทวนนี้')}</strong> <span className="rx-code">{record.order_item_ids?.join(', ')}</span></p>
-          <p className="muted">{t('Use the current report and screening snapshot to assess the results below.', 'ใช้รายงานและหลักฐานการคัดกรองล่าสุดเพื่อประเมินผลด้านล่าง')}</p>
+          <p className="muted">{t('Use the current report and screening snapshot to assess these results.', 'ใช้รายงานและหลักฐานการคัดกรองล่าสุดเพื่อประเมินผล')}</p>
           <ReviewForm key={`${reviewTarget.checkpointId}-${reviewTarget.revision}`} checkpoint={checkpoint} onSubmit={recordReview}
             submitLabel={t('Record pharmacy review', 'บันทึกการทบทวนใบสั่งยา')} disabled={!!busy} />
         </> : <p className="rx-hold-note" role="alert">{staleText}</p>}
@@ -247,65 +310,5 @@ export function PharmacyPanel() {
         <div className="stack rx-details-body">{priorReceipts.map((action) => <ReviewReceipt key={action.action_id} action={action} reviewer={actorLabel(action.actor_id)} t={t} />)}</div>
       </details>}
     </section>
-
-    <section className="panel stack" aria-labelledby="rx-screening">
-      <header className="panel-header"><div><h2 id="rx-screening">{t('Medication screening', 'ผลคัดกรองยา')}</h2>
-      </div></header>
-      {!result && !review?.failure_code && <p className="muted" role="status">{review ? t('Screening in progress.', 'กำลังคัดกรองยา')
-        : t('A screening report appears after an order is submitted.', 'ผลคัดกรองจะแสดงหลังส่งใบสั่งยา')}</p>}
-      {currentGraphId && basis.isPending && <p className="muted" role="status">{t('Loading the screening evidence…', 'กำลังโหลดหลักฐานการคัดกรอง…')}</p>}
-      {(graph.isError || basis.isError) && <div className="rx-hold-note" role="alert">
-        <p>{errorMessage(graph.error ?? basis.error, t)}</p>
-        <button className="btn btn-secondary" type="button" onClick={() => {
-          if (graph.isError) void graph.refetch();
-          if (basis.isError) void basis.refetch();
-        }}>{t('Reload screening evidence', 'โหลดหลักฐานการคัดกรองอีกครั้ง')}</button>
-      </div>}
-      {!!redFlags.length && <div className="stack"><h3>{t('Red flags in this review', 'สัญญาณอันตรายในการทบทวนครั้งนี้')}</h3><AlertList alerts={redFlags} t={t} /></div>}
-      {result && <ScreeningOutput result={result} t={t} />}
-      {!!fallbackFlags.length && <details className="rx-details">
-        <summary>{t('Red flags from other assessments', 'สัญญาณอันตรายจากการประเมินอื่น')} ({fallbackFlags.length})</summary>
-        <div className="stack rx-details-body">{fallbackFlags.map((report) => <div className="stack" key={report.output_id}>
-          <div className="muted rx-code">{report.graph_id} · {timeLabel(report.produced_at, t)}</div>
-          <AlertList alerts={report.alerts ?? []} t={t} />
-        </div>)}</div>
-      </details>}
-      {priorGraphId && <details className="rx-details">
-        <summary>{t('Previous screening report', 'ผลคัดกรองก่อนหน้า')}</summary>
-        <div className="stack rx-details-body">
-          <p className="rx-hold-note">{t('This report is from an earlier assessment. Review requires the current screening.', 'ผลนี้มาจากการประเมินก่อนหน้า ต้องใช้ผลคัดกรองปัจจุบันในการทบทวน')}</p>
-          <span className="rx-code muted">{priorGraphId}</span>
-          {priorGraph.isError ? <p role="alert">{errorMessage(priorGraph.error, t)}</p>
-            : previousResult ? <ScreeningOutput result={previousResult} t={t} />
-              : <p className="muted">{priorGraph.isPending ? t('Loading previous report…', 'กำลังโหลดผลคัดกรองก่อนหน้า…')
-                : t('No medication screening found in this earlier assessment.', 'ไม่พบผลคัดกรองยาในการประเมินก่อนหน้านี้')}</p>}
-        </div>
-      </details>}
-      {review && <details className="rx-details"><summary>{t('Screening graph reference', 'ข้อมูลอ้างอิงกราฟคัดกรอง')}</summary>
-        <p className="rx-details-body muted rx-code">{review.graph_id}</p>
-      </details>}
-    </section>
-
-    <section className="panel stack" aria-labelledby="rx-prescriptions">
-      <header className="panel-header rx-row"><div><h2 id="rx-prescriptions">{t('Prescriptions', 'ใบสั่งยา')}</h2>
-        <p className="muted">{t('Active order batches for this visit', 'ชุดใบสั่งยาปัจจุบันของการเข้ารับบริการครั้งนี้')}</p></div>
-        <strong className="rx-count">{activeIds.length}</strong>
-      </header>
-      {!activeIds.length && <p className="muted">{t('No active prescription in this visit.', 'ยังไม่มีใบสั่งยาในครั้งนี้')}</p>}
-      {activeIds.map((id) => {
-        const batch = orders.get(id);
-        const held = heldOrders.get(id) ?? (lastReceipt?.kind === 'hold_prescription' && lastReceipt.encounter_id === encounterId
-          && lastReceipt.order_item_id === id ? lastReceipt : undefined);
-        if (!batch) return <p className="rx-hold-note" key={id}>{t('Order details unavailable', 'ไม่พบรายละเอียดใบสั่งยา')} · <span className="rx-code">{id}</span></p>;
-        const previousId = batch.supersedes_item_id;
-        const replacement = records.find((action) => action.kind === 'order_revised' && action.replacement_item_id === id);
-        const originalHold = records.find((action) => action.action_id === replacement?.related_action_id);
-        return <div className="stack" key={id}>
-          <PrescriptionBatch batch={batch} held={held} holdRouting={holdRouting(id)} prescriber={actorLabel(batch.ordered_by)} t={t} />
-          {previousId && <RevisionComparison previousId={previousId} previous={orders.get(previousId)} replacement={batch} hold={originalHold} t={t} />}
-        </div>;
-      })}
-    </section>
-    <ClinicalContext timeline={timeline} encounterId={encounterId} snapshot={basis.data} t={t} />
   </div>;
 }

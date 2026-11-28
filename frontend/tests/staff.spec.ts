@@ -38,8 +38,11 @@ async function openFromWorklist(page: Page, name: string) {
   await page.getByRole('searchbox', { name: 'Search worklist' }).fill(name);
   const row = page.locator('.queue-row').filter({ has: page.getByRole('heading', { name, exact: true }) });
   await expect(row).toHaveCount(1);
-  await row.getByRole('link', { name: 'Open visit' }).click();
-  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  const visitLink = row.getByRole('link', { name: /^(Open visit|Review prescription)$/ });
+  const target = await visitLink.getAttribute('href');
+  await visitLink.click();
+  await expect(page).toHaveURL(url => url.pathname === target);
+  await expect(page.getByRole('heading', { name, level: 1, exact: true })).toBeVisible();
   await expectStaffLayout(page);
 }
 
@@ -54,10 +57,10 @@ async function performIntake(page: Page, name: string) {
   await expectStaffLayout(page);
   await page.getByRole('spinbutton', { name: 'Age (optional)' }).fill('42');
   await page.getByRole('button', { name: 'Open encounter' }).click();
-  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  await expect(page).toHaveURL(url => /^\/encounters\/e-[^/]+$/.test(url.pathname));
+  await expect(page.getByRole('heading', { name, level: 1, exact: true })).toBeVisible();
   await expectStaffLayout(page);
   const visit = new URL(page.url()).pathname;
-  expect(visit).toMatch(/^\/encounters\/e-/);
   await page.getByRole('textbox', { name: 'Patient’s own words' }).fill('Synthetic intake fixture. Reports mild cough since yesterday.');
   await page.getByRole('button', { name: 'Save chief complaint' }).click();
   await expect(page.getByText('Chief complaint saved.', { exact: true })).toBeVisible();

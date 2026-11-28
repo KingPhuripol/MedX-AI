@@ -1,19 +1,19 @@
 'use client';
 
-import { Activity, AlertCircle, LoaderCircle } from 'lucide-react';
+import { AlertCircle, LoaderCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ApiError, errorMessage, type Translate } from '@/lib/api';
 import { useLocale } from './providers';
 
 export function Brand() {
-  return <span className="brand"><span className="brand-icon"><Activity size={22} aria-hidden/></span><strong>MedX<span> AI</span></strong></span>;
+  return <span className="brand">MedX</span>;
 }
 
 export function LanguageSwitch() {
   const { language, setLanguage, t } = useLocale();
   return <div className="language-switch" role="group" aria-label={t('Interface language', 'ภาษาอินเทอร์เฟซ')}>
     <button type="button" aria-pressed={language === 'th'} onClick={() => setLanguage('th')} lang="th">ไทย</button>
-    <button type="button" aria-pressed={language === 'en'} onClick={() => setLanguage('en')} lang="en">English</button>
+    <button type="button" aria-label="English" aria-pressed={language === 'en'} onClick={() => setLanguage('en')} lang="en">EN</button>
   </div>;
 }
 

@@ -1,17 +1,153 @@
 .doctor {
-  --doctor-edge: #e3ebe7;
-  --doctor-accent: #25664d;
-  --doctor-mint: #eff8f2;
-  --doctor-paper: #f7faf8;
   color: inherit;
   display: grid;
   gap: 1rem;
   min-width: 0;
 }
 
+.workGrid {
+  align-items: start;
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+
+.column {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+}
+
+.treatment {
+  display: grid;
+  gap: .75rem;
+}
+
+.treatmentContent > :global(.stack) > :global(.panel) {
+  border: 0;
+  border-radius: 0;
+  padding: .65rem 0 0;
+}
+
+.treatmentContent > :global(.stack) > :global(.panel) + :global(.panel) {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}
+
+.clinicalHeading {
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: .375rem .75rem;
+  justify-content: space-between;
+  padding-bottom: .65rem;
+}
+
+.clinicalHeading h2 {
+  align-items: center;
+  display: flex;
+  font-size: 1rem;
+  gap: .5rem;
+}
+
+.clinicalHeading svg {
+  flex: none;
+  color: var(--primary-dark);
+}
+
+.clinicalHeading time {
+  font-size: .825rem;
+}
+
+.medicationContext {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem 1.25rem;
+  margin: 0;
+  padding: .55rem .9rem;
+}
+
+.medicationContext > div {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .2rem .45rem;
+  min-width: 0;
+}
+
+.medicationContext dt {
+  color: #4a4e5c;
+  font-size: .825rem;
+}
+
+.medicationContext dd {
+  font-size: .85rem;
+  font-weight: 600;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.vitalGrid {
+  display: grid;
+  gap: .65rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+}
+
+.vitalGrid > div {
+  background: var(--canvas);
+  border: 1px solid var(--primary-subtle);
+  border-radius: .5rem;
+  min-width: 0;
+  padding: .55rem .75rem;
+}
+
+.vitalGrid dt,
+.patientFacts dt {
+  color: #4a4e5c;
+  font-size: .825rem;
+}
+
+.vitalGrid dd,
+.patientFacts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.vitalGrid dd {
+  font-variant-numeric: tabular-nums;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.vitalGrid dd small {
+  color: #4a4e5c;
+  font-size: .75rem;
+  font-weight: 400;
+  margin-inline-start: .35rem;
+}
+
+.patientFacts {
+  display: grid;
+  gap: .55rem;
+  margin: 0;
+}
+
+.sourceLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
 .tabs {
   align-items: stretch;
-  border-bottom: 1px solid var(--doctor-edge);
+  border-bottom: 1px solid var(--line);
   display: flex;
   flex-wrap: wrap;
   gap: .375rem;
@@ -23,23 +159,23 @@
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: .5rem .5rem 0 0;
-  color: #40594c;
+  color: #4a4e5c;
   cursor: pointer;
   display: inline-flex;
-  gap: .5rem;
+  gap: .375rem;
   min-height: 2.75rem;
-  padding: .625rem .875rem;
+  padding: .5rem .75rem;
   text-align: start;
 }
 
 .tab:hover,
 .activeTab {
-  background-color: var(--doctor-mint);
-  color: var(--doctor-accent);
+  background-color: var(--primary-light);
+  color: var(--primary-dark);
 }
 
 .activeTab {
-  border-bottom-color: var(--doctor-accent);
+  border-bottom-color: var(--primary-dark);
   font-weight: 650;
 }
 
@@ -51,7 +187,7 @@
 .tab:focus-visible,
 .productButton:focus-visible,
 .details summary:focus-visible {
-  outline: 2px solid var(--doctor-accent);
+  outline: 2px solid var(--primary-dark);
   outline-offset: 2px;
 }
 
@@ -73,13 +209,13 @@
 }
 
 .handoff {
-  background: var(--doctor-mint);
-  border: 1px solid var(--doctor-edge);
-  border-radius: .75rem;
+  background: var(--primary-light);
+  border: 1px solid var(--primary-subtle);
+  border-radius: .5rem;
   display: grid;
-  gap: .65rem;
-  grid-template-columns: minmax(12rem, .7fr) minmax(0, 1fr);
-  padding: 1rem;
+  gap: .5rem;
+  overflow-wrap: anywhere;
+  padding: .75rem;
 }
 
 .handoff p,
@@ -90,8 +226,8 @@
 }
 
 .details {
-  background-color: var(--doctor-paper);
-  border: 1px solid var(--doctor-edge);
+  background-color: var(--canvas);
+  border: 1px solid var(--line);
   border-radius: .65rem;
   min-width: 0;
   padding: .8rem .9rem;
@@ -151,16 +287,16 @@
 
 .success,
 .hold {
-  border-inline-start: 3px solid #4b9a70;
-  background: var(--doctor-mint);
-  border-radius: .55rem;
+  border-inline-start: 3px solid #2e9e6b;
+  background: var(--success);
+  border-radius: .5rem;
   overflow-wrap: anywhere;
   padding: .8rem 1rem;
 }
 
 .hold {
-  background: #fff7e9;
-  border-color: #b5752c;
+  background: var(--warm);
+  border-color: #e69a0e;
 }
 
 .fieldset {
@@ -180,8 +316,8 @@
 .medicineEditor,
 .confirmation,
 .screening {
-  background: var(--doctor-paper);
-  border: 1px solid var(--doctor-edge);
+  background: var(--canvas);
+  border: 1px solid var(--line);
   border-radius: .75rem;
   display: grid;
   gap: .75rem;
@@ -190,13 +326,35 @@
 }
 
 .screening {
-  background: #f7fbf8;
   justify-items: start;
 }
 
 .confirmation {
-  background: #f1f9f3;
-  border-color: #cbded1;
+  background: var(--primary-light);
+  border-color: var(--primary-subtle);
+}
+
+.prescriptionReview {
+  background: var(--surface);
+  border-color: var(--line);
+  border-radius: .5rem;
+  padding-block-end: 0;
+}
+
+.prescriptionActions {
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  justify-content: flex-end;
+  padding-block: .75rem;
+}
+
+.prescriptionReview > .prescriptionActions {
+  margin-inline: -1rem;
+  padding-inline: 1rem;
+  border-radius: 0 0 .5rem .5rem;
 }
 
 .screening p,
@@ -227,7 +385,7 @@
 
 .productResults {
   background: white;
-  border: 1px solid var(--doctor-edge);
+  border: 1px solid var(--line);
   border-radius: .55rem;
   max-height: min(16rem, 45vh);
   overflow: auto;
@@ -235,7 +393,7 @@
 
 .productResults li + li,
 .medicationLines li + li {
-  border-top: 1px solid var(--doctor-edge);
+  border-top: 1px solid var(--line);
 }
 
 .productButton {
@@ -252,7 +410,7 @@
 }
 
 .productButton:hover {
-  background-color: var(--doctor-mint);
+  background-color: var(--primary-light);
 }
 
 .catalogueTag {
@@ -283,19 +441,30 @@
 
 .comparison > div {
   background: white;
-  border: 1px solid var(--doctor-edge);
+  border: 1px solid var(--line);
   border-radius: .55rem;
   min-width: 0;
   padding: .8rem;
 }
 
+@media (max-width: 1030px) {
+  .medicationFields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 850px) {
+  .workGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 630px) {
-  .handoff,
   .comparison {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .medicationFields {
+  .vitalGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -328,4 +497,4 @@
   font-weight: 650;
 }
 
-.sectionNav a:hover { background: var(--mint); }
+.sectionNav a:hover { background: var(--primary-light); }

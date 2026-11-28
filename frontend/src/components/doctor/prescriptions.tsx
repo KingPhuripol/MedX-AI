@@ -1,7 +1,7 @@
 "use client";
 
 import { ClipboardList, Plus, Search, ShieldCheck, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useEncounter } from "@/components/case-context";
@@ -222,6 +222,10 @@ export function PrescriptionForm({ original, onSaved, onCancel, disabled = false
   const [saving, setSaving] = useState(false);
   const submitLock = useRef(false);
   const previousSubmission = useRef<{ draft: string; itemId: string } | null>(null);
+  const draftForm = useRef<HTMLFormElement>(null);
+  const confirmationHeading = useRef<HTMLHeadingElement>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const restoreDraftFocus = useRef(false);
   const [error, setError] = useState("");
   const errorRef = useRef<HTMLParagraphElement>(null);
   const [screening, setScreening] = useState(false);
@@ -232,6 +236,16 @@ export function PrescriptionForm({ original, onSaved, onCancel, disabled = false
   const usable = prepared.every((medication) => medication.name && (
     medication.dose_value == null || (Number.isFinite(medication.dose_value) && medication.dose_value >= 0)
   ));
+
+  useEffect(() => {
+    if (submission) {
+      confirmationHeading.current?.focus();
+    } else if (restoreDraftFocus.current) {
+      restoreDraftFocus.current = false;
+      const target = reviewButton.current?.disabled ? draftForm.current?.querySelector<HTMLInputElement>("input:not(:disabled)") : reviewButton.current;
+      target?.focus();
+    }
+  }, [submission]);
 
   function openConfirmation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -286,23 +300,26 @@ export function PrescriptionForm({ original, onSaved, onCancel, disabled = false
   const screeningError = screened?.draft === snapshot ? screened.error : undefined;
 
   return (
-    <form className="stack" onSubmit={openConfirmation}>
+    <form ref={draftForm} className="stack" onSubmit={openConfirmation}>
       {disabled && <p className="notice" role="status">{t("This draft is paused because the visit changed. Review the current work before submitting.", "พักฉบับร่างนี้ไว้เนื่องจากข้อมูลเปลี่ยนแปลง โปรดตรวจสอบงานปัจจุบันก่อนส่ง")}</p>}
       {submission ? (
-        <section className={styles.confirmation} aria-label={t("Confirm prescription submission", "ยืนยันการส่งใบสั่งยา")}>
+        <section className={`${styles.confirmation} ${styles.prescriptionReview}`} aria-label={t("Confirm prescription submission", "ยืนยันการส่งใบสั่งยา")}>
           <div className={styles.sectionHeading}>
-            <h4>{original ? t("Confirm replacement", "ยืนยันรายการยาทดแทน") : t("Confirm new prescription", "ยืนยันใบสั่งยาใหม่")}</h4>
+            <h4 ref={confirmationHeading} tabIndex={-1}>{original ? t("Confirm replacement", "ยืนยันรายการยาทดแทน") : t("Confirm new prescription", "ยืนยันใบสั่งยาใหม่")}</h4>
             <ClipboardList size={19} aria-hidden />
           </div>
           <p>{t("Saving this batch starts a new screening for pharmacy review.", "การบันทึกรายการยาชุดนี้จะเริ่มการคัดกรองใหม่เพื่อให้เภสัชกรตรวจสอบ")}</p>
           {original ? <RevisionComparison before={original.entries ?? []} after={submission.entries} t={t} /> : <MedicationLines entries={submission.entries} />}
           {error && <p className="notice notice-error" role="alert" ref={errorRef} tabIndex={-1}>{error}</p>}
-          <div className="inline">
-            <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => setSubmission(null)}>{t("Back to draft", "กลับไปแก้ไข")}</button>
+          <footer className={styles.prescriptionActions}>
+            <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => {
+              restoreDraftFocus.current = true;
+              setSubmission(null);
+            }}>{t("Back to draft", "กลับไปแก้ไข")}</button>
             <button type="button" className="btn btn-primary" disabled={saving || disabled} onClick={submit}>
               {saving ? t("Saving…", "กำลังบันทึก…") : original ? t("Save replacement", "บันทึกรายการทดแทน") : t("Save prescription", "บันทึกใบสั่งยา")}
             </button>
-          </div>
+          </footer>
         </section>
       ) : (
         <>
@@ -332,10 +349,10 @@ export function PrescriptionForm({ original, onSaved, onCancel, disabled = false
           </div>
           {screeningError && <p className="notice" role="status">{screeningError}</p>}
           {report && <ScreeningPreview report={report} t={t} />}
-          <div className="inline">
+          <footer className={styles.prescriptionActions}>
             <button type="button" className="btn btn-secondary" onClick={onCancel}>{t("Cancel draft", "ยกเลิกฉบับร่าง")}</button>
-            <button type="submit" className="btn btn-primary" disabled={!usable || disabled}>{t("Review draft", "ตรวจทานฉบับร่าง")}</button>
-          </div>
+            <button ref={reviewButton} type="submit" className="btn btn-primary" disabled={!usable || disabled}>{t("Review draft", "ตรวจทานฉบับร่าง")}</button>
+          </footer>
         </>
       )}
     </form>

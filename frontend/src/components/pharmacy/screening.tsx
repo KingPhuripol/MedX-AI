@@ -29,7 +29,7 @@ function referenceHref(value: string | null) {
   }
 }
 
-export function reportedPairs(report: Report) {
+function reportedPairs(report: Report) {
   return report.pairs.filter((pair) => pair.status === 'potential' || pair.interactions.length > 0
     || (pair.ddinter?.interactions.length ?? 0) > 0 || Object.keys(pair.shared_substances).length > 0);
 }
@@ -110,18 +110,33 @@ function Coverage({ report, t }: { report: Report; t: Translate }) {
 }
 
 export function ScreeningOutput({ result, t }: { result: Schema<'MedicationIssues'>; t: Translate }) {
+  const issues = result.issues ?? [];
+  const isAllergyCheck = (issue: Schema<'MedicationIssue'>) => issue.rule_id === 'pharma.tmt.allergy_not_checked';
+  const isAllergyIssue = (issue: Schema<'MedicationIssue'>) => issue.issue_type === 'allergy_conflict' || isAllergyCheck(issue);
+  const allergyIssues = issues.filter(isAllergyIssue);
+  const checks = new Map<string, typeof issues>();
+  for (const issue of issues) {
+    if (isAllergyIssue(issue)) continue;
+    const label = issueLabel(issue.issue_type, t);
+    const group = checks.get(label) ?? [];
+    group.push(issue);
+    checks.set(label, group);
+  }
+  const findings = (group: typeof issues) => <ul className="rx-findings">
+    {group.map((issue, index) => <li key={`${issue.rule_id}-${index}`}>
+      <div className="rx-row"><strong>{isAllergyCheck(issue) ? t('Allergy check incomplete', 'ตรวจสอบการแพ้ยาไม่ครบ') : issueLabel(issue.issue_type, t)}</strong><span className="rx-code muted">{issue.rule_id}</span></div>
+      <p>{issue.drugs.map(drug => drug.name).join(', ')}</p>
+      {issue.explanation && <p>{issue.explanation}</p>}
+      {!!issue.conflicting_sources?.length && <div className="muted rx-code">{t('Evidence', 'หลักฐาน')} · {issue.conflicting_sources.join(', ')}</div>}
+    </li>)}
+  </ul>;
   return (
     <div className="stack">
-      {result.issues?.length ? <ul className="rx-findings">
-        {result.issues.map((issue, index) => (
-          <li key={`${issue.rule_id}-${index}`}>
-            <div className="rx-row"><strong>{issueLabel(issue.issue_type, t)}</strong><span className="rx-code muted">{issue.rule_id}</span></div>
-            <p>{issue.drugs.map((drug) => drug.name).join(', ')}</p>
-            {issue.explanation && <p>{issue.explanation}</p>}
-            {!!issue.conflicting_sources?.length && <div className="muted rx-code">{t('Evidence', 'หลักฐาน')} · {issue.conflicting_sources.join(', ')}</div>}
-          </li>
-        ))}
-      </ul> : <p className="muted">{t('Reconciliation rules reported no issues for this screening.', 'กฎการตรวจสอบรายการยาไม่พบประเด็นในผลตรวจครั้งนี้')}</p>}
+      {!!allergyIssues.length && findings(allergyIssues)}
+      {[...checks].map(([label, group]) => <details className="rx-details" key={label}>
+        <summary>{label} ({group.length})</summary><div className="rx-details-body">{findings(group)}</div>
+      </details>)}
+      {!issues.length && <p className="muted">{t('Reconciliation rules reported no issues for this screening.', 'กฎการตรวจสอบรายการยาไม่พบประเด็นในผลตรวจครั้งนี้')}</p>}
       {result.fest_screening ? <Coverage report={result.fest_screening} t={t} />
         : <p className="rx-hold-note">{t('This report has no interaction-source coverage data.', 'รายงานนี้ไม่มีข้อมูลความครอบคลุมของแหล่งตรวจอันตรกิริยาระหว่างยา')}</p>}
     </div>
@@ -158,12 +173,21 @@ export function ClinicalContext({ timeline, encounterId, snapshot, t }: {
     taking: t('Taking', 'ใช้อยู่'), on_hold: t('On hold', 'หยุดชั่วคราว'),
     stopped: t('Stopped', 'หยุดใช้แล้ว'), unsure: t('Unsure', 'ไม่แน่ใจ'),
   };
-  return <section className="panel stack" aria-labelledby="rx-clinical-context">
-    <header className="panel-header"><div>
-      <h2 id="rx-clinical-context">{t('Allergies and home medicines', 'ประวัติแพ้ยาและยาที่ใช้ประจำ')}</h2>
-      <p className="muted">{snapshot ? `${t('Screening snapshot', 'ข้อมูลที่ใช้คัดกรอง')} · ${timeLabel(snapshot.assessment_time, t)}`
-        : t('Patient timeline', 'ประวัติของผู้ป่วย')}</p>
-    </div></header>
+  const allergySummary = latestAllergy ? [statusLabels[latestAllergy.status], ...(latestAllergy.allergens ?? []),
+    latestAllergy.encounter_id !== encounterId && t('Earlier visit', 'ครั้งก่อน')].filter(Boolean).join(' · ')
+    : t('No assessment recorded', 'ยังไม่ได้บันทึก');
+  const homeSummary = reviewed ? reviewed.entries.map(entry => `${entry.medication.name} (${useLabels[entry.current_use]})`).join(', ')
+    || t('Reviewed, none listed', 'ทบทวนแล้ว ไม่มีรายการ') : t('No verified review', 'ยังไม่ได้ยืนยัน');
+  return <section className="panel stack rx-context" aria-labelledby="rx-clinical-context">
+    <h2 className="sr-only" id="rx-clinical-context">{t('Allergies and home medicines', 'ประวัติแพ้ยาและยาที่ใช้ประจำ')}</h2>
+    <dl className="rx-context-summary">
+      <div><dt>{t('Allergies', 'ประวัติแพ้ยา')}</dt><dd className={latestAllergy?.status === 'present' ? 'badge badge-danger' : undefined}>{allergySummary}</dd></div>
+      <div><dt>{t('Home medicines', 'ยาที่ใช้ประจำ')}</dt><dd>{homeSummary}</dd></div>
+    </dl>
+    <details className="rx-context-source">
+      <summary>{snapshot ? `${t('Screening snapshot', 'ข้อมูลที่ใช้คัดกรอง')} · ${timeLabel(snapshot.assessment_time, t)}` : t('Patient timeline', 'ประวัติของผู้ป่วย')}
+        {!!earlierAllergens.length && <span className="rx-allergen-summary">{t('Earlier documented allergens', 'สารก่อภูมิแพ้ที่บันทึกไว้ก่อนหน้า')} · {earlierAllergens.join(', ')}</span>}
+      </summary>
     <div className="rx-context-grid">
       <div className="stack">
         <h3>{t('Documented allergies', 'ประวัติแพ้ยาที่บันทึกไว้')}</h3>
@@ -208,5 +232,6 @@ export function ClinicalContext({ timeline, encounterId, snapshot, t }: {
         </details>}
       </div>
     </div>
+    </details>
   </section>;
 }

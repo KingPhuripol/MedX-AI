@@ -1,10 +1,10 @@
 'use client';
 
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, ClipboardList, Clock3, FolderOpen, Plus, RefreshCw, Search } from 'lucide-react';
+import { ArrowRight, Plus, RefreshCw, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, errorMessage, key, type Schema } from '@/lib/api';
 import { BlockedLabel, displayDate, Failure, Loading, WorkLabel } from './common';
 import { useLocale } from './providers';
@@ -13,8 +13,28 @@ import styles from './worklist.module.css';
 
 export const patientOptions = (id: string) => ({ queryKey: ['patient', id], queryFn: () => api.get<Schema<'Patient'>>(`/patients/${key(id)}`) });
 export const workflowOptions = (id: string) => ({ queryKey: ['workflow', id], queryFn: () => api.get<Schema<'EncounterWorkflow'>>(`/encounters/${key(id)}/workflow`) });
-const groups = ['all', 'ready', 'blocked'] as const;
+const groups = ['all', 'critical', 'ready', 'blocked'] as const;
 type Group = typeof groups[number];
+const metrics = ['critical', 'blocked', 'ready', 'all'] as const;
+
+const stageByRole = { nurse: 't1', doctor: 't2', pharmacist: 't3' } as const;
+
+function formatElapsed(iso: string, now: number, formatter: Intl.RelativeTimeFormat) {
+  const timestamp = Date.parse(iso);
+  if (!Number.isFinite(timestamp)) return null;
+  const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000));
+  if (minutes >= 1440) return formatter.format(-Math.floor(minutes / 1440), 'day');
+  if (minutes >= 60) return formatter.format(-Math.floor(minutes / 60), 'hour');
+  return formatter.format(-minutes, 'minute');
+}
+
+function hasCriticalAlert(workflow: Schema<'EncounterWorkflow'> | undefined, tasks: Schema<'WorkItemView'>[]) {
+  if (!workflow?.alerts?.length) return false;
+  const stages = new Set(tasks.flatMap(task => task.owner_role === 'admin' ? [] : [stageByRole[task.owner_role]]));
+  const graphs = new Set(workflow.reviews?.filter(review => stages.has(review.stage)).map(review => review.graph_id));
+  for (const task of tasks) if (task.graph_id) graphs.add(task.graph_id);
+  return workflow.alerts.some(output => graphs.has(output.graph_id) && output.alerts?.some(alert => alert.severity === 'critical'));
+}
 
 export function useWorklist() {
   const user = useStaff();
@@ -34,7 +54,13 @@ export function useWorklist() {
   const rows = grouped.map((row, index) => {
     const workflow = workflows[index].data;
     const patient = workflow ? byPatient.get(workflow.encounter.patient_id) : undefined;
-    return { ...row, workflow, patient, ready: row.tasks.some(task => task.status === 'open') };
+    return {
+      ...row,
+      workflow,
+      patient,
+      ready: row.tasks.some(task => task.status === 'open'),
+      critical: hasCriticalAlert(workflow, row.tasks),
+    };
   });
   return { list, rows, detailsError: workflows.some(q => q.isError) || patients.some(q => q.isError) };
 }
@@ -112,9 +138,24 @@ export function Worklist() {
   const [filter, setFilter] = useState<Group>('all');
   const [search, setSearch] = useState('');
   const [start, setStart] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const startTrigger = useRef<HTMLButtonElement>(null);
+  const elapsedFormatter = useMemo(() => new Intl.RelativeTimeFormat(language, { style: 'short', numeric: 'auto' }), [language]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const canStart = ['nurse', 'doctor', 'admin'].includes(user.role);
-  const heading = user.role === 'nurse' ? t('Nurse worklist', 'รายการงานพยาบาล') : user.role === 'doctor' ? t('Doctor worklist', 'รายการงานแพทย์') : user.role === 'pharmacist' ? t('Pharmacy worklist', 'รายการงานเภสัชกรรม') : t('Staff worklist', 'รายการงานบุคลากร');
+  const heading = user.role === 'nurse' ? t('Nurse worklist', 'คิวคัดกรอง') : user.role === 'doctor' ? t('Doctor worklist', 'คิวผู้ป่วย') : user.role === 'pharmacist' ? t('Pharmacy worklist', 'คิวใบสั่งยา') : t('Staff worklist', 'คิวงานบุคลากร');
+  const subheading = user.role === 'nurse'
+    ? t('Review the intake queue and prepare handoffs to the doctor.', 'จัดลำดับการคัดกรองและติดตามการส่งต่อให้แพทย์')
+    : user.role === 'doctor'
+      ? t('Review handoffs, results, and prescriptions returned for revision.', 'ตรวจรายการส่งต่อ ผลตรวจ และใบสั่งยาที่ส่งกลับมาแก้ไข')
+      : user.role === 'pharmacist'
+        ? t('Track prescriptions and revisions ready for pharmacy review.', 'ติดตามใบสั่งยาใหม่และใบสั่งยาที่รอทบทวน')
+        : t('Track active encounters and review their current status.', 'ติดตามการรับบริการและสถานะล่าสุด');
   const empty = user.role === 'nurse' ? {
     title: t('No patients awaiting intake', 'ไม่มีผู้ป่วยรอคัดกรอง'),
     detail: t('Start an encounter to record symptoms and vital signs and prepare the handoff.', 'เริ่มการรับบริการเพื่อบันทึกอาการและสัญญาณชีพก่อนส่งต่อให้แพทย์'),
@@ -129,48 +170,82 @@ export function Worklist() {
     detail: t('Active work from the care team appears here.', 'งานที่ทีมดูแลกำลังดำเนินการจะแสดงที่นี่'),
   };
   const ready = rows.filter(row => row.ready).length;
-  const labels: Record<Group, string> = { all: t('All work', 'งานทั้งหมด'), ready: t('Ready to act', 'พร้อมดำเนินการ'), blocked: t('Waiting or blocked', 'รอหรือยังดำเนินการไม่ได้') };
-  const totals: Record<Group, number> = { all: rows.length, ready, blocked: rows.length - ready };
-  const displayed = rows.filter(row => (filter === 'all' || (filter === 'ready') === row.ready)
+  const labels: Record<Group, string> = {
+    all: t('All', 'ทั้งหมด'), critical: t('Critical alerts', 'สัญญาณเตือนวิกฤต'),
+    ready: t('Ready', 'พร้อมดำเนินการ'), blocked: t('Waiting', 'กำลังรอ'),
+  };
+  const summaries: Record<Group, string> = {
+    all: t('All active encounters', 'การรับบริการที่อยู่ในคิวทั้งหมด'),
+    critical: t('Critical flags in the current work', 'พบสัญญาณวิกฤตในงานปัจจุบัน'),
+    ready: t('Can be handled now', 'สามารถดำเนินการได้ทันที'),
+    blocked: t('Processing or awaiting a required step', 'กำลังประมวลผลหรือรอขั้นตอนที่จำเป็น'),
+  };
+  const totals: Record<Group, number> = { all: rows.length, critical: rows.filter(row => row.critical).length, ready, blocked: rows.length - ready };
+  const displayed = rows.filter(row => (filter === 'all' || (filter === 'critical' ? row.critical : (filter === 'ready') === row.ready))
     && [row.id, row.workflow?.encounter.patient_id, row.patient?.display_name, ...row.tasks.map(task => WorkLabel(task.kind, t))]
-      .filter(Boolean).join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
-  const count = displayed.length === rows.length
-    ? t(`${rows.length} ${rows.length === 1 ? 'encounter' : 'encounters'}`, `${rows.length} การรับบริการ`)
-    : t(`${displayed.length} of ${rows.length} ${rows.length === 1 ? 'encounter' : 'encounters'}`, `${displayed.length} จาก ${rows.length} การรับบริการ`);
+      .filter(Boolean).join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+    .sort((first, second) => Number(second.critical) - Number(first.critical));
   const startButton = <button ref={startTrigger} type="button" className="btn btn-primary" onClick={() => setStart(true)}><Plus size={18} aria-hidden/>{t('Start encounter', 'เริ่มการรับบริการ')}</button>;
   const clearFilters = () => { setFilter('all'); setSearch(''); };
-  return <div className={`stack page-stack ${styles.page}`}>
-    <section className="page-heading"><div><h1>{heading}</h1></div>
-      {canStart && !start && rows.length > 0 && startButton}</section>
+  return <div className={`stack ${styles.page}`}>
+    <header className={styles.heading}><div><h1>{heading}</h1><p>{subheading}</p></div>
+      {canStart && !start && startButton}</header>
     {start && <StartVisit close={() => { setStart(false); requestAnimationFrame(() => startTrigger.current?.focus()); }}/>}
-    {list.isPending ? <Loading/> : list.isError && !list.data ? <Failure error={list.error} retry={() => void list.refetch()}/> : rows.length === 0 ? !start && <section className={`panel ${styles.empty}`} aria-labelledby="worklist-empty-title">
-      <span className={styles.emptyIcon}><ClipboardList size={24} aria-hidden/></span>
-      <div className={styles.emptyCopy}><h2 id="worklist-empty-title">{empty.title}</h2><p>{empty.detail}</p></div>
-      {canStart ? startButton : <Link className="btn btn-secondary" href="/history">{t('View visit history', 'ดูประวัติการรับบริการ')}<ArrowRight size={16} aria-hidden/></Link>}
-    </section> : <>
+    {list.isPending ? <Loading/> : list.isError && !list.data ? <Failure error={list.error} retry={() => void list.refetch()}/> : <>
       {list.isError && <Failure error={list.error} retry={() => void list.refetch()}/>}
-      <div className="stat-grid">{groups.map((group, index) => {
-        const Icon = [ClipboardList, FolderOpen, Clock3][index];
-        return <button key={group} type="button" className={`stat-card stat-${group}`} aria-pressed={filter === group} onClick={() => setFilter(group)}>
-          <span className="stat-icon"><Icon size={21} aria-hidden/></span><span><span className="stat-label">{labels[group]}</span><strong>{totals[group]}</strong></span>
-        </button>;
-      })}</div>
-      <section className="panel queue-panel" aria-labelledby="queue-title">
-        <div className="panel-header queue-header"><div><h2 id="queue-title">{t('Encounter work', 'งานตามการรับบริการ')}</h2><p className="muted">{count}</p></div>
-          <div className="inline"><label className="search-control"><Search size={18} aria-hidden/><input type="search" aria-label={t('Search worklist', 'ค้นหารายการงาน')} placeholder={t('Search name or ID', 'ค้นหาชื่อหรือหมายเลข')} value={search} onChange={event => setSearch(event.target.value)}/></label>
-            <button type="button" className="btn btn-icon" aria-label={t('Refresh worklist', 'รีเฟรชรายการงาน')} onClick={() => void list.refetch()}><RefreshCw size={17} className={list.isFetching ? 'spin' : ''} aria-hidden/></button></div></div>
+      <dl className={styles.metrics} aria-label={t('Worklist summary', 'สรุปรายการในคิว')}>
+        {metrics.map(group => <div key={group} className={styles.metric} data-tone={group} data-alert={group === 'critical' && totals.critical > 0 || undefined}>
+          <dt>{group === 'all' ? t('In the queue', 'ในคิวทั้งหมด') : labels[group]}</dt>
+          <dd className={styles.metricNumber}>{totals[group]}</dd>
+          <dd className={styles.metricSummary}>{summaries[group]}</dd>
+        </div>)}
+      </dl>
+      <section className={styles.queue} aria-label={t('Encounter work', 'งานตามการรับบริการ')}>
+        <div className={styles.toolbar}>
+          <label className={styles.search}>
+            <input type="search" aria-label={t('Search worklist', 'ค้นหารายการงาน')} placeholder={t('Search name or ID', 'ค้นหาชื่อหรือหมายเลข')} value={search} onChange={event => setSearch(event.target.value)}/>
+            <Search size={16} aria-hidden/>
+          </label>
+          <div className={styles.filters} role="group" aria-label={t('Filter worklist', 'ตัวกรองคิว')}>
+            {groups.map(group => <button key={group} type="button" aria-pressed={filter === group} onClick={() => setFilter(group)}>{labels[group]} {totals[group]}</button>)}
+          </div>
+          <button type="button" className={styles.refresh} aria-label={t('Refresh worklist', 'รีเฟรชรายการงาน')} onClick={() => void list.refetch()}><RefreshCw size={16} className={list.isFetching ? 'spin' : ''} aria-hidden/></button>
+        </div>
         {detailsError && <p className="notice">{t('Some patient names could not be loaded. Encounters can still be opened by ID.', 'ไม่สามารถโหลดชื่อผู้ป่วยบางรายการ แต่ยังเปิดตามหมายเลขได้')}</p>}
-        {displayed.length === 0 ? <div className={styles.noMatches}>
+        {rows.length === 0 ? <div className={styles.empty}>
+          <div className={styles.emptyCopy}><h2>{empty.title}</h2><p>{empty.detail}</p></div>
+          {!canStart && <Link className="btn btn-secondary" href="/history">{t('View visit history', 'ดูประวัติการรับบริการ')}<ArrowRight size={16} aria-hidden/></Link>}
+        </div> : displayed.length === 0 ? <div className={styles.empty}>
           <div className={styles.emptyCopy}><h3>{t('No matching work', 'ไม่พบงานที่ตรงกับการค้นหา')}</h3><p>{t('Change the search or filters to see other encounters.', 'ปรับคำค้นหรือตัวกรองเพื่อดูการรับบริการอื่น')}</p></div>
           <button type="button" className="btn btn-secondary" onClick={clearFilters}>{t('Reset search and filters', 'ล้างการค้นหาและตัวกรอง')}</button>
-        </div> : <div className="queue-rows">
-          {displayed.map(({ id, tasks, workflow, patient, ready: isReady }) => {
-            const latest = [...tasks].sort((a,b) => b.updated_at.localeCompare(a.updated_at))[0];
-            return <article className="queue-row" key={id}>
-              <div className="queue-person"><span className="patient-mark" aria-hidden>{patient?.display_name.trim().slice(0, 2) || 'MX'}</span><div><h3>{patient?.display_name || workflow?.encounter.patient_id || id}</h3><small className="muted machine queue-encounter-id" title={id}>{id}</small></div></div>
-              <div className="queue-tags">{tasks.map(task => <span className={`badge ${task.status === 'open' ? 'badge-mint' : 'badge-warm'}`} key={task.work_item_id}>{WorkLabel(task.kind, t)}{task.status === 'blocked' && <> · {BlockedLabel(task.blocked_reason, t)}</>}</span>)}</div>
-              <div className="queue-meta"><time dateTime={latest.updated_at}>{displayDate(latest.updated_at, language)}</time>{workflow?.encounter.retired_at && <small>{t('Previous intake', 'การรับผู้ป่วยครั้งก่อน')}</small>}</div>
-              <Link className={`btn ${isReady ? 'btn-primary' : 'btn-secondary'}`} href={`/encounters/${key(id)}`}>{t('Open visit', 'เปิดเคส')}<ArrowRight size={16} aria-hidden/></Link>
+        </div> : <div className={styles.rows}>
+          {displayed.map(({ id, tasks, workflow, patient, ready: isReady, critical }) => {
+            const updated = tasks.reduce((latest, task) => latest > task.updated_at ? latest : task.updated_at, '');
+            const timestamp = workflow?.encounter.opened_at || updated;
+            const elapsed = formatElapsed(timestamp, now, elapsedFormatter);
+            const reviewPrescription = user.role === 'pharmacist' && tasks.some(task => task.kind === 'pharmacy_review' && task.status === 'open');
+            const openLabel = reviewPrescription ? t('Review prescription', 'ตรวจใบสั่งยา') : t('Open visit', 'เปิดเคส');
+            return <article className={`queue-row ${styles.row}`} key={id} data-critical={critical || undefined}>
+              <div className={styles.rowDetails}>
+                <div className={styles.rowTitle}>
+                  <span className={styles.reference} title={id}>{id}</span>
+                  <h3>{patient?.display_name || workflow?.encounter.patient_id || t('Patient name loading', 'กำลังโหลดชื่อผู้ป่วย')}</h3>
+                  <div className={styles.status}>
+                    {critical && <span className={styles.pill} data-tone="critical">{t('Critical alert', 'สัญญาณเตือนวิกฤต')}</span>}
+                    {tasks.map(task => <span className={styles.pill} data-tone={task.status} key={task.work_item_id}>{WorkLabel(task.kind, t)}{task.status === 'blocked' && <> · {BlockedLabel(task.blocked_reason, t)}</>}</span>)}
+                  </div>
+                </div>
+                {workflow && <div className={styles.meta}>
+                  <span>{workflow.encounter.retired_at ? t('Previous intake', 'การรับผู้ป่วยครั้งก่อน') : t('Opened', 'เปิดเคสเมื่อ')}</span>
+                  <time dateTime={workflow.encounter.opened_at}>{displayDate(workflow.encounter.opened_at, language)}</time>
+                </div>}
+              </div>
+              <div className={styles.rowEnd}>
+                {elapsed && <time className={styles.elapsed} dateTime={timestamp} title={displayDate(timestamp, language)}>
+                  {workflow ? t(`Opened ${elapsed}`, `เปิดเคส ${elapsed}`) : t(`Updated ${elapsed}`, `อัปเดต ${elapsed}`)}
+                </time>}
+                <Link className={`btn ${isReady ? 'btn-primary' : 'btn-secondary'} ${styles.open}`} href={`/encounters/${key(id)}`}>{openLabel}</Link>
+              </div>
             </article>;
           })}
         </div>}

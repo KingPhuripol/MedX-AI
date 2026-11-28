@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { expectStaffLayout } from './shell';
+import { expectStaffLayout, watchStaffLayout } from './shell';
 
 test('language, guarded return path, and sign-out across tabs', async ({ page, context, request, baseURL }) => {
   await context.addCookies([{ name: 'medx-language', value: 'it', url: baseURL || 'http://127.0.0.1:3015' }]);
@@ -37,35 +37,31 @@ test('language, guarded return path, and sign-out across tabs', async ({ page, c
 });
 
 for (const { width, height } of [{ width: 1865, height: 881 }, { width: 390, height: 844 }]) {
-  test(`keeps the Thai worklist under the persistent staff header at ${width}px`, async ({ page }) => {
+  test(`keeps staff navigation in place after Thai sign-in at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await page.addInitScript(() => {
-      const checkVisibleFrame = () => {
-        const main = document.querySelector('main#main');
-        const header = document.querySelector('header.staff-header');
-        if (main?.getBoundingClientRect().width && (!header ||
-          header.getBoundingClientRect().bottom > main.getBoundingClientRect().top + 1)) {
-          document.documentElement.dataset.invertedStaffLayout = 'true';
-        }
-        requestAnimationFrame(checkVisibleFrame);
-      };
-      requestAnimationFrame(checkVisibleFrame);
-    });
+    await watchStaffLayout(page);
     await page.goto('/login');
     await page.getByRole('button', { name: 'ไทย', exact: true }).click();
     await page.getByLabel('ชื่อผู้ใช้').fill('nurse-demo');
     await page.getByLabel('รหัสผ่าน').fill(process.env.MEDX_TEST_STAFF_PASSWORD || 'synthetic-staff-test');
     await page.getByRole('button', { name: 'เข้าสู่ระบบ', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'รายการงานพยาบาล' })).toBeVisible();
+    const worklist = page.getByRole('heading', { name: 'คิวคัดกรอง', exact: true });
+    const nav = page.getByRole('navigation', { name: 'เมนูหลัก' });
+    const queueLink = nav.getByRole('link', { name: 'คิวคัดกรอง', exact: true });
+    const historyLink = nav.getByRole('link', { name: 'ประวัติการคัดกรอง', exact: true });
+    await expect(worklist).toBeVisible();
+    await expect(queueLink).toHaveAttribute('aria-current', 'page');
     await expectStaffLayout(page);
     await expect(page.locator('html')).not.toHaveAttribute('data-inverted-staff-layout');
     const header = await page.getByRole('banner').elementHandle();
-    await page.getByRole('link', { name: 'ประวัติ', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'ประวัติการรับบริการ' })).toBeVisible();
+    await historyLink.click();
+    await expect(page.getByRole('heading', { name: 'ประวัติการคัดกรอง', exact: true })).toBeVisible();
+    await expect(historyLink).toHaveAttribute('aria-current', 'page');
     expect(await page.evaluate(old => old === document.querySelector('.staff-app > header'), header)).toBe(true);
     await expectStaffLayout(page);
     await page.goBack();
-    await expect(page.getByRole('heading', { name: 'รายการงานพยาบาล' })).toBeVisible();
+    await expect(worklist).toBeVisible();
+    await expect(queueLink).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('html')).not.toHaveAttribute('data-inverted-staff-layout');
     await page.reload();
     await expectStaffLayout(page);

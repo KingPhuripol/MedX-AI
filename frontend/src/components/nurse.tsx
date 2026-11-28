@@ -4,13 +4,13 @@ import { ClipboardCheck, Hospital, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useEncounter } from "@/components/case-context";
 import { ReviewForm } from "@/components/review-form";
-import { errorMessage } from "@/lib/api";
+import { errorMessage, type Schema } from "@/lib/api";
 import { departmentLabel } from "@/lib/department";
-import { AllergiesForm, ComplaintForm, HomeMedsForm, VitalsForm } from "./nurse/forms";
+import { AllergiesForm, ComplaintForm, HomeMedsForm, IntakeDetails, VitalsForm } from "./nurse/forms";
 import styles from "./nurse/nurse.module.css";
 import { VoiceIntake } from "./nurse/voice-intake";
 
-function ReferralReview() {
+function ReferralReview({ reviewed }: { reviewed: boolean }) {
   const { workflow, timeline, checkpoints, t, decide, runCommand } = useEncounter();
   const [retrying, setRetrying] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string }>();
@@ -24,6 +24,9 @@ function ReferralReview() {
     ? checkpoints.find((entry) => entry.graph_id === task.graph_id && entry.node_id === task.checkpoint_node_id &&
         entry.reviewer_role === "nurse" && entry.status === "waiting") : undefined;
   const suggestion = checkpoint?.outputs.find((output) => output.output_type === "DepartmentSuggestion");
+  const referralCheckpoint = checkpoint && suggestion
+    ? { ...checkpoint, outputs: [suggestion, ...checkpoint.outputs.filter((output) => output.output_id !== suggestion.output_id)] }
+    : checkpoint;
   const isPriorHandoff = handoff && workflow.reviews?.some((review) => review.stage === "t1" && review.graph_id !== handoff.graph_id);
   const retry = workflow.available_commands?.find((command) => command.kind === "retry_stage" && command.work_item_id === task?.work_item_id);
 
@@ -51,7 +54,7 @@ function ReferralReview() {
   }
 
   return (
-    <section className="panel stack" aria-labelledby="referral-title">
+    <section className={`panel stack ${styles.referral} ${suggestion ? styles.referralHasSuggestion : ""}`} aria-labelledby="referral-title">
       <div className={styles.heading}><Hospital size={20} aria-hidden="true" /><h2 id="referral-title" tabIndex={-1}>{t("Department referral", "ส่งต่อแผนก")}</h2></div>
       {handoff ? (
         <div className={`${styles.receipt} stack`} aria-label={t("Recorded handoff", "รายการส่งต่อที่บันทึกไว้")}>
@@ -65,14 +68,12 @@ function ReferralReview() {
           </time></p>
         </div>
       ) : null}
-      {checkpoint ? (
+      {checkpoint && referralCheckpoint ? (
         <>
-          {suggestion ? (
-            <p className="muted">{t("Confirm the suggested department or choose Edit and confirm to record a different department.", "ยืนยันแผนกที่แนะนำ หรือเลือกแก้ไขและยืนยันเพื่อบันทึกแผนกอื่น")}</p>
-          ) : (
+          {!suggestion && (
             <p className="notice">{t("There is no department suggestion for this review. Saving it leaves intake with the nurse.", "การทบทวนครั้งนี้ยังไม่มีคำแนะนำแผนก เมื่อบันทึกแล้วเคสจะยังอยู่ในการคัดกรองของพยาบาล")}</p>
           )}
-          <ReviewForm checkpoint={checkpoint} onSubmit={async (body) => { await decide(checkpoint, body); }}
+          <ReviewForm checkpoint={referralCheckpoint} onSubmit={async (body) => { await decide(checkpoint, body); }}
             submitLabel={t("Record intake decision", "บันทึกผลการคัดกรอง")} />
         </>
       ) : task?.status === "blocked" ? (
@@ -84,8 +85,8 @@ function ReferralReview() {
         </div>
       ) : task?.status === "open" ? (
         <p className="muted" role="status">{t("Loading the current intake results…", "กำลังโหลดผลการคัดกรองล่าสุด…")}</p>
-      ) : !handoff ? (
-        <p className="muted">{t("Record the patient’s chief complaint and vital signs to start the intake review.", "บันทึกอาการสำคัญและสัญญาณชีพเพื่อเริ่มทบทวนผลการคัดกรอง")}</p>
+      ) : !handoff && reviewed ? (
+        <p className="notice" role="status">{t("Intake review recorded. The visit remains with nursing.", "บันทึกผลการคัดกรองแล้ว เคสยังอยู่ในการดูแลของพยาบาล")}</p>
       ) : null}
       {message ? <p className={`notice ${message.error ? styles.error : ""}`} role={message.error ? "alert" : "status"}>{message.text}</p> : null}
     </section>
@@ -93,36 +94,38 @@ function ReferralReview() {
 }
 
 function NurseWorkspace() {
-  const { patient, workflow, timeline, user, t } = useEncounter();
+  const { patient, workflow, timeline, user } = useEncounter();
   const encounter = workflow.encounter;
   const editable = user.role === "nurse" && !encounter.retired_at && patient.encounter_id === encounter.encounter_id;
   const visitItems = timeline.filter((item) => item.encounter_id === encounter.encounter_id);
   const complaint = visitItems.findLast((item) => item.data_type === "ClinicalText" && ["chief_complaint", "intake_conversation"].includes(item.kind));
-  const voice = visitItems.filter((item) => item.data_type === "ClinicalText" && item.kind === "intake_conversation");
+  const voice = visitItems.filter((item): item is Schema<"ClinicalText"> => item.data_type === "ClinicalText" && item.kind === "intake_conversation");
   const vitals = visitItems.findLast((item) => item.data_type === "Vitals");
   const allergies = visitItems.findLast((item) => item.data_type === "AllergyHistory");
   const medications = visitItems.findLast((item) => item.data_type === "HomeMedicationReview");
+  const currentReview = workflow.reviews?.find((review) => review.stage === "t1");
+  const reviewed = !!currentReview && visitItems.some((item) => item.data_type === "ConfirmedResult"
+    && item.graph_id === currentReview.graph_id && item.checkpoint_node_id === currentReview.checkpoint_node_id);
   const showReferral = workflow.work_items.some((item) => item.kind === "t1_review" && ["open", "blocked"].includes(item.status))
-    || workflow.actions.some((action) => action.kind === "nurse_handoff");
+    || reviewed || workflow.actions.some((action) => action.kind === "nurse_handoff");
 
   return (
-    <div className="stack">
-      <nav className={styles.sectionNav} aria-label={t("Intake sections", "ส่วนต่าง ๆ ของการคัดกรอง")}>
-        <a href="#complaint-title">{t("Chief complaint", "อาการสำคัญ")}</a>
-        <a href="#vitals-title">{t("Vital signs", "สัญญาณชีพ")}</a>
-        <a href="#allergy-title">{t("Medication allergies", "ประวัติแพ้ยา")}</a>
-        {showReferral && <a href="#referral-title">{t("Department referral", "ส่งต่อแผนก")}</a>}
-      </nav>
-      <div className={styles.intakeGrid}>
-        <ComplaintForm latest={complaint?.data_type === "ClinicalText" ? complaint : undefined} editable={editable} />
-        <VoiceIntake editable={editable} saved={voice.filter((item) => item.data_type === "ClinicalText")} />
-      </div>
+    <div className={styles.workspace}>
+      {showReferral && <ReferralReview reviewed={reviewed} />}
       <VitalsForm latest={vitals} editable={editable} />
       <div className={styles.intakeGrid}>
-        <AllergiesForm latest={allergies} editable={editable} />
-        <HomeMedsForm latest={medications} editable={editable} />
+        <div className={styles.complaint}>
+          <ComplaintForm latest={complaint?.data_type === "ClinicalText" ? complaint : undefined} editable={editable} />
+        </div>
+        <div className={styles.voice}>
+          <VoiceIntake editable={editable} saved={voice} />
+        </div>
+        <div className={`${styles.intakeMain} ${styles.medicalHistory}`}>
+          <IntakeDetails transcript={voice.at(-1)} />
+          <AllergiesForm latest={allergies} editable={editable} />
+          <HomeMedsForm latest={medications} editable={editable} />
+        </div>
       </div>
-      <ReferralReview />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ClipboardList, History, LogOut, Radio, UserRound } from 'lucide-react';
+import { ClipboardList, History, LogOut, Radio } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
@@ -29,6 +29,11 @@ export function StaffShell({ children }: { children: ReactNode }) {
   const [error, setError] = useState<unknown>();
   const staffId = session.data?.user_id;
   const unauthorized = isUnauthorized(session.error);
+  const work = useQuery({
+    queryKey: ['work-items', staffId],
+    queryFn: () => api.get<Schema<'WorkItemView'>[]>('/work-items'),
+    enabled: !!staffId && !unauthorized,
+  });
 
   useEffect(() => {
     if (unauthorized) {
@@ -80,23 +85,36 @@ export function StaffShell({ children }: { children: ReactNode }) {
   if (!session.data) return <div className="guest center"><Failure error={session.error} retry={() => void session.refetch()}/></div>;
   const history = pathname === '/history' || (pathname.startsWith('/encounters/') && view === 'history');
   const queue = !history && (pathname === '/worklist' || pathname.startsWith('/encounters'));
+  const user = session.data;
+  const roleNames = {
+    nurse: ['Screening', 'งานของพยาบาล', 'คิวคัดกรอง', 'ประวัติการคัดกรอง'],
+    doctor: ['Consultation', 'งานของแพทย์', 'คิวผู้ป่วย', 'ประวัติการรักษา'],
+    pharmacist: ['Pharmacy review', 'งานของเภสัชกร', 'คิวใบสั่งยา', 'ประวัติใบสั่งยา'],
+    admin: ['Staff workspace', 'งานของบุคลากร', 'รายการงาน', 'ประวัติ'],
+  }[user.role];
+  const initials = user.display_name.split(/\s+/u).filter(Boolean).slice(0, 2).map(name => Array.from(name)[0]).join('');
+  const queueSize = new Set(work.data?.map(task => task.encounter_id)).size;
   return <User.Provider value={session.data}>
     <div className="staff-app">
       <a className="skip-link" href="#main">{t('Skip to content', 'ข้ามไปยังเนื้อหา')}</a>
       <header className="staff-header">
         <div className="header-inner">
-          <Link href="/worklist" className="staff-brand" aria-label="MedX AI"><Brand/></Link>
+          <Link href="/worklist" className="staff-brand" aria-label="MedX"><Brand/></Link>
+          <p className="staff-role-caption">{t(roleNames[0], roleNames[1])}</p>
           <nav className="staff-nav" aria-label={t('Main navigation', 'เมนูหลัก')}>
-            <Link className={queue ? 'selected' : ''} aria-current={queue ? 'page' : undefined} href="/worklist"><ClipboardList size={17} aria-hidden/>{t('Worklist', 'รายการงาน')}</Link>
-            <Link className={history ? 'selected' : ''} aria-current={history ? 'page' : undefined} href="/history"><History size={17} aria-hidden/>{t('History', 'ประวัติ')}</Link>
+            <Link className={queue ? 'selected' : ''} aria-current={queue ? 'page' : undefined} href="/worklist"><ClipboardList size={18} aria-hidden/>{t('Worklist', roleNames[2])}{queueSize > 0 && <span className="staff-nav-count" aria-hidden>{queueSize}</span>}</Link>
+            <Link className={history ? 'selected' : ''} aria-current={history ? 'page' : undefined} href="/history"><History size={18} aria-hidden/>{t('History', roleNames[3])}</Link>
           </nav>
-          <div className="header-controls"><LanguageSwitch/><span className="staff-identity"><span className="staff-avatar"><UserRound size={16} aria-hidden/></span><span><strong>{session.data.display_name}</strong><small>{RoleLabel(session.data.role, t)}</small></span></span>
+          <div className="header-controls"><span className="staff-identity"><span className="staff-avatar" aria-hidden>{initials}</span><span><strong>{user.display_name}</strong><small>{RoleLabel(user.role, t)}</small></span></span>
             <button className="btn btn-icon" type="button" onClick={logout} title={t('Sign out', 'ออกจากระบบ')} aria-label={t('Sign out', 'ออกจากระบบ')}><LogOut size={18} aria-hidden/></button>
           </div>
+          <div className={`connection-strip${connection === 'live' ? ' sr-only' : ''}`} role="status"><Radio size={14} aria-hidden/><span>{connection === 'live' ? t('Live updates', 'อัปเดตสด') : connection === 'connecting' ? t('Connecting live updates…', 'กำลังเชื่อมต่อ…') : t('Reconnecting live updates…', 'กำลังเชื่อมต่อใหม่…')}</span></div>
         </div>
-        <div className="connection-strip" role="status"><Radio size={14} aria-hidden/><span>{connection === 'live' ? t('Live updates', 'อัปเดตสด') : connection === 'connecting' ? t('Connecting live updates…', 'กำลังเชื่อมต่อ…') : t('Live updates reconnecting. The page refreshes automatically.', 'กำลังเชื่อมต่อใหม่ ระบบจะรีเฟรชอัตโนมัติ')}</span></div>
       </header>
-      <main id="main" className="content-shell" tabIndex={-1}>{error !== undefined && <p className="notice notice-error" role="alert">{errorMessage(error, t)}</p>}{children}</main>
+      <div className="staff-pane">
+        <div className="pane-toolbar"><LanguageSwitch/></div>
+        <main id="main" className="content-shell" tabIndex={-1}>{error !== undefined && <p className="notice notice-error" role="alert">{errorMessage(error, t)}</p>}{children}</main>
+      </div>
     </div>
   </User.Provider>;
 }
