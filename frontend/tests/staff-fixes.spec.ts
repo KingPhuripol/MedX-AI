@@ -21,9 +21,8 @@ async function confirmOutputs(form: Locator) {
 }
 
 async function selectMedication(editor: Locator, fixture: string) {
-  await editor.getByRole('textbox', { name: 'Medication name' }).fill(fixture);
-  await editor.getByRole('button', { name: 'Search TMT', exact: true }).click();
-  await editor.getByRole('button', { name: new RegExp(fixture) }).click();
+  await editor.getByRole('combobox', { name: 'Medication name' }).fill(fixture);
+  await editor.getByRole('option', { name: new RegExp(fixture) }).click();
 }
 
 test('staff fixes: superseded graph status, deduped NEWS2, vital flags, lab flag, prescription strength, and saved notices', async ({ browser, baseURL }) => {

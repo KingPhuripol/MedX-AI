@@ -246,9 +246,8 @@ for (const withLab of [false, true]) {
 }
 
 async function selectMedication(editor: Locator, fixture: string) {
-  await editor.getByRole('textbox', { name: 'Medication name' }).fill(fixture);
-  await editor.getByRole('button', { name: 'Search TMT', exact: true }).click();
-  await editor.getByRole('button', { name: new RegExp(fixture) }).click();
+  await editor.getByRole('combobox', { name: 'Medication name' }).fill(fixture);
+  await editor.getByRole('option', { name: new RegExp(fixture) }).click();
 }
 
 test('prescription hold, original prescriber revision and current pharmacy review survive reload', async ({ browser, baseURL }) => {
