@@ -1,6 +1,6 @@
 # How we work on MedX (for agents and people)
 
-Read this before changing anything. It describes how the team works **now** (last updated 28 Nov 2026, Sem1 week 7). If you change how we work, update this file in the same commit.
+Read this before changing anything. It describes how the team works **now** (last updated 29 Nov 2026, Sem1 week 7). If you change how we work, update this file in the same commit.
 
 ## What this repo is
 
@@ -85,11 +85,12 @@ CI (`.github/workflows/ci.yml`) runs on every push to `main` and every PR:
 ## Git
 
 - Remote: `git@github.com:Saltywan/MedX.git` (private). Push over SSH.
-- Until now one person has committed straight to `main`. Once a second person writes code:
-  - use a branch per task and open a PR;
-  - CI must be green before merging;
+- Work goes through a branch per task and a PR:
+  - name branches plainly after the work (`allergy-class-match`), with no tool prefix such as `codex/` or `claude/`;
+  - CI must be green before merging. `main` has no branch protection or required checks yet, so GitHub auto-merge merges at once: check `gh pr checks` and merge by hand;
   - branch protection and collaborators are Nui's to review under S1-R54.
 - Commit subjects are short and imperative. Put task IDs in brackets when there are any, e.g. `MedX shared contract v1.0.0 (R52, R53, R24)`.
+- Commits and PRs don't credit AI tools: no `Co-Authored-By` trailer for an agent and no "Generated with" footer.
 - Agents commit or push only when a person asks.
 
 ## Task tracker (Notion)

@@ -107,6 +107,9 @@ The pair's `status` summarizes coverage across the configured sources.
 - **`GET /medications/catalogue`** accepts `q` for brand, ingredient, full label or TPU code,
   plus optional `strength` and `form` filters. Queries recognize Thai numerals and unit
   abbreviations. The response gives active product candidates, exact labels and the TMT release.
+  Search in English or by code. The TMT has no Thai generic names, so Thai-script drug names
+  aren't matched. The voice worker maps common Thai-script drug names to English before
+  extraction (`voice/src/medx_voice/terms.py`).
 - **`POST /medications/screen`** checks a staff-selected draft of up to 100 medication rows.
   Supply each row's ID and a medication with the selected `code`, `code_system: "tmt"`,
   `tmt_release` and label returned by the matcher. A recorded label strength or form is
