@@ -57,7 +57,8 @@ def staff_token(settings, **claims) -> dict[str, str]:
     now = datetime.now(UTC)
     base = {"iss": JWT_ISSUER, "aud": JWT_AUDIENCE, "sub": "nurse-demo", "role": "nurse", "iat": now,
             "exp": now + timedelta(minutes=5)}
-    body = {k: v for k, v in (base | claims).items() if v is not None}
+    # A timedelta claim is an offset from now, so parametrized times are fixed when the test runs, not at collection.
+    body = {k: now + v if isinstance(v, timedelta) else v for k, v in (base | claims).items() if v is not None}
     return {"Authorization": f"Bearer {jwt.encode(body, settings.jwt_secret, algorithm='HS256')}"}
 
 
@@ -80,8 +81,8 @@ def test_login_token_carries_issuer_and_audience(client, settings):
         ({"iss": None}, False),
         ({"aud": None}, False),
         ({"role": None}, False),
-        ({"exp": datetime.now(UTC) - timedelta(seconds=10)}, True),  # within the 30 s leeway
-        ({"exp": datetime.now(UTC) - timedelta(seconds=90)}, False),
+        ({"exp": timedelta(seconds=-10)}, True),  # within the 30 s leeway
+        ({"exp": timedelta(seconds=-90)}, False),
     ],
 )
 def test_token_claims_are_checked(client, settings, claims, ok):

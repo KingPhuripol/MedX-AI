@@ -9,26 +9,8 @@ import { displayDate, Failure, Loading } from './common';
 import { CaseHeading, CaseNavigation, EvidenceItem } from './encounter';
 import { useLocale } from './providers';
 import { OutputDetails, OutputLabel } from './review-form';
+import { nodeLabels, nodeTitle } from '@/lib/graph-labels';
 import { patientOptions, workflowOptions } from './worklist';
-
-const nodeLabels = (t: Translate): Record<Schema<'NodeKind'>, string> => ({
-  reader_text: t('Clinical text', 'อ่านข้อความทางคลินิก'),
-  reader_vitals_labs: t('Vitals and lab results', 'อ่านสัญญาณชีพและผลตรวจ'),
-  reader_cxr: t('Chest image', 'อ่านภาพถ่ายทรวงอก'),
-  reader_ct_mri: t('CT and MRI', 'อ่านภาพ CT และ MRI'),
-  red_flag: t('Red-flag rules', 'ตรวจสัญญาณอันตราย'),
-  pharma_agent: t('Medication screening', 'คัดกรองยา'),
-  reasoning: t('Clinical reasoning', 'ประมวลผลข้อมูลทางคลินิก'),
-  human_checkpoint: t('Staff checkpoint', 'จุดทบทวนโดยบุคลากร'),
-});
-
-/** Vitals and labs share one reader kind; name each by its node. */
-function nodeTitle(node: { kind: Schema<'NodeKind'>; node_id: string }, labels: Record<Schema<'NodeKind'>, string>, t: Translate) {
-  if (node.kind !== 'reader_vitals_labs') return labels[node.kind];
-  if (node.node_id.includes('lab')) return t('Lab results', 'อ่านผลตรวจทางห้องปฏิบัติการ');
-  if (node.node_id.includes('vital')) return t('Vital signs', 'อ่านสัญญาณชีพ');
-  return labels[node.kind];
-}
 
 const runLabels = (t: Translate): Record<Schema<'NodeStatus'> | Schema<'GraphStatus'>, string> => ({
   pending: t('Pending', 'รอประมวลผล'), running: t('Running', 'กำลังประมวลผล'),

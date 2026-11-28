@@ -242,6 +242,10 @@ def test_decision_is_checked(client, raw_db):
     wrong_type = dict(outputs["o-t1-summary"], output_id="o-new", node_id="reasoning")
     bad_edit = [*good[:2], {"output_id": "o-t1-dept", "decision": "edit", "edited_output": wrong_type}]
     assert client.post(url, json={"reviews": bad_edit}, headers=nurse).json()["code"] == "bad_edit"
+    free_text = dict(outputs["o-t1-dept"], output_id="o-free", department="Emergency")
+    free_edit = [*good[:2], {"output_id": "o-t1-dept", "decision": "edit", "edited_output": free_text}]
+    r = client.post(url, json={"reviews": free_edit}, headers=nurse)
+    assert r.status_code == 422 and r.json()["code"] == "bad_edit" and "referral department" in r.json()["detail"]
 
     raw_db("INSERT INTO outputs (output_id, graph_id, node_id, output_type, data_policy, produced_at, origin, payload,"
            " created_at) SELECT 'edit-taken', graph_id, node_id, output_type, data_policy, produced_at, 'staff_edit',"
