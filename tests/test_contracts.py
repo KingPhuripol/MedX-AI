@@ -947,7 +947,11 @@ def test_managed_workflow_command_and_voice_contract():
     from pydantic import TypeAdapter, ValidationError
 
     from medx_contracts.workflow import (
-        EncounterVoiceRequest, EncounterWorkflow, HoldPrescription, ReferToDepartment, WorkflowCommand,
+        EncounterVoiceRequest,
+        EncounterWorkflow,
+        HoldPrescription,
+        ReferToDepartment,
+        WorkflowCommand,
     )
 
     commands = TypeAdapter(WorkflowCommand)
