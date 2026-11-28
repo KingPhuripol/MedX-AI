@@ -166,7 +166,6 @@
 }
 
 .tab:focus-visible,
-.productButton:focus-visible,
 .details summary:focus-visible {
   outline: 2px solid var(--primary-dark);
   outline-offset: 2px;
@@ -343,11 +342,13 @@
   margin: 0;
 }
 
-.searchRow {
-  align-items: end;
+.lookup {
   display: grid;
-  gap: .65rem;
-  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .5rem;
+}
+
+.lookup p {
+  margin: 0;
 }
 
 .medicationFields {
@@ -377,21 +378,22 @@
   border-top: 1px solid var(--line);
 }
 
-.productButton {
-  background: transparent;
-  border: 0;
+.productResults[hidden] {
+  display: none;
+}
+
+.productOption {
   cursor: pointer;
   display: grid;
   gap: .25rem;
   min-height: 2.75rem;
   overflow-wrap: anywhere;
   padding: .65rem .75rem;
-  text-align: start;
-  width: 100%;
 }
 
-.productButton:hover {
+.productOption[aria-selected="true"] {
   background-color: var(--primary-light);
+  box-shadow: inset 3px 0 0 var(--primary-dark);
 }
 
 .catalogueTag {
@@ -447,15 +449,6 @@
 
 }
 
-@media (max-width: 400px) {
-  .searchRow {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .searchRow button {
-    justify-self: start;
-  }
-}
 .sectionNav {
   display: flex;
   flex-wrap: wrap;

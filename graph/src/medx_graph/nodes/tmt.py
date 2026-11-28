@@ -33,6 +33,46 @@ _FORM_FAMILIES = {
     "capsule": {"capsule", "capsule, hard", "capsule, soft"},
     "eye drops": {"eye drops", "eye drops, solution", "eye drops, suspension"},
 }
+# Python's \w splits Thai words at combining vowels and tone marks, so they are listed explicitly.
+_PIECES = re.compile(r"\d+(?:\.\d+)?|(?:[^\W\d_]|[̀-ͯัิ-ฺ็-๎])+")
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_SEARCH_LIMIT = 20
+# Search-only names that the release does not print. They help staff find a product and never decide identity.
+# Sources: Thai FDA (dis.fda.moph.go.th, ndi.fda.moph.go.th) and Mahidol Pharmacy, as collected for the TMT lookup
+# prototype in Nov 2026.
+_GENERIC_ALIASES = {
+    "paracetamol": ("พาราเซตามอล", "acetaminophen"),
+    "ibuprofen": ("ไอบูโพรเฟน",),
+    "amoxicillin": ("อะม็อกซิซิลลิน", "อะม็อกซี่ซิลลิน"),
+    "amoxicillin trihydrate": ("อะม็อกซิซิลลิน", "อะม็อกซี่ซิลลิน"),
+    "metformin hydrochloride": ("เมทฟอร์มิน",),
+    "omeprazole": ("โอเมพราโซล",),
+    "aspirin": ("แอสไพริน",),
+    "diclofenac sodium": ("ไดโคลฟีแน็ก",),
+    "diclofenac potassium": ("ไดโคลฟีแน็ก",),
+    "naproxen": ("นาพร็อกเซน",),
+}
+_TRADE_ALIASES = {"466030": ("ไทลินอล 500",), "858988": ("ไทลินอล 8 ชั่วโมง",)}
+
+
+def _tokens(text: str) -> list[str]:
+    return [_FORM_ALIASES.get(token, token) for token in _PIECES.findall(text)]
+
+
+def _aliases(tpu: str, generic_name: str) -> tuple[str, ...]:
+    found = {alias for part in name_key(generic_name).split(" + ") for alias in _GENERIC_ALIASES.get(part, ())}
+    return tuple(sorted(found)) + _TRADE_ALIASES.get(tpu, ())
+
+
+@dataclass(frozen=True)
+class _SearchEntry:
+    trade: str
+    generic: str
+    aliases: tuple[str, ...]
+    single: bool
+    name_words: frozenset[str]
+    words: frozenset[str]
+    quantities: tuple[str, ...]
 
 
 def name_key(text: str) -> str:
@@ -111,7 +151,7 @@ class Catalogue:
         self._by_code: dict[str, Product] = {}
         self._by_name: dict[str, set[str]] = defaultdict(set)
         self._substances: dict[str, set[tuple[str, str]]] = defaultdict(set)
-        self._search: dict[str, tuple[str, tuple[str, ...]]] = {}
+        self._search: dict[str, _SearchEntry] = {}
         for row in data["products"]:
             product = Product(**{**row, "substances": tuple(tuple(part) for part in row["substances"])})
             if not product.tpu.isascii() or not product.tpu.isdecimal() or product.tpu in self._by_code:
@@ -120,10 +160,7 @@ class Catalogue:
                 raise ValueError("TMT catalogue has inconsistent substance coverage")
             substance_ids = set()
             self._by_code[product.tpu] = product
-            self._search[product.tpu] = (
-                _query_text(f"{product.label} {product.trade_name} {product.generic_name} {product.form}"),
-                _quantities(_query_text(product.strength)),
-            )
+            self._search[product.tpu] = self._search_entry(product)
             for name in product.names():
                 self._by_name[name].add(product.tpu)
             for code, name in product.substances:
@@ -138,30 +175,62 @@ class Catalogue:
     def product_codes(self) -> frozenset[str]:
         return frozenset(self._by_code)
 
-    def search(self, query: str, *, strength: str | None = None, form: str | None = None) -> list[TMTProduct]:
-        """Rank manual candidates by code, name and label. Leave selection to staff."""
-        needle = _query_text(query)
+    @staticmethod
+    def _search_entry(product: Product) -> _SearchEntry:
+        def key(text: str) -> str:
+            return " ".join(_tokens(_query_text(text)))
+
+        trade, generic = key(product.trade_name), key(product.generic_name)
+        aliases = tuple(key(alias) for alias in _aliases(product.tpu, product.generic_name))
+        name_words = frozenset(word for name in (trade, generic, *aliases) for word in name.split())
+        strength = _query_text(product.strength)
+        words = name_words | {*_tokens(_query_text(f"{product.label} {product.form}"))} | {
+            token for token in _tokens(strength) if _NUMBER.fullmatch(token)
+        }
+        return _SearchEntry(trade, generic, aliases, "+" not in product.generic_name, name_words, frozenset(words), _quantities(strength))
+
+    def search(
+        self, query: str, *, strength: str | None = None, form: str | None = None, limit: int = _SEARCH_LIMIT,
+    ) -> list[TMTProduct]:
+        """Rank type-ahead candidates by code, name, alias and label. Leave selection to staff.
+
+        Every word must match a whole word of the product, except the last one, which may be the start of a word
+        so results appear while staff are still typing. A strength with units must match the label exactly.
+        """
+        needle = _query_text(query).strip()
         code = self._by_code.get(needle)
         if code is not None:
             return [code.option()] if code.matches({needle}, strength, form) else []
         quantities = _quantities(needle)
-        words = [_FORM_ALIASES.get(word, word) for word in _QUANTITY.sub(" ", needle).split()]
+        words = _tokens(_QUANTITY.sub(" ", needle))
         if not words and not quantities:
             return []
+        phrase = " ".join(words)
+        prefix = words[-1] if words and not _NUMBER.fullmatch(words[-1]) else None
         ranked = []
-        for tpu, (haystack, label_quantities) in self._search.items():
-            if (quantities and quantities != label_quantities) or not all(word in haystack for word in words):
+        for tpu, entry in self._search.items():
+            if quantities and quantities != entry.quantities:
+                continue
+            exact = all(word in entry.words for word in words)
+            if not exact and not (
+                prefix and all(word in entry.words for word in words[:-1])
+                and any(word.startswith(prefix) for word in entry.words)
+            ):
                 continue
             item = self._by_code[tpu]
             if (strength and _strength_key(strength) != _strength_key(item.strength)) or (
                 form and not _matches_form(form, item.form)
             ):
                 continue
-            phrase = " ".join(words)
-            names = (name_key(item.trade_name), name_key(item.generic_name))
-            rank = 0 if phrase in names else 1 if any(name.startswith(phrase) for name in names) else 2
-            ranked.append((rank, len(item.label), item.label, tpu))
-        return [self._by_code[tpu].option() for _, _, _, tpu in sorted(ranked)[:30]]
+            # A typed trade name first, then single-ingredient products named by their generic name or alias,
+            # then products whose trade name starts with the text, then any other name that does.
+            score = (
+                16 * (phrase == entry.trade) + 8 * (entry.single and (phrase == entry.generic or phrase in entry.aliases))
+                + 4 * entry.trade.startswith(phrase)
+                + 2 * any(name.startswith(phrase) for name in (entry.generic, *entry.aliases)) + exact
+            ) if phrase else 0
+            ranked.append((-score, len(entry.trade), item.label, tpu))
+        return [self._by_code[tpu].option() for *_, tpu in sorted(ranked)[:limit]]
 
     def _consensus(self, ids: set[str]) -> Identity:
         if not ids:

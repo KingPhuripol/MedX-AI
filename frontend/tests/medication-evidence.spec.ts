@@ -70,10 +70,9 @@ test('a new medication name clears the previous identity and a concurrent draft 
     const path = `/encounters/${visit.encounterId}`;
     await nurse.goto(path);
     const home = nurse.getByRole('region', { name: 'Home medications', exact: true });
-    const name = home.getByRole('textbox', { name: 'Medication name' });
+    const name = home.getByRole('combobox', { name: 'Medication name' });
     await name.fill('Fixture Alpha');
-    await home.getByRole('button', { name: 'Search TMT' }).click();
-    await home.getByRole('button', { name: /Fixture Alpha/ }).click();
+    await home.getByRole('option', { name: /Fixture Alpha/ }).click();
     await home.getByRole('spinbutton', { name: 'Dose', exact: true }).fill('12.5');
     await home.getByRole('textbox', { name: 'Dose unit' }).fill('mg');
     await home.getByRole('textbox', { name: 'Route' }).fill('oral');
@@ -111,7 +110,7 @@ test('a new medication name clears the previous identity and a concurrent draft 
     await expect(concurrent.getByRole('button', { name: 'Save home medication review' })).toBeDisabled();
     await other.unroute('**/timeline');
     await concurrent.getByRole('button', { name: 'Load latest assessment' }).click();
-    await expect(concurrent.getByRole('textbox', { name: 'Medication name' })).toHaveValue('Synthetic new medication');
+    await expect(concurrent.getByRole('combobox', { name: 'Medication name' })).toHaveValue('Synthetic new medication');
     await expect(concurrentDose).toHaveValue('');
     const review = (await timeline(nurse, visit)).findLast((item) => item.data_type === 'HomeMedicationReview');
     expect(review?.entries).toMatchObject([{ current_use: 'unsure', expected_order: false, medication: {

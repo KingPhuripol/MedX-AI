@@ -101,7 +101,7 @@ for (const width of [1440, 390]) {
     await expect(allergies.getByText(/Synthetic fixture allergen/)).toBeVisible();
 
     const home = page.getByRole('region', { name: 'Home medications', exact: true });
-    const medication = home.getByRole('textbox', { name: 'Medication name' });
+    const medication = home.getByRole('combobox', { name: 'Medication name' });
     await medication.fill('Synthetic fixture medication');
     await home.getByRole('spinbutton', { name: 'Dose', exact: true }).fill('2.5');
     await home.getByRole('textbox', { name: 'Dose unit' }).fill('mg');
