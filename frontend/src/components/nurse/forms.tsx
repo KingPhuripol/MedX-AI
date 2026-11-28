@@ -293,7 +293,7 @@ export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; ed
       <div className={`${styles.heading} ${styles.editHeading}`}>
         <HeartPulse size={19} aria-hidden="true" /><h2 id="vitals-title" tabIndex={-1}>{t("Vital signs", "สัญญาณชีพ")}</h2>
         {editable && !showForm && <button id={panel.triggerId} type="button" className="btn btn-secondary" onClick={edit}>
-          <Pencil size={15} aria-hidden="true" />{t("Edit vital signs", "แก้ไขสัญญาณชีพ")}
+          <Plus size={15} aria-hidden="true" />{t("Record new vital signs", "บันทึกสัญญาณชีพครั้งใหม่")}
         </button>}
       </div>
       {(latest || !showForm) && <VitalSignsCards vitals={latest} />}
@@ -323,6 +323,8 @@ export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; ed
               </select>
             </label>
           </div>
+          {latest && <p className="muted">{t("This saves a new reading. Earlier readings stay in the record, and the Red-flag rules still check them.",
+            "ระบบจะบันทึกเป็นค่าวัดครั้งใหม่ ค่าเดิมยังอยู่ในประวัติและยังถูกตรวจโดย Red-flag")}</p>}
           {changed && <DraftChanged t={t} />}
           <Feedback status={write.status?.kind === "error" ? write.status : undefined} />
           <div className={styles.formActions}>

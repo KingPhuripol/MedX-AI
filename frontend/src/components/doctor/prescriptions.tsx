@@ -7,6 +7,7 @@ import type { FormEvent } from "react";
 import { useEncounter } from "@/components/case-context";
 import { MedicationLookup } from "@/components/medication-lookup";
 import { api, errorMessage, type Schema, type Translate } from "@/lib/api";
+import { festRelevance } from "@/lib/fest";
 
 import styles from "./doctor.module.css";
 
@@ -117,7 +118,7 @@ function ScreeningPreview({ report, t }: { report: DraftReport; t: Translate }) 
             <span className="muted">{statusLabel[pair.status]}</span>
             {pair.reasons.map((reason, index) => <span key={index}>{reason}</span>)}
             {pair.interactions.map((finding, index) => (
-              <span key={`${finding.rule_id}-${index}`}>FEST {[finding.relevance, finding.consequence, finding.condition].filter(Boolean).join(" · ")}</span>
+              <span key={`${finding.rule_id}-${index}`} title={finding.relevance}>FEST {[festRelevance(finding.relevance, t), finding.consequence, finding.condition].filter(Boolean).join(" · ")}</span>
             ))}
             {pair.ddinter?.interactions.map((finding, index) => (
               <span key={`${finding.drug_ids.join("-")}-${index}`}>DDInter {finding.drug_names.join(" / ")} · {finding.severity}</span>

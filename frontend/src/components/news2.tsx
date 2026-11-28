@@ -28,8 +28,13 @@ export function news2Band(score: Score): 'low' | 'low-medium' | 'medium' | 'high
   return score.parameters.some(part => part.points === 3) ? 'low-medium' : 'low';
 }
 
+/** A lower-bound score cannot show low risk, and a higher band is only a minimum. */
 export function news2BandLabel(score: Score, t: Translate) {
   const band = news2Band(score);
+  if (!score.complete) return band === 'high' ? t('At least high risk', 'ความเสี่ยงสูงขึ้นไป')
+    : band === 'medium' ? t('At least medium risk', 'ความเสี่ยงปานกลางขึ้นไป')
+      : band === 'low-medium' ? t('At least low–medium risk', 'ความเสี่ยงต่ำ–ปานกลางขึ้นไป')
+        : t('Not enough data', 'ข้อมูลไม่พอประเมิน');
   return band === 'high' ? t('High risk', 'ความเสี่ยงสูง') : band === 'medium' ? t('Medium risk', 'ความเสี่ยงปานกลาง')
     : band === 'low-medium' ? t('Low–medium risk', 'ความเสี่ยงต่ำ–ปานกลาง') : t('Low risk', 'ความเสี่ยงต่ำ');
 }

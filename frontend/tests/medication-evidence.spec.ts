@@ -132,7 +132,7 @@ test('pharmacy editing keeps frozen screening evidence distinct and carries forw
     await addItem(nurse, previous, { data_type: 'Vitals', heart_rate: 84, sbp: 114 });
     const visit = await startVisit(nurse, previous);
     await nurse.goto(`/encounters/${previous.encounterId}`);
-    await nurse.getByRole('button', { name: 'Edit vital signs' }).click();
+    await nurse.getByRole('button', { name: 'Record new vital signs' }).click();
     await nurse.getByRole('spinbutton', { name: /Heart rate/ }).fill('85');
     await nurse.getByRole('button', { name: 'Save vital signs' }).click();
     await expect(nurse.getByText('Vital signs saved.', { exact: true })).toBeVisible();
