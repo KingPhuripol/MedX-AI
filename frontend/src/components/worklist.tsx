@@ -9,6 +9,7 @@ import { api, ApiError, errorMessage, key, type Schema } from '@/lib/api';
 import { BlockedLabel, displayDate, Failure, Loading, WorkLabel } from './common';
 import { useLocale } from './providers';
 import { useStaff } from './staff-shell';
+import styles from './worklist.module.css';
 
 export const patientOptions = (id: string) => ({ queryKey: ['patient', id], queryFn: () => api.get<Schema<'Patient'>>(`/patients/${key(id)}`) });
 export const workflowOptions = (id: string) => ({ queryKey: ['workflow', id], queryFn: () => api.get<Schema<'EncounterWorkflow'>>(`/encounters/${key(id)}/workflow`) });
@@ -80,15 +81,16 @@ function StartVisit({ close }: { close: () => void }) {
     }
     finally { setBusy(false); }
   }
-  return <section className="panel stack" aria-labelledby="start-visit-title"><div className="panel-header">
-    <h2 id="start-visit-title">{t('Start an encounter', 'เริ่มการรับบริการ')}</h2>
+  return <section className={`panel stack ${styles.startPanel}`} aria-labelledby="start-visit-title" aria-busy={busy}><div className="panel-header">
+    <div><h2 id="start-visit-title">{t('Start an encounter', 'เริ่มการรับบริการ')}</h2>
+      <p className="muted">{t('Use an existing patient ID or create a patient record for this visit.', 'ใช้หมายเลขผู้ป่วยเดิมหรือสร้างข้อมูลผู้ป่วยสำหรับการรับบริการครั้งนี้')}</p></div>
     <button type="button" className="btn btn-secondary" onClick={close} disabled={busy}>{t('Cancel', 'ยกเลิก')}</button>
   </div>
     {!patient && <div className="segments" role="group" aria-label={t('Patient selection', 'เลือกผู้ป่วย')}>
       <button type="button" aria-pressed={!existing} onClick={() => { setExisting(false); setError(''); }}>{t('New patient', 'ผู้ป่วยใหม่')}</button>
       <button type="button" aria-pressed={existing} onClick={() => { setExisting(true); setError(''); }}>{t('Existing patient ID', 'หมายเลขผู้ป่วยเดิม')}</button>
     </div>}
-    <form className="stack" onSubmit={submit}>
+    <form className={`stack ${styles.startForm}`} onSubmit={submit}>
       {patient ? <p className="notice"><strong>{patient.display_name}</strong> <span className="machine">{patient.patient_id}</span></p> : existing ?
         <label className="field">{t('Patient ID', 'หมายเลขผู้ป่วย')}<input name="patientId" required maxLength={64} autoFocus/></label> :
         <div className="form-grid">
@@ -110,19 +112,43 @@ export function Worklist() {
   const [filter, setFilter] = useState<Group>('all');
   const [search, setSearch] = useState('');
   const [start, setStart] = useState(false);
+  const startTrigger = useRef<HTMLButtonElement>(null);
   const canStart = ['nurse', 'doctor', 'admin'].includes(user.role);
   const heading = user.role === 'nurse' ? t('Nurse worklist', 'รายการงานพยาบาล') : user.role === 'doctor' ? t('Doctor worklist', 'รายการงานแพทย์') : user.role === 'pharmacist' ? t('Pharmacy worklist', 'รายการงานเภสัชกรรม') : t('Staff worklist', 'รายการงานบุคลากร');
+  const empty = user.role === 'nurse' ? {
+    title: t('No patients awaiting intake', 'ไม่มีผู้ป่วยรอคัดกรอง'),
+    detail: t('Start an encounter to record symptoms and vital signs and prepare the handoff.', 'เริ่มการรับบริการเพื่อบันทึกอาการและสัญญาณชีพก่อนส่งต่อให้แพทย์'),
+  } : user.role === 'doctor' ? {
+    title: t('No encounters awaiting review', 'ไม่มีเคสรอแพทย์ทบทวน'),
+    detail: t('Nurse handoffs, results to review, and prescription revision requests appear here.', 'รายการส่งต่อจากพยาบาล ผลตรวจที่ต้องทบทวน และคำขอแก้ไขใบสั่งยาจะแสดงที่นี่'),
+  } : user.role === 'pharmacist' ? {
+    title: t('No prescriptions awaiting review', 'ไม่มีใบสั่งยารอทบทวน'),
+    detail: t('New prescriptions and revisions from the prescriber appear here for pharmacy review.', 'ใบสั่งยาใหม่และใบสั่งยาที่แพทย์แก้ไขแล้วจะแสดงที่นี่เพื่อให้เภสัชกรทบทวน'),
+  } : {
+    title: t('No work assigned yet', 'ยังไม่มีงานในรายการ'),
+    detail: t('Active work from the care team appears here.', 'งานที่ทีมดูแลกำลังดำเนินการจะแสดงที่นี่'),
+  };
   const ready = rows.filter(row => row.ready).length;
   const labels: Record<Group, string> = { all: t('All work', 'งานทั้งหมด'), ready: t('Ready to act', 'พร้อมดำเนินการ'), blocked: t('Waiting or blocked', 'รอหรือยังดำเนินการไม่ได้') };
   const totals: Record<Group, number> = { all: rows.length, ready, blocked: rows.length - ready };
   const displayed = rows.filter(row => (filter === 'all' || (filter === 'ready') === row.ready)
     && [row.id, row.workflow?.encounter.patient_id, row.patient?.display_name, ...row.tasks.map(task => WorkLabel(task.kind, t))]
       .filter(Boolean).join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
-  return <div className="stack page-stack">
-    <section className="page-heading"><div><h1>{heading}</h1><p>{t('Open a visit to review its current work and evidence.', 'เปิดการรับบริการเพื่อดูงานและหลักฐานล่าสุด')}</p></div>
-      {canStart && <button className="btn btn-primary" aria-expanded={start} onClick={() => setStart(!start)}><Plus size={18} aria-hidden/>{t('Start encounter', 'เริ่มการรับบริการ')}</button>}</section>
-    {start && <StartVisit close={() => setStart(false)}/>}
-    {list.isPending ? <Loading/> : list.isError ? <Failure error={list.error} retry={() => void list.refetch()}/> : <>
+  const count = displayed.length === rows.length
+    ? t(`${rows.length} ${rows.length === 1 ? 'encounter' : 'encounters'}`, `${rows.length} การรับบริการ`)
+    : t(`${displayed.length} of ${rows.length} ${rows.length === 1 ? 'encounter' : 'encounters'}`, `${displayed.length} จาก ${rows.length} การรับบริการ`);
+  const startButton = <button ref={startTrigger} type="button" className="btn btn-primary" onClick={() => setStart(true)}><Plus size={18} aria-hidden/>{t('Start encounter', 'เริ่มการรับบริการ')}</button>;
+  const clearFilters = () => { setFilter('all'); setSearch(''); };
+  return <div className={`stack page-stack ${styles.page}`}>
+    <section className="page-heading"><div><h1>{heading}</h1></div>
+      {canStart && !start && rows.length > 0 && startButton}</section>
+    {start && <StartVisit close={() => { setStart(false); requestAnimationFrame(() => startTrigger.current?.focus()); }}/>}
+    {list.isPending ? <Loading/> : list.isError && !list.data ? <Failure error={list.error} retry={() => void list.refetch()}/> : rows.length === 0 ? !start && <section className={`panel ${styles.empty}`} aria-labelledby="worklist-empty-title">
+      <span className={styles.emptyIcon}><ClipboardList size={24} aria-hidden/></span>
+      <div className={styles.emptyCopy}><h2 id="worklist-empty-title">{empty.title}</h2><p>{empty.detail}</p></div>
+      {canStart ? startButton : <Link className="btn btn-secondary" href="/history">{t('View visit history', 'ดูประวัติการรับบริการ')}<ArrowRight size={16} aria-hidden/></Link>}
+    </section> : <>
+      {list.isError && <Failure error={list.error} retry={() => void list.refetch()}/>}
       <div className="stat-grid">{groups.map((group, index) => {
         const Icon = [ClipboardList, FolderOpen, Clock3][index];
         return <button key={group} type="button" className={`stat-card stat-${group}`} aria-pressed={filter === group} onClick={() => setFilter(group)}>
@@ -130,11 +156,14 @@ export function Worklist() {
         </button>;
       })}</div>
       <section className="panel queue-panel" aria-labelledby="queue-title">
-        <div className="panel-header queue-header"><div><h2 id="queue-title">{t('Encounter work', 'งานตามการรับบริการ')}</h2><p className="muted">{t(`${displayed.length} encounters`, `${displayed.length} การรับบริการ`)}</p></div>
+        <div className="panel-header queue-header"><div><h2 id="queue-title">{t('Encounter work', 'งานตามการรับบริการ')}</h2><p className="muted">{count}</p></div>
           <div className="inline"><label className="search-control"><Search size={18} aria-hidden/><input type="search" aria-label={t('Search worklist', 'ค้นหารายการงาน')} placeholder={t('Search name or ID', 'ค้นหาชื่อหรือหมายเลข')} value={search} onChange={event => setSearch(event.target.value)}/></label>
             <button type="button" className="btn btn-icon" aria-label={t('Refresh worklist', 'รีเฟรชรายการงาน')} onClick={() => void list.refetch()}><RefreshCw size={17} className={list.isFetching ? 'spin' : ''} aria-hidden/></button></div></div>
         {detailsError && <p className="notice">{t('Some patient names could not be loaded. Encounters can still be opened by ID.', 'ไม่สามารถโหลดชื่อผู้ป่วยบางรายการ แต่ยังเปิดตามหมายเลขได้')}</p>}
-        {displayed.length === 0 ? <div className="empty-state"><ClipboardList size={27} aria-hidden/><strong>{rows.length ? t('No matching work', 'ไม่พบงานที่ตรงกับการค้นหา') : t('No work assigned yet', 'ยังไม่มีงานในรายการ')}</strong></div> : <div className="queue-rows">
+        {displayed.length === 0 ? <div className={styles.noMatches}>
+          <div className={styles.emptyCopy}><h3>{t('No matching work', 'ไม่พบงานที่ตรงกับการค้นหา')}</h3><p>{t('Change the search or filters to see other encounters.', 'ปรับคำค้นหรือตัวกรองเพื่อดูการรับบริการอื่น')}</p></div>
+          <button type="button" className="btn btn-secondary" onClick={clearFilters}>{t('Reset search and filters', 'ล้างการค้นหาและตัวกรอง')}</button>
+        </div> : <div className="queue-rows">
           {displayed.map(({ id, tasks, workflow, patient, ready: isReady }) => {
             const latest = [...tasks].sort((a,b) => b.updated_at.localeCompare(a.updated_at))[0];
             return <article className="queue-row" key={id}>

@@ -62,7 +62,7 @@ export function ComplaintForm({ latest, editable }: { latest?: Schema<"ClinicalT
 
   return (
     <section className="panel stack" aria-labelledby="complaint-title">
-      <div className="panel-header"><MessageSquare size={19} aria-hidden="true" /><h2 id="complaint-title">{t("Chief complaint", "อาการสำคัญ")}</h2></div>
+      <div className={styles.heading}><MessageSquare size={19} aria-hidden="true" /><h2 id="complaint-title" tabIndex={-1}>{t("Chief complaint", "อาการสำคัญ")}</h2></div>
       {latest ? (
         <div className="stack">
           <strong>{latest.extracted?.chief_complaint ? t("Extracted chief complaint", "อาการสำคัญที่สรุปจากบทสนทนา") : t("Latest saved statement", "คำบอกเล่าที่บันทึกล่าสุด")}</strong>
@@ -134,7 +134,7 @@ export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; ed
 
   return (
     <section className="panel stack" aria-labelledby="vitals-title">
-      <div className="panel-header"><HeartPulse size={19} aria-hidden="true" /><h2 id="vitals-title">{t("Vital signs", "สัญญาณชีพ")}</h2></div>
+      <div className={styles.heading}><HeartPulse size={19} aria-hidden="true" /><h2 id="vitals-title" tabIndex={-1}>{t("Vital signs", "สัญญาณชีพ")}</h2></div>
       {latest ? (
         <div className="stack">
           <strong>{t("Latest saved measurements", "ค่าวัดที่บันทึกล่าสุด")}</strong>
@@ -187,7 +187,7 @@ export function AllergiesForm({ latest, editable }: { latest?: Schema<"AllergyHi
 
   return (
     <section className="panel stack" aria-labelledby="allergy-title">
-      <div className="panel-header"><h2 id="allergy-title">{t("Medication allergies", "ประวัติแพ้ยา")}</h2></div>
+      <div className={styles.heading}><h2 id="allergy-title" tabIndex={-1}>{t("Medication allergies", "ประวัติแพ้ยา")}</h2></div>
       {latest ? <p className={styles.evidence}>{allergyLabel(t, latest.status)}{latest.allergens?.length ? ` (${latest.allergens.join(", ")})` : ""}</p> : null}
       {editable ? (
         <form className="stack" onSubmit={submit}>

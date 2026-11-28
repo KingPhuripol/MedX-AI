@@ -6,7 +6,7 @@ import { api, ApiError, errorMessage, key, type Schema, type Translate } from '@
 import { useEncounter } from '@/components/case-context';
 import { ReviewForm } from '@/components/review-form';
 import { PrescriptionBatch, RevisionComparison, timeLabel } from './pharmacy/prescriptions';
-import { AlertList, ClinicalContext, ScreeningOutput } from './pharmacy/screening';
+import { AlertList, ClinicalContext, reportedPairs, ScreeningOutput } from './pharmacy/screening';
 import './pharmacy/pharmacy.css';
 
 type Action = Schema<'EncounterActionView'>;
@@ -109,6 +109,15 @@ export function PharmacyPanel() {
     && hold?.order_item_ids?.includes(holdTarget.orderId) && hasCurrentBasis);
   const currentReviewForm = !!(reviewTarget && mayConfirm && sameWork(record, reviewTarget)
     && checkpoint?.checkpoint_id === reviewTarget.checkpointId);
+  const eligibleHoldIds = hasCurrentBasis && hold
+    ? (hold.order_item_ids ?? []).filter((id) => orders.has(id)) : [];
+  const statusLabel = mayConfirm ? t('Ready for review', 'พร้อมทบทวน')
+    : currentReceipt ? t('Recorded', 'บันทึกแล้ว')
+      : heldOrders.size ? t('Awaiting revision', 'รอฉบับแก้ไข')
+        : review?.failure_code ? t('Screening failed', 'คัดกรองไม่สำเร็จ')
+          : review ? t('Review pending', 'รอผลทบทวน') : t('No screening yet', 'ยังไม่มีผลคัดกรอง');
+  const criticalAlerts = redFlags.filter((alert) => alert.severity === 'critical');
+  const pairFindings = result?.fest_screening ? reportedPairs(result.fest_screening).length : 0;
 
   const actorLabel = (id: string | null | undefined) => id === user.user_id ? user.display_name
     : id || t('Prescriber not recorded', 'ไม่ได้บันทึกผู้สั่งยา');
@@ -158,26 +167,45 @@ export function PharmacyPanel() {
   }
 
   return <div className="stack pharmacy-workspace">
-    <section className="panel stack" aria-labelledby="rx-prescriptions">
-      <header className="panel-header rx-row"><div><h2 id="rx-prescriptions">{t('Prescriptions', 'ใบสั่งยา')}</h2>
-        <p className="muted">{t('Active order batches for this visit', 'ชุดใบสั่งยาปัจจุบันของการเข้ารับบริการครั้งนี้')}</p></div>
-        <strong className="rx-count">{activeIds.length}</strong>
+    <section className="panel stack rx-review-panel" aria-labelledby="rx-signoff">
+      <header className="panel-header"><h2 id="rx-signoff">{t('Clinical review', 'ทบทวนใบสั่งยาโดยเภสัชกร')}</h2>
+        <span className={`badge${mayConfirm || currentReceipt ? ' badge-mint' : ' rx-attention'}`} role="status">{statusLabel}</span>
       </header>
-      {!activeIds.length && <p className="muted">{t('No active prescription in this visit.', 'ยังไม่มีใบสั่งยาในครั้งนี้')}</p>}
-      {activeIds.map((id) => {
-        const batch = orders.get(id);
-        const held = heldOrders.get(id) ?? (lastReceipt?.kind === 'hold_prescription' && lastReceipt.encounter_id === encounterId
-          && lastReceipt.order_item_id === id ? lastReceipt : undefined);
-        if (!batch) return <p className="rx-hold-note" key={id}>{t('Order details unavailable', 'ไม่พบรายละเอียดใบสั่งยา')} · <span className="rx-code">{id}</span></p>;
-        const previousId = batch.supersedes_item_id;
-        const replacement = records.find((action) => action.kind === 'order_revised' && action.replacement_item_id === id);
-        const originalHold = records.find((action) => action.action_id === replacement?.related_action_id);
-        return <div className="stack" key={id}>
-          <PrescriptionBatch batch={batch} held={held} holdRouting={holdRouting(id)} prescriber={actorLabel(batch.ordered_by)}
-            canHold={!!hold?.order_item_ids?.includes(id) && hasCurrentBasis && !busy} onHold={() => hold && openHold(hold, id)} t={t} />
-          {previousId && <RevisionComparison previousId={previousId} previous={orders.get(previousId)} replacement={batch} hold={originalHold} t={t} />}
-        </div>;
-      })}
+      {basis.data && <p className="muted rx-assessment">{t('Screening assessment', 'การประเมินที่ใช้คัดกรอง')} · {timeLabel(basis.data.assessment_time, t)}</p>}
+      {criticalAlerts.length > 0 && <div className="rx-hold-note rx-critical" role="status">
+        <strong>{t('Critical alerts in the current report', 'สัญญาณวิกฤตในรายงานปัจจุบัน')}</strong>
+        <ul className="rx-critical-summary">{criticalAlerts.map((alert, index) => <li key={`${alert.rule_id}-${index}`}>{alert.message}</li>)}</ul>
+      </div>}
+      {currentReceipt && <ReviewReceipt action={currentReceipt} reviewer={actorLabel(currentReceipt.actor_id)} t={t} />}
+      {heldOrders.size > 0 && <p className="rx-hold-note" role="status">{t('Waiting for the prescriber to revise the held batch. A replacement starts a new screening.', 'รอผู้สั่งยาแก้ไขชุดใบสั่งยาที่ส่งกลับ ฉบับแก้ไขจะเริ่มการคัดกรองใหม่')}</p>}
+      {review?.failure_code && <div className="rx-hold-note" role="status">
+        <p>{failureText(review.failure_code, t)}</p>
+        {retry && <button className="btn btn-secondary" type="button" disabled={!!busy} onClick={() => void retryScreening()}>
+          {busy === 'retry' ? t('Requesting retry…', 'กำลังขอลองใหม่…') : t('Retry screening', 'ลองคัดกรองอีกครั้ง')}
+        </button>}
+        {requestError?.action === 'retry' && <p className="notice notice-error" role="alert">{requestError.message}</p>}
+      </div>}
+      {!reviewTarget && !holdTarget && (mayConfirm || eligibleHoldIds.length > 0) && <div className="inline rx-controls">
+        {mayConfirm && record && checkpoint && <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => {
+          setRequestError(null); setReviewTarget({ workId: record.work_item_id, revision: record.expected_revision, checkpointId: checkpoint.checkpoint_id });
+        }}>{t('Review screening results', 'ทบทวนผลคัดกรองยา')}</button>}
+        {hold && eligibleHoldIds.length === 1 && <button className="btn btn-secondary" type="button" disabled={!!busy} onClick={() => openHold(hold, eligibleHoldIds[0])}>
+          {t('Request revision', 'ขอแก้ไขใบสั่งยา')}
+        </button>}
+        {hold && eligibleHoldIds.length > 1 && <details className="rx-details rx-select-batch">
+          <summary>{t('Request revision', 'ขอแก้ไขใบสั่งยา')}</summary>
+          <ul className="clean-list rx-details-body">{eligibleHoldIds.map((id) => <li key={id}>
+            <button className="btn btn-secondary" type="button" disabled={!!busy} onClick={() => openHold(hold, id)}>
+              {orders.get(id)?.entries?.map((line) => line.name).join(', ') || t('Order batch', 'ชุดใบสั่งยา')} <span className="rx-code">{id}</span>
+            </button>
+          </li>)}</ul>
+        </details>}
+      </div>}
+      {activeIds.length > 0 && <nav className="rx-evidence-links" aria-label={t('Pharmacy evidence', 'หลักฐานสำหรับทบทวนยา')}>
+        <a className="text-link" href="#rx-prescriptions">{t('Prescriptions', 'ใบสั่งยา')} ({activeIds.length})</a>
+        <a className="text-link" href="#rx-screening">{t('Screening findings', 'ผลคัดกรองยา')}{!!pairFindings && ` (${pairFindings} ${t('pairs with findings', 'คู่ยาที่มีผลตรวจ')})`}</a>
+        <a className="text-link" href="#rx-clinical-context">{t('Allergies and home medicines', 'ประวัติแพ้ยาและยาที่ใช้ประจำ')}</a>
+      </nav>}
       {holdTarget && <form onSubmit={holdOrder} className="stack rx-action" aria-labelledby="rx-hold-title">
         <h3 id="rx-hold-title">{t('Request prescription revision', 'ขอแก้ไขใบสั่งยา')}</h3>
         <p>{t('Order batch', 'ชุดใบสั่งยา')} · <span className="rx-code">{holdTarget.orderId}</span></p>
@@ -202,21 +230,27 @@ export function PharmacyPanel() {
           <p>{t('Reason', 'เหตุผล')} · {lastReceipt.reason}</p>
         </div>
       )}
+      {reviewTarget && <div className="stack rx-action">
+        {currentReviewForm && checkpoint && record ? <>
+          <p><strong>{t('Batches covered by this review', 'ชุดใบสั่งยาที่อยู่ในการทบทวนนี้')}</strong> <span className="rx-code">{record.order_item_ids?.join(', ')}</span></p>
+          <p className="muted">{t('Use the current report and screening snapshot to assess the results below.', 'ใช้รายงานและหลักฐานการคัดกรองล่าสุดเพื่อประเมินผลด้านล่าง')}</p>
+          <ReviewForm key={`${reviewTarget.checkpointId}-${reviewTarget.revision}`} checkpoint={checkpoint} onSubmit={recordReview}
+            submitLabel={t('Record pharmacy review', 'บันทึกการทบทวนใบสั่งยา')} disabled={!!busy} />
+        </> : <p className="rx-hold-note" role="alert">{staleText}</p>}
+        <div><button className="btn btn-secondary" type="button" disabled={!!busy} onClick={() => setReviewTarget(null)}>{t('Close review form', 'ปิดแบบทบทวน')}</button></div>
+      </div>}
+      {!mayConfirm && !currentReceipt && !heldOrders.size && !reviewTarget && !review?.failure_code && <p className="muted">{result
+        ? !hasCurrentBasis ? t('Load the screening evidence before recording a review.', 'ต้องโหลดหลักฐานการคัดกรองก่อนบันทึกผล')
+          : t('Review recording is currently unavailable for this visit.', 'ขณะนี้ยังบันทึกผลทบทวนใบสั่งยาสำหรับครั้งนี้ไม่ได้')
+        : t('A current, reviewable screening is required to record this review.', 'ต้องมีผลคัดกรองล่าสุดที่พร้อมทบทวนก่อนบันทึกผล')}</p>}
+      {!!priorReceipts.length && <details className="rx-details"><summary>{t('Previous pharmacy reviews', 'ประวัติการทบทวนโดยเภสัชกร')} ({priorReceipts.length})</summary>
+        <div className="stack rx-details-body">{priorReceipts.map((action) => <ReviewReceipt key={action.action_id} action={action} reviewer={actorLabel(action.actor_id)} t={t} />)}</div>
+      </details>}
     </section>
-
-    <ClinicalContext timeline={timeline} encounterId={encounterId} snapshot={basis.data} t={t} />
 
     <section className="panel stack" aria-labelledby="rx-screening">
       <header className="panel-header"><div><h2 id="rx-screening">{t('Medication screening', 'ผลคัดกรองยา')}</h2>
-        {review && <p className="muted rx-code">{review.graph_id}</p>}
       </div></header>
-      {review?.failure_code && <div className="rx-hold-note" role="status">
-        <p>{failureText(review.failure_code, t)}</p>
-        {retry && <button className="btn btn-secondary" type="button" disabled={!!busy} onClick={() => void retryScreening()}>
-          {busy === 'retry' ? t('Requesting retry…', 'กำลังขอลองใหม่…') : t('Retry screening', 'ลองคัดกรองอีกครั้ง')}
-        </button>}
-        {requestError?.action === 'retry' && <p className="notice notice-error" role="alert">{requestError.message}</p>}
-      </div>}
       {!result && !review?.failure_code && <p className="muted" role="status">{review ? t('Screening in progress.', 'กำลังคัดกรองยา')
         : t('A screening report appears after an order is submitted.', 'ผลคัดกรองจะแสดงหลังส่งใบสั่งยา')}</p>}
       {currentGraphId && basis.isPending && <p className="muted" role="status">{t('Loading the screening evidence…', 'กำลังโหลดหลักฐานการคัดกรอง…')}</p>}
@@ -227,10 +261,10 @@ export function PharmacyPanel() {
           if (basis.isError) void basis.refetch();
         }}>{t('Reload screening evidence', 'โหลดหลักฐานการคัดกรองอีกครั้ง')}</button>
       </div>}
-      {result && <ScreeningOutput result={result} t={t} />}
       {!!redFlags.length && <div className="stack"><h3>{t('Red flags in this review', 'สัญญาณอันตรายในการทบทวนครั้งนี้')}</h3><AlertList alerts={redFlags} t={t} /></div>}
+      {result && <ScreeningOutput result={result} t={t} />}
       {!!fallbackFlags.length && <details className="rx-details">
-        <summary>{t('Red flags from other assessments', 'สัญญาณอันตรายจากการประเมินอื่น')}</summary>
+        <summary>{t('Red flags from other assessments', 'สัญญาณอันตรายจากการประเมินอื่น')} ({fallbackFlags.length})</summary>
         <div className="stack rx-details-body">{fallbackFlags.map((report) => <div className="stack" key={report.output_id}>
           <div className="muted rx-code">{report.graph_id} · {timeLabel(report.produced_at, t)}</div>
           <AlertList alerts={report.alerts ?? []} t={t} />
@@ -247,32 +281,31 @@ export function PharmacyPanel() {
                 : t('No medication screening found in this earlier assessment.', 'ไม่พบผลคัดกรองยาในการประเมินก่อนหน้านี้')}</p>}
         </div>
       </details>}
-    </section>
-
-    <section className="panel stack" aria-labelledby="rx-signoff">
-      <header className="panel-header"><h2 id="rx-signoff">{t('Clinical review', 'ทบทวนใบสั่งยาโดยเภสัชกร')}</h2></header>
-      {currentReceipt && <ReviewReceipt action={currentReceipt} reviewer={actorLabel(currentReceipt.actor_id)} t={t} />}
-      {heldOrders.size > 0 && <p className="rx-hold-note" role="status">{t('Waiting for the prescriber to revise the held batch. A replacement starts a new screening.', 'รอผู้สั่งยาแก้ไขชุดใบสั่งยาที่ส่งกลับ ฉบับแก้ไขจะเริ่มการคัดกรองใหม่')}</p>}
-      {mayConfirm && !reviewTarget && !holdTarget && record && checkpoint && <div className="inline">
-        <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => {
-          setRequestError(null); setReviewTarget({ workId: record.work_item_id, revision: record.expected_revision, checkpointId: checkpoint.checkpoint_id });
-        }}>{t('Review screening results', 'ทบทวนผลคัดกรองยา')}</button>
-      </div>}
-      {reviewTarget && <div className="stack rx-action">
-        {currentReviewForm && checkpoint && record ? <>
-          <p><strong>{t('Batches covered by this review', 'ชุดใบสั่งยาที่อยู่ในการทบทวนนี้')}</strong> <span className="rx-code">{record.order_item_ids?.join(', ')}</span></p>
-          <ReviewForm key={`${reviewTarget.checkpointId}-${reviewTarget.revision}`} checkpoint={checkpoint} onSubmit={recordReview}
-            submitLabel={t('Record pharmacy review', 'บันทึกการทบทวนใบสั่งยา')} disabled={!!busy} />
-        </> : <p className="rx-hold-note" role="alert">{staleText}</p>}
-        <div><button className="btn btn-secondary" type="button" disabled={!!busy} onClick={() => setReviewTarget(null)}>{t('Close review form', 'ปิดแบบทบทวน')}</button></div>
-      </div>}
-      {!mayConfirm && !currentReceipt && !heldOrders.size && !reviewTarget && <p className="muted">{result
-        ? !hasCurrentBasis ? t('Load the screening evidence before recording a review.', 'ต้องโหลดหลักฐานการคัดกรองก่อนบันทึกผล')
-          : t('Review recording is currently unavailable for this visit.', 'ขณะนี้ยังบันทึกผลทบทวนใบสั่งยาสำหรับครั้งนี้ไม่ได้')
-        : t('A current, reviewable screening is required to record this review.', 'ต้องมีผลคัดกรองล่าสุดที่พร้อมทบทวนก่อนบันทึกผล')}</p>}
-      {!!priorReceipts.length && <details className="rx-details"><summary>{t('Previous pharmacy reviews', 'ประวัติการทบทวนโดยเภสัชกร')} ({priorReceipts.length})</summary>
-        <div className="stack rx-details-body">{priorReceipts.map((action) => <ReviewReceipt key={action.action_id} action={action} reviewer={actorLabel(action.actor_id)} t={t} />)}</div>
+      {review && <details className="rx-details"><summary>{t('Screening graph reference', 'ข้อมูลอ้างอิงกราฟคัดกรอง')}</summary>
+        <p className="rx-details-body muted rx-code">{review.graph_id}</p>
       </details>}
     </section>
+
+    <section className="panel stack" aria-labelledby="rx-prescriptions">
+      <header className="panel-header rx-row"><div><h2 id="rx-prescriptions">{t('Prescriptions', 'ใบสั่งยา')}</h2>
+        <p className="muted">{t('Active order batches for this visit', 'ชุดใบสั่งยาปัจจุบันของการเข้ารับบริการครั้งนี้')}</p></div>
+        <strong className="rx-count">{activeIds.length}</strong>
+      </header>
+      {!activeIds.length && <p className="muted">{t('No active prescription in this visit.', 'ยังไม่มีใบสั่งยาในครั้งนี้')}</p>}
+      {activeIds.map((id) => {
+        const batch = orders.get(id);
+        const held = heldOrders.get(id) ?? (lastReceipt?.kind === 'hold_prescription' && lastReceipt.encounter_id === encounterId
+          && lastReceipt.order_item_id === id ? lastReceipt : undefined);
+        if (!batch) return <p className="rx-hold-note" key={id}>{t('Order details unavailable', 'ไม่พบรายละเอียดใบสั่งยา')} · <span className="rx-code">{id}</span></p>;
+        const previousId = batch.supersedes_item_id;
+        const replacement = records.find((action) => action.kind === 'order_revised' && action.replacement_item_id === id);
+        const originalHold = records.find((action) => action.action_id === replacement?.related_action_id);
+        return <div className="stack" key={id}>
+          <PrescriptionBatch batch={batch} held={held} holdRouting={holdRouting(id)} prescriber={actorLabel(batch.ordered_by)} t={t} />
+          {previousId && <RevisionComparison previousId={previousId} previous={orders.get(previousId)} replacement={batch} hold={originalHold} t={t} />}
+        </div>;
+      })}
+    </section>
+    <ClinicalContext timeline={timeline} encounterId={encounterId} snapshot={basis.data} t={t} />
   </div>;
 }

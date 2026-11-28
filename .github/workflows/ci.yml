@@ -119,3 +119,33 @@ jobs:
       - run: npm run generate && git diff --exit-code -- src/lib/schema.d.ts
       - run: npm run check
       - run: npm run build
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+      - run: npx playwright install --with-deps chromium
+      - name: Start disposable browser test services
+        working-directory: .
+        run: docker compose up -d --wait postgres s3
+      - name: Browser tests on the production build
+        working-directory: .
+        env:
+          MEDX_DATABASE_URL: postgresql+asyncpg://medx:medx@127.0.0.1:5432/medx
+          MEDX_S3_ENDPOINT_URL: http://127.0.0.1:8333
+          MEDX_BACKEND_URL: http://127.0.0.1:8015
+          MEDX_RUNTIME_ENABLED: 'false'
+        run: |
+          uv sync --locked --project backend
+          (cd backend && uv run --locked alembic upgrade head)
+          (cd backend && PYTHONPATH="$PWD" exec .venv/bin/uvicorn synthetic_backend:app \
+            --app-dir ../frontend/tests --host 127.0.0.1 --port 8015) > "$RUNNER_TEMP/medx-backend.log" 2>&1 &
+          backend_pid=$!
+          (cd frontend && exec ./node_modules/.bin/next start \
+            --hostname 127.0.0.1 --port 3015) > "$RUNNER_TEMP/medx-frontend.log" 2>&1 &
+          frontend_pid=$!
+          trap 'kill "$backend_pid" "$frontend_pid" 2>/dev/null || true' EXIT
+          if ! curl -fsS --max-time 4 --retry 20 --retry-all-errors --retry-delay 1 "$MEDX_BACKEND_URL/health/ready" \
+            || ! curl -fsS --max-time 4 --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:3015/login > /dev/null \
+            || ! npm --prefix frontend run test:e2e; then
+            tail -100 "$RUNNER_TEMP/medx-backend.log" "$RUNNER_TEMP/medx-frontend.log"
+            exit 1
+          fi

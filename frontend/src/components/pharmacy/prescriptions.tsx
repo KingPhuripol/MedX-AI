@@ -35,20 +35,20 @@ export function MedicineList({ lines, t }: { lines: Medication[]; t: Translate }
   ) : <p className="muted">{t('No medication lines recorded.', 'ไม่มีรายการยาที่บันทึก')}</p>;
 }
 
-export function PrescriptionBatch({ batch, held, holdRouting, prescriber, canHold, onHold, t }: {
-  batch: Batch; held?: Action; holdRouting?: string; prescriber: string; canHold: boolean; onHold: () => void; t: Translate;
+export function PrescriptionBatch({ batch, held, holdRouting, prescriber, t }: {
+  batch: Batch; held?: Action; holdRouting?: string; prescriber: string; t: Translate;
 }) {
   return (
     <article className="rx-batch stack">
       <div className="rx-row">
         <div className="rx-grow">
-          <h3>{t('Order batch', 'ชุดใบสั่งยา')} <span className="rx-code">{batch.item_id}</span></h3>
+          <h3>{t('Order batch', 'ชุดใบสั่งยา')}</h3>
           <div className="muted">{t('Prescriber', 'ผู้สั่งยา')} · {prescriber} · {timeLabel(batch.available_at, t)}</div>
+          <div className="muted rx-code rx-reference">{batch.item_id}</div>
         </div>
-        {held ? <span className="badge rx-attention">{t('Revision requested', 'ขอแก้ไขแล้ว')}</span>
-          : canHold && <button className="btn btn-secondary" type="button" onClick={onHold}>{t('Request revision', 'ขอแก้ไขใบสั่งยา')}</button>}
+        {held && <span className="badge rx-attention">{t('Revision requested', 'ขอแก้ไขแล้ว')}</span>}
       </div>
-      {batch.supersedes_item_id && <div className="muted">{t('Replaces', 'แทนที่')} <span className="rx-code">{batch.supersedes_item_id}</span></div>}
+      {batch.supersedes_item_id && <div className="muted rx-reference">{t('Replaces', 'แทนที่')} <span className="rx-code">{batch.supersedes_item_id}</span></div>}
       <MedicineList lines={batch.entries ?? []} t={t} />
       {held && <div className="rx-hold-note">
         <strong>{t('Reason for revision', 'เหตุผลที่ขอแก้ไข')}</strong>

@@ -1,0 +1,85 @@
+.page {
+  gap: clamp(14px, 2vw, 22px);
+}
+
+.empty {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding-block: clamp(18px, 3vw, 30px);
+}
+
+.emptyIcon {
+  display: grid;
+  place-items: center;
+  inline-size: 48px;
+  block-size: 48px;
+  border-radius: 12px;
+  background: var(--mint);
+  color: var(--primary-dark);
+}
+
+.emptyCopy {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.emptyCopy p {
+  max-inline-size: 53ch;
+  color: var(--muted);
+}
+
+.startPanel {
+  border-block-start: 3px solid var(--primary);
+}
+
+.startPanel h2 + p {
+  margin-block-start: 4px;
+}
+
+.startForm {
+  max-inline-size: 56rem;
+}
+
+.startForm :global(.form-grid) {
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+}
+
+.noMatches {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 14px;
+}
+
+.empty :global(.btn),
+.startPanel :global(.btn),
+.noMatches :global(.btn) {
+  min-block-size: 44px;
+}
+
+@media (max-width: 650px) {
+  .empty {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 12px;
+  }
+
+  .empty > :global(.btn) {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .startForm :global(.form-grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .startForm :global(.form-grid) > :first-child {
+    grid-column: 1 / -1;
+  }
+}

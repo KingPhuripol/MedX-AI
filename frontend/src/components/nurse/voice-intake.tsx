@@ -264,7 +264,7 @@ export function VoiceIntake({ editable, saved }: { editable: boolean; saved: Sta
 
   return (
     <section className="panel stack" aria-labelledby="voice-title">
-      <div className="panel-header"><Mic size={19} aria-hidden="true" /><h2 id="voice-title">{t("Thai voice intake", "บันทึกเสียงภาษาไทย")}</h2></div>
+      <div className={styles.heading}><Mic size={19} aria-hidden="true" /><h2 id="voice-title">{t("Thai voice intake", "บันทึกเสียงภาษาไทย")}</h2></div>
       <div ref={media} hidden />
       {label && (voiceEnabled || latestStatement) ? <p className="badge" role="status">{label}</p> : null}
       {editable && !voiceEnabled ? <p className="notice" role="status">{t("Live voice is unavailable on this server.", "เซิร์ฟเวอร์นี้ไม่รองรับการบันทึกเสียงสด")}</p> : null}

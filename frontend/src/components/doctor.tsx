@@ -6,10 +6,12 @@ import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import { useEncounter } from "@/components/case-context";
+import { BlockedLabel } from "@/components/common";
 import { ClinicalEntry } from "@/components/doctor/clinical-entry";
 import { MedicationLines, PrescriptionForm, RevisionComparison } from "@/components/doctor/prescriptions";
 import { ReviewForm } from "@/components/review-form";
 import { errorMessage, type Schema, type Translate } from "@/lib/api";
+import { departmentLabel } from "@/lib/department";
 
 import styles from "@/components/doctor/doctor.module.css";
 
@@ -19,10 +21,6 @@ type Receipt = { item: Schema<"ItemCreated">; replaces?: string };
 
 function timeLabel(value: string, t: Translate) {
   return new Intl.DateTimeFormat(t("en-GB", "th-TH"), { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
-}
-
-function prettyDepartment(value: string) {
-  return value.replaceAll("_", " ");
 }
 
 function CaseLink({ href, children }: { href: string; children: ReactNode }) {
@@ -87,6 +85,11 @@ function Consultation() {
 
   return (
     <div className="stack">
+      {(!terminal || t2Work) && <nav className={styles.sectionNav} aria-label={t("Consultation sections", "ส่วนต่าง ๆ ของการตรวจรักษา")}>
+        {t2Work && <a href="#doctor-care-review">{t("Care review", "ทบทวนการดูแลรักษา")}</a>}
+        {!terminal && <a href="#doctor-clinical-entry">{t("Record clinical evidence", "บันทึกข้อมูลทางคลินิก")}</a>}
+        {closeOption && <a href="#doctor-close">{t("Visit completion", "สรุปการตรวจรักษา")}</a>}
+      </nav>}
       <section className="panel stack" aria-labelledby="doctor-consultation">
         <div className="panel-header">
           <h3 id="doctor-consultation">{t("Consultation", "การตรวจรักษา")}</h3>
@@ -95,7 +98,7 @@ function Consultation() {
         {handoff ? (
           <div className={styles.handoff}>
             <div><span className="badge">{t("Nurse handoff recorded", "พยาบาลส่งต่อแล้ว")}</span><p className="muted">{handoff.actor_id} · {timeLabel(handoff.created_at, t)}</p></div>
-            {referral && <div><strong>{prettyDepartment(referral.department)}</strong><p>{referral.rationale}</p></div>}
+            {referral && <div><strong>{departmentLabel(referral.department, t)}</strong><p>{referral.rationale}</p></div>}
           </div>
         ) : <p className="muted">{t("The nurse must record a handoff before prescribing or closing the visit.", "พยาบาลต้องบันทึกการส่งต่อก่อนสั่งยาหรือปิดการตรวจ")}</p>}
         {statements.length > 0 && (
@@ -136,7 +139,7 @@ function Consultation() {
             <div className="inline"><CaseLink href={`${casePath}/graph/${encodeURIComponent(signed.graph_id)}`}>{t("Review evidence in the case graph", "ดูข้อมูลในการทบทวนจากกราฟเคส")}</CaseLink></div>
           </div>
         ) : latestT2?.failure_code ? (
-          <p className="notice" role="status">{t("Care review could not be prepared.", "ไม่สามารถจัดเตรียมการทบทวนได้")} <span className="muted">{latestT2.failure_code}</span></p>
+          <p className="notice" role="status">{t("Care review could not be prepared.", "ไม่สามารถจัดเตรียมการทบทวนได้")} <span className="muted">{BlockedLabel(latestT2.failure_code, t)}</span></p>
         ) : latestT2 ? (
           <p className="muted" role="status">{t("Care review is processing.", "กำลังประมวลผลเพื่อทบทวนการรักษา")}</p>
         ) : (
@@ -192,12 +195,16 @@ function Consultation() {
   );
 }
 
-function Prescriptions() {
+function Prescriptions({ onBeginDraft }: { onBeginDraft: () => void }) {
   const { workflow, timeline, user, t } = useEncounter();
   const encounterId = workflow.encounter.encounter_id;
   const casePath = `/encounters/${encodeURIComponent(encounterId)}`;
   const [draft, setDraft] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  function beginDraft(id: string) {
+    onBeginDraft();
+    setDraft(id);
+  }
   const activeOrders = new Set(workflow.active_order_ids ?? []);
   const orders = timeline.filter((item): item is Batch => item.encounter_id === encounterId && item.data_type === "MedicationList" && item.list_kind === "new_order");
   const activeBatches = orders.filter((batch) => activeOrders.has(batch.item_id));
@@ -256,7 +263,7 @@ function Prescriptions() {
             {hold.order_item_id && <p className="muted">{t("Affected batch", "รายการยาที่ได้รับผล")} · {hold.order_item_id}</p>}
             {batch && !isDraft && <MedicationLines entries={batch.entries ?? []} />}
             {batch && !isDraft && canRevise(hold.order_item_id) && (
-              <button type="button" className={`btn btn-primary ${styles.start}`} disabled={draft !== null} onClick={() => setDraft(batch.item_id)}>{t("Revise prescription", "แก้ไขใบสั่งยา")}</button>
+              <button type="button" className={`btn btn-primary ${styles.start}`} disabled={draft !== null} onClick={() => beginDraft(batch.item_id)}>{t("Revise prescription", "แก้ไขใบสั่งยา")}</button>
             )}
             {batch && isDraft && <PrescriptionForm key={batch.item_id} original={batch} disabled={!canRevise(hold.order_item_id)} onSaved={saveReceipt} onCancel={() => setDraft(null)} />}
           </section>
@@ -285,7 +292,7 @@ function Prescriptions() {
                 : t("Screening in progress", "กำลังคัดกรองยา")}
         </p>}
         <div className="inline"><CaseLink href={`${casePath}?view=history`}>{t("Order and review history", "ประวัติใบสั่งยาและการตรวจสอบ")}</CaseLink></div>
-        {canPrescribe && draft === null && <button type="button" className={`btn btn-primary ${styles.start}`} onClick={() => setDraft("new")}>{t("New prescription", "สร้างใบสั่งยา")}</button>}
+        {canPrescribe && draft === null && <button type="button" className={`btn btn-primary ${styles.start}`} onClick={() => beginDraft("new")}>{t("New prescription", "สร้างใบสั่งยา")}</button>}
         {!canPrescribe && !disposition && !currentHandoff && <p className="muted">{t("A current nurse handoff is required before prescribing.", "ต้องมีการส่งต่อจากพยาบาลล่าสุดก่อนสั่งยา")}</p>}
         {!canPrescribe && !disposition && currentHandoff && requiredReview && <p className="muted">{t("Complete the pending clinical review before starting a new prescription.", "ทบทวนข้อมูลทางคลินิกที่ค้างอยู่ก่อนเริ่มใบสั่งยาใหม่")}</p>}
       </section>
@@ -322,8 +329,10 @@ export function DoctorPanel() {
 
 function DoctorWorkspace() {
   const { workflow, user, t } = useEncounter();
-  const [active, setActive] = useState<"consultation" | "prescriptions">(() => workflow.work_items.some((task) => task.kind === "order_revision"
-    && task.assignee_id === user.user_id && task.status === "open") ? "prescriptions" : "consultation");
+  const [selected, setSelected] = useState<"consultation" | "prescriptions">();
+  const revisionWaiting = workflow.work_items.some((task) => task.kind === "order_revision"
+    && task.assignee_id === user.user_id && task.status === "open");
+  const active = selected ?? (revisionWaiting ? "prescriptions" : "consultation");
   const sections = [
     { id: "consultation" as const, label: t("Consultation", "การตรวจรักษา"), icon: Stethoscope },
     { id: "prescriptions" as const, label: t("Prescriptions", "ใบสั่งยา"), icon: Pill },
@@ -334,11 +343,11 @@ function DoctorWorkspace() {
       <div className={styles.tabs} role="group" aria-label={t("Doctor workspace", "พื้นที่ทำงานแพทย์")}>
         {sections.map(({ id, label, icon: Icon }) => (
           <button key={id} type="button" className={`${styles.tab} ${active === id ? styles.activeTab : ""}`}
-            aria-pressed={active === id} onClick={() => setActive(id)}><Icon size={18} aria-hidden />{label}</button>
+            aria-pressed={active === id} onClick={() => setSelected(id)}><Icon size={18} aria-hidden />{label}</button>
         ))}
       </div>
       <div hidden={active !== "consultation"}><Consultation /></div>
-      <div hidden={active !== "prescriptions"}><Prescriptions /></div>
+      <div hidden={active !== "prescriptions"}><Prescriptions onBeginDraft={() => setSelected("prescriptions")} /></div>
     </div>
   );
 }

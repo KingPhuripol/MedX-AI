@@ -63,6 +63,15 @@ small, .small { font-size: .82rem; }
 .field input, .field select, .field textarea, .search-control input, input, select, textarea { min-width: 0; max-width: 100%; border: 1px solid #cbded7; background: white; padding: 9px 11px; border-radius: 8px; color: var(--ink); min-height: 42px; font-weight: 490; }
 .field input, .field select, .field textarea { width: 100%; }
 .field input[type=checkbox], .field input[type=radio] { width: 1rem; min-height: unset; }
+select:not([multiple]):not([size]) {
+  appearance: none;
+  min-block-size: 44px;
+  padding-inline-end: 34px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--primary-dark) 50%), linear-gradient(135deg, var(--primary-dark) 50%, transparent 50%);
+  background-position: right 17px center, right 12px center;
+  background-repeat: no-repeat;
+  background-size: 5px 5px;
+}
 textarea { resize: vertical; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 13px; align-items: start; }
 .segments { display: flex; gap: 3px; flex-wrap: wrap; justify-self: start; background: #edf4f1; border: 1px solid var(--line); padding: 4px; border-radius: 11px; }
@@ -73,7 +82,8 @@ textarea { resize: vertical; }
 @keyframes rotation { to { transform: rotate(360deg); } }
 .skip-link { position: fixed; top: 8px; left: 8px; z-index: 10; background: white; padding: 10px; transform: translateY(-200%); }
 .skip-link:focus { transform: none; }
-.staff-header { border-bottom: 1px solid var(--line); background: white; }
+.staff-app { min-block-size: 100svh; display: grid; grid-template: 'header' auto 'content' 1fr / minmax(0, 1fr); }
+.staff-header { grid-area: header; border-bottom: 1px solid var(--line); background: white; }
 .header-inner { margin: auto; width: min(1400px, 100%); min-height: 70px; padding: 10px clamp(14px, 3vw, 36px); display: flex; align-items: center; gap: clamp(10px, 3vw, 38px); }
 .brand { display: inline-flex; gap: 8px; align-items: center; white-space: nowrap; font-size: 1.33rem; letter-spacing: -.053em; font-weight: 750; }
 .brand strong span { color: var(--primary); }
@@ -88,9 +98,9 @@ textarea { resize: vertical; }
 .staff-identity { display: flex; align-items: center; gap: 7px; white-space: nowrap; line-height: 1.22; font-size: .85rem; }
 .staff-identity small { display: block; color: var(--muted); }
 .staff-avatar { width: 31px; height: 31px; border-radius: 50%; color: var(--primary-dark); background: var(--mint); display: grid; place-items: center; }
-.connection-strip { display: flex; align-items: center; justify-content: end; gap: 5px; max-width: 1400px; margin: 0 auto; padding: 6px clamp(14px, 3vw, 36px) 0; min-height: 27px; color: var(--muted); font-size: .74rem; }
+.connection-strip { display: flex; align-items: center; justify-content: end; gap: 5px; max-width: 1400px; margin: 0 auto; padding: 0 clamp(14px, 3vw, 36px) 6px; min-height: 22px; color: var(--muted); font-size: .78rem; }
 .connection-strip svg { color: var(--primary); }
-.content-shell { width: min(1400px, 100%); margin: auto; padding: 12px clamp(14px, 3vw, 36px) 48px; }
+.content-shell { grid-area: content; width: min(1400px, 100%); margin: 0 auto; padding: 12px clamp(14px, 3vw, 36px) 48px; }
 .page-stack { gap: 20px; }
 .page-heading { display: flex; justify-content: space-between; align-items: center; gap: 17px; padding: 22px 0 4px; }
 .page-heading p { color: var(--muted); margin-top: 7px; }
@@ -145,10 +155,12 @@ textarea { resize: vertical; }
   .queue-row .queue-meta { display: none; }
 }
 @media (max-width: 580px) {
-  .header-inner { flex-wrap: wrap; gap: 8px 16px; }
-  .staff-nav { order: 3; width: 100%; }
-  .staff-nav a { flex: 1; justify-content: center; }
-  .header-controls { gap: 7px; }
+  .header-inner { flex-wrap: wrap; gap: 6px 8px; }
+  .staff-brand { flex-basis: 100%; }
+  .staff-nav a { min-height: 42px; padding-inline: 7px; gap: 4px; font-size: .86rem; }
+  .staff-nav a svg { width: 14px; }
+  .header-controls { gap: 5px; }
+  .language-switch button { padding-inline: 6px; }
   .staff-identity { display: none; }
   .page-heading { align-items: start; flex-direction: column; padding-top: 9px; }
   .case-heading { padding: 15px; }

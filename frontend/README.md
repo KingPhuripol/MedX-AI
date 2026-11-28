@@ -34,7 +34,8 @@ In a second terminal:
 
 ```sh
 cd frontend
-MEDX_BACKEND_URL=http://127.0.0.1:8015 npm run dev -- --hostname 127.0.0.1 --port 3015
+npm run build
+MEDX_BACKEND_URL=http://127.0.0.1:8015 npm run start -- --hostname 127.0.0.1 --port 3015
 ```
 
 In a third terminal, from `frontend/`:
@@ -44,4 +45,4 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The test suite exercises staff workflow through HTTP and reloads saved state. A deployed LiveKit worker and microphone permission are required for live voice testing.
+The test suite exercises staff workflow through HTTP, reloads saved state, and checks the header and main content order on desktop and mobile. Run `npx playwright install webkit` and `MEDX_UI_TEST_BROWSER=webkit npm run test:e2e` to verify the same build in WebKit. A deployed LiveKit worker and microphone permission are required for live voice testing.

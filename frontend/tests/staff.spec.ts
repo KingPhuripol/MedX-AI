@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { expectStaffLayout } from './shell';
 
 const password = process.env.MEDX_TEST_STAFF_PASSWORD || 'synthetic-staff-test';
 
@@ -17,6 +18,7 @@ async function openStaff(browser: Browser, baseURL: string | undefined, role: Ro
     await page.getByLabel('Password').fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('heading', { name: `${role === 'pharmacist' ? 'Pharmacy' : role === 'doctor' ? 'Doctor' : 'Nurse'} worklist` })).toBeVisible();
+    await expectStaffLayout(page);
     return { page, close: () => context.close() };
   } catch (error) {
     await context.close();
@@ -38,6 +40,7 @@ async function openFromWorklist(page: Page, name: string) {
   await expect(row).toHaveCount(1);
   await row.getByRole('link', { name: 'Open visit' }).click();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  await expectStaffLayout(page);
 }
 
 async function noHorizontalOverflow(page: Page) {
@@ -48,9 +51,11 @@ async function noHorizontalOverflow(page: Page) {
 async function performIntake(page: Page, name: string) {
   await page.getByRole('button', { name: 'Start encounter' }).click();
   await page.getByRole('textbox', { name: 'Patient display name' }).fill(name);
+  await expectStaffLayout(page);
   await page.getByRole('spinbutton', { name: 'Age (optional)' }).fill('42');
   await page.getByRole('button', { name: 'Open encounter' }).click();
   await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  await expectStaffLayout(page);
   const visit = new URL(page.url()).pathname;
   expect(visit).toMatch(/^\/encounters\/e-/);
   await page.getByRole('textbox', { name: 'Patient’s own words' }).fill('Synthetic intake fixture. Reports mild cough since yesterday.');
@@ -69,6 +74,7 @@ async function performIntake(page: Page, name: string) {
   await expect(referral.getByText('Handoff recorded', { exact: true })).toBeVisible();
   await page.reload();
   await expect(referral.getByText('Handoff recorded', { exact: true })).toBeVisible();
+  await expectStaffLayout(page);
   if (page.viewportSize()!.width < 600) await noHorizontalOverflow(page);
   return visit;
 }
@@ -116,6 +122,7 @@ for (const withLab of [false, true]) {
       await expect(page.getByRole('link', { name: 'Open history' })).toHaveAttribute('href', `${visit}?view=history`);
       await page.getByRole('link', { name: 'Open history' }).click();
       await expect(page.getByRole('heading', { name: 'Recorded actions' })).toBeVisible();
+      await expectStaffLayout(page);
     } finally {
       await Promise.all([nurse.close(), doctor.close()]);
     }
@@ -192,6 +199,7 @@ test('prescription hold, original prescriber revision and current pharmacy revie
     await pharmacy.getByRole('link', { name: 'Pharmacy review', exact: true }).click();
     await expect(pharmacy).toHaveURL(new RegExp(`${visit}/graph/`));
     await expect(pharmacy.getByRole('heading', { name: 'Case Graph', exact: true })).toBeVisible();
+    await expectStaffLayout(pharmacy);
     await expect(pharmacy.getByRole('heading', { name: 'Graph connections' })).toBeVisible();
     await expect(pharmacy.getByRole('region', { name: 'Graph connections' }).getByText('pharmacist_check · MedicationIssues')).toBeVisible();
     await pharmacy.getByRole('button', { name: 'Node runs' }).click();

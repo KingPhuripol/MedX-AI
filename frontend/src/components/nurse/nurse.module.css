@@ -5,6 +5,44 @@
   align-items: start;
 }
 
+.heading {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+}
+
+.heading svg {
+  flex: none;
+  color: var(--primary);
+}
+
+.heading h2 {
+  scroll-margin-block-start: 7rem;
+}
+
+.sectionNav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+
+.sectionNav a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  padding-inline: .7rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--surface);
+  color: var(--primary-dark);
+  font-size: .875rem;
+  font-weight: 650;
+}
+
+.sectionNav a:hover {
+  background: var(--mint);
+}
+
 .vitalsGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

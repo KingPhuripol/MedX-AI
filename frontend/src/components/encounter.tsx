@@ -1,7 +1,7 @@
 'use client';
 
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowLeft, ArrowRight, ClipboardPlus, FileClock, Network, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ClipboardPlus, FileClock, Network, RotateCcw } from 'lucide-react';
 import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { api, ApiError, errorMessage, key, type Schema, type Timeline, type Translate } from '@/lib/api';
@@ -116,8 +116,6 @@ export function Encounter({ id, view }: { id: string; view: View }) {
     <header className="page-heading case-heading"><div><p className="eyebrow">{t('Encounter', 'การรับบริการ')}</p><h1>{patient.data.display_name}</h1><p className="machine">{pid} <span aria-hidden>·</span> {id}</p></div>
       <div className="stack compact"><span className={`badge ${workflow.encounter.retired_at ? 'badge-warm' : 'badge-mint'}`}>{workflow.encounter.retired_at ? t('Previous intake', 'การรับผู้ป่วยครั้งก่อน') : t('Current intake', 'การรับผู้ป่วยปัจจุบัน')}</span><time className="muted" dateTime={workflow.encounter.opened_at}>{displayDate(workflow.encounter.opened_at, language)}</time></div></header>
     <nav className="segments case-nav" aria-label={t('Encounter navigation', 'เมนูการรับบริการ')}>{views.map(tab => <Link key={tab} href={`/encounters/${key(id)}${tab === 'work' ? '' : `?view=${tab}`}`} className={view === tab ? 'selected' : ''} aria-current={view === tab ? 'page' : undefined}>{t(...tabLabels[tab])}</Link>)}</nav>
-    {view === 'work' && user.role === 'pharmacist' && <div className="inline"><a className="btn btn-secondary" href="#rx-signoff"><ArrowDown size={16} aria-hidden/>{t('Go to clinical review', 'ไปยังการทบทวนใบสั่งยา')}</a></div>}
-    {view === 'work' && user.role === 'nurse' && checkpoints.some(cp => cp.reviewer_role === 'nurse') && <div className="inline"><a className="btn btn-secondary" href="#referral-title"><ArrowDown size={16} aria-hidden/>{t('Go to department referral', 'ไปยังการส่งต่อแผนก')}</a></div>}
     {wf.isError && <Failure error={wf.error} retry={() => void refresh()}/>}
     {view === 'history' ? <EncounterHistory {...{ workflow, timeline: scoped, id, t, language, pid }}/> : view === 'evidence' ? <ClinicalEvidence {...{ workflow, timeline: scoped, id }}/>
       : <div className="encounter-grid">

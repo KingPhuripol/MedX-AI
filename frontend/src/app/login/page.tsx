@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, HeartPulse } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { api, errorMessage, notifySessionChange } from '@/lib/api';
+import { api, ApiError, errorMessage, notifySessionChange } from '@/lib/api';
 import { Brand, LanguageSwitch } from '@/components/common';
 import { useLocale } from '@/components/providers';
 
@@ -26,7 +26,9 @@ export default function Login() {
       const next = new URL(window.location.href).searchParams.get('next');
       router.replace(next && /^\/(?:worklist|encounters|history)(?:\/|\?|$)/u.test(next) && !next.includes('\\') ? next : '/worklist');
     } catch (cause) {
-      setError(errorMessage(cause, t));
+      setError(cause instanceof ApiError && cause.status === 401
+        ? t('The username or password is incorrect.', 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง')
+        : errorMessage(cause, t));
     } finally { setBusy(false); }
   }
 

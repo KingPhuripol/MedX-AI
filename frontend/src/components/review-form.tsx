@@ -2,6 +2,7 @@
 
 import { useRef, useState, type FormEvent } from 'react';
 import { errorMessage, type Schema, type Translate } from '@/lib/api';
+import { departmentLabel } from '@/lib/department';
 import { useLocale } from './providers';
 
 type Checkpoint = Schema<'Checkpoint'>;
@@ -13,9 +14,11 @@ export function OutputLabel(output: ReviewOutput, t: Translate) {
     case 'DepartmentSuggestion': return t('Department suggestion', 'คำแนะนำแผนก');
     case 'CareSuggestion': return t('Care suggestion', 'คำแนะนำการดูแล');
     case 'MedicationIssues': return t('Medication screening', 'ผลคัดกรองยา');
+    case 'CaseSummary': return t('Case summary', 'สรุปเคส');
+    case 'Findings': return t('Clinical findings', 'ผลที่ตรวจพบ');
+    case 'ImageTokens': return t('Image analysis', 'ข้อมูลการวิเคราะห์ภาพ');
     case 'Abstention': return t('Insufficient evidence', 'ข้อมูลไม่เพียงพอ');
     case 'Alerts': return t('Clinical alerts', 'สัญญาณเตือนทางคลินิก');
-    default: return output.output_type;
   }
 }
 
@@ -31,7 +34,7 @@ function valueText(value: unknown): string {
 export function OutputDetails({ output }: { output: ReviewOutput }) {
   const { t } = useLocale();
   switch (output.output_type) {
-    case 'DepartmentSuggestion': return <><p><strong>{output.department}</strong></p><p>{output.rationale}</p></>;
+    case 'DepartmentSuggestion': return <><p><strong>{departmentLabel(output.department, t)}</strong></p><p>{output.rationale}</p></>;
     case 'CareSuggestion': return <><p>{output.rationale}</p><p>{valueText(output.initial_care)}</p>
       {!!output.suggested_tests?.length && <p><strong>{t('Suggested tests', 'การตรวจที่แนะนำ')}</strong> {valueText(output.suggested_tests)}</p>}
       {!!output.missing_data?.length && <p className="muted">{valueText(output.missing_data)}</p>}</>;

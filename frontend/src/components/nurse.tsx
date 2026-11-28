@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useEncounter } from "@/components/case-context";
 import { ReviewForm } from "@/components/review-form";
 import { errorMessage } from "@/lib/api";
+import { departmentLabel } from "@/lib/department";
 import { AllergiesForm, ComplaintForm, HomeMedsForm, VitalsForm } from "./nurse/forms";
 import styles from "./nurse/nurse.module.css";
 import { VoiceIntake } from "./nurse/voice-intake";
@@ -51,13 +52,13 @@ function ReferralReview() {
 
   return (
     <section className="panel stack" aria-labelledby="referral-title">
-      <div className="panel-header"><Hospital size={20} aria-hidden="true" /><h2 id="referral-title">{t("Department referral", "ส่งต่อแผนก")}</h2></div>
+      <div className={styles.heading}><Hospital size={20} aria-hidden="true" /><h2 id="referral-title" tabIndex={-1}>{t("Department referral", "ส่งต่อแผนก")}</h2></div>
       {handoff ? (
         <div className={`${styles.receipt} stack`} aria-label={t("Recorded handoff", "รายการส่งต่อที่บันทึกไว้")}>
           <div className="inline"><ClipboardCheck size={19} aria-hidden="true" /><strong>{isPriorHandoff
             ? t("Previous handoff on this visit", "การส่งต่อก่อนหน้าของการมารับบริการครั้งนี้")
             : t("Handoff recorded", "บันทึกการส่งต่อแล้ว")}</strong></div>
-          {department?.output_type === "DepartmentSuggestion" ? <p><strong>{t("Department", "แผนก")}</strong> {department.department}</p> : null}
+          {department?.output_type === "DepartmentSuggestion" ? <p><strong>{t("Department", "แผนก")}</strong> {departmentLabel(department.department, t)}</p> : null}
           {confirmation?.comment ? <p className={styles.evidence}>{confirmation.comment}</p> : null}
           <p className="muted">{handoff.actor_id} · <time dateTime={handoff.created_at}>
             {new Intl.DateTimeFormat(t("en-GB", "th-TH"), { dateStyle: "medium", timeStyle: "short" }).format(new Date(handoff.created_at))}
@@ -92,7 +93,7 @@ function ReferralReview() {
 }
 
 function NurseWorkspace() {
-  const { patient, workflow, timeline, user } = useEncounter();
+  const { patient, workflow, timeline, user, t } = useEncounter();
   const encounter = workflow.encounter;
   const editable = user.role === "nurse" && !encounter.retired_at && patient.encounter_id === encounter.encounter_id;
   const visitItems = timeline.filter((item) => item.encounter_id === encounter.encounter_id);
@@ -101,9 +102,17 @@ function NurseWorkspace() {
   const vitals = visitItems.findLast((item) => item.data_type === "Vitals");
   const allergies = visitItems.findLast((item) => item.data_type === "AllergyHistory");
   const medications = visitItems.findLast((item) => item.data_type === "HomeMedicationReview");
+  const showReferral = workflow.work_items.some((item) => item.kind === "t1_review" && ["open", "blocked"].includes(item.status))
+    || workflow.actions.some((action) => action.kind === "nurse_handoff");
 
   return (
     <div className="stack">
+      <nav className={styles.sectionNav} aria-label={t("Intake sections", "ส่วนต่าง ๆ ของการคัดกรอง")}>
+        <a href="#complaint-title">{t("Chief complaint", "อาการสำคัญ")}</a>
+        <a href="#vitals-title">{t("Vital signs", "สัญญาณชีพ")}</a>
+        <a href="#allergy-title">{t("Medication allergies", "ประวัติแพ้ยา")}</a>
+        {showReferral && <a href="#referral-title">{t("Department referral", "ส่งต่อแผนก")}</a>}
+      </nav>
       <div className={styles.intakeGrid}>
         <ComplaintForm latest={complaint?.data_type === "ClinicalText" ? complaint : undefined} editable={editable} />
         <VoiceIntake editable={editable} saved={voice.filter((item) => item.data_type === "ClinicalText")} />

@@ -29,21 +29,40 @@ function referenceHref(value: string | null) {
   }
 }
 
+export function reportedPairs(report: Report) {
+  return report.pairs.filter((pair) => pair.status === 'potential' || pair.interactions.length > 0
+    || (pair.ddinter?.interactions.length ?? 0) > 0 || Object.keys(pair.shared_substances).length > 0);
+}
+
 function Coverage({ report, t }: { report: Report; t: Translate }) {
   const byRow = new Map(report.rows.map((row) => [row.row_id, row.medication.name]));
+  const potential = report.pairs.filter((pair) => pair.status === 'potential');
+  const incomplete = report.pairs.filter((pair) => pair.status === 'partial' || pair.status === 'unassessed');
+  const available = report.pairs.length - potential.length - incomplete.length;
+  const reported = reportedPairs(report);
   return (
     <div className="stack rx-coverage">
-      <h3>{t('Interaction screening coverage', 'ความครอบคลุมของการตรวจอันตรกิริยาระหว่างยา')}</h3>
-      <dl className="rx-meta">
-        <div><dt>TMT</dt><dd>{report.tmt_release}</dd></div>
-        <div><dt>FEST</dt><dd>{report.fest_release || t('Unavailable', 'ไม่พร้อมใช้งาน')}</dd></div>
-        <div><dt>DDInter</dt><dd>{report.ddinter_release || t('Unavailable', 'ไม่พร้อมใช้งาน')}</dd></div>
-        {report.mapping_version && <div><dt>{t('Mapping', 'การจับคู่ข้อมูล')}</dt><dd>{report.mapping_version}</dd></div>}
-      </dl>
+      <h3>{t('Interaction screening', 'การตรวจอันตรกิริยาระหว่างยา')}</h3>
       {report.unavailable_reason && <p className="rx-hold-note">{report.unavailable_reason}</p>}
+      {report.pairs.length > 0 && <ul className="clean-list rx-coverage-counts">
+        {potential.length > 0 && <li className="badge rx-attention">{t('Potential issues', 'อาจพบปัญหา')} · {potential.length}</li>}
+        {incomplete.length > 0 && <li className="badge rx-attention">{t('Incomplete or unassessed', 'ตรวจไม่ครบหรือยังไม่ได้ประเมิน')} · {incomplete.length}</li>}
+        {available > 0 && <li className="badge">{t('Lookup complete', 'ค้นข้อมูลครบแล้ว')} · {available}</li>}
+      </ul>}
+      {reported.length > 0 && <ul className="rx-findings">{reported.map((pair) => <li key={pair.row_ids.join('|')} className="rx-potential">
+        <div className="rx-row"><strong>{pair.row_ids.map((id) => byRow.get(id) ?? id).join(' + ')}</strong>
+          <span className="badge rx-attention">{coverageLabel(pair.status, t)}</span></div>
+        {pair.interactions.map((interaction, index) => <p key={`${interaction.rule_id}-${index}`}>
+          <strong>FEST · {interaction.relevance}</strong>{interaction.consequence && ` · ${interaction.consequence}`}
+        </p>)}
+        {pair.ddinter?.interactions.map((interaction, index) => <p key={index}>
+          <strong>DDInter · {interaction.severity}</strong> · {interaction.drug_names.join(' + ')}
+        </p>)}
+        {Object.keys(pair.shared_substances).length > 0 && <p>{t('Shared ingredients', 'ตัวยาที่ซ้ำกัน')} · {Object.values(pair.shared_substances).join(', ')}</p>}
+      </li>)}</ul>}
       {report.pairs.length ? (
-        <details className="rx-details" open={report.pairs.some(({ status }) => status !== 'lookup_complete')}>
-          <summary>{t('Medication pairs', 'คู่ยา')} ({report.pairs.length})</summary>
+        <details className="rx-details">
+          <summary>{t('Coverage by medication pair', 'ความครอบคลุมรายคู่ยา')} ({report.pairs.length})</summary>
           <ul className="rx-findings rx-details-body">
             {report.pairs.map((pair) => (
               <li key={pair.row_ids.join('|')}>
@@ -77,6 +96,15 @@ function Coverage({ report, t }: { report: Report; t: Translate }) {
           </ul>
         </details>
       ) : <p className="muted">{t('No medication pairs were assessed in this report.', 'รายงานนี้ไม่มีการประเมินคู่ยา')}</p>}
+      <details className="rx-details">
+        <summary>{t('Screening source versions', 'รุ่นของแหล่งข้อมูลคัดกรอง')}</summary>
+        <dl className="rx-meta rx-details-body">
+          <div><dt>TMT</dt><dd>{report.tmt_release}</dd></div>
+          <div><dt>FEST</dt><dd>{report.fest_release || t('Unavailable', 'ไม่พร้อมใช้งาน')}</dd></div>
+          <div><dt>DDInter</dt><dd>{report.ddinter_release || t('Unavailable', 'ไม่พร้อมใช้งาน')}</dd></div>
+          {report.mapping_version && <div><dt>{t('Mapping', 'การจับคู่ข้อมูล')}</dt><dd>{report.mapping_version}</dd></div>}
+        </dl>
+      </details>
     </div>
   );
 }
@@ -117,6 +145,8 @@ export function ClinicalContext({ timeline, encounterId, snapshot, t }: {
   const items = snapshot?.items ?? timeline;
   const ordered = [...items].sort((a, b) => Date.parse(b.available_at) - Date.parse(a.available_at));
   const allergies = ordered.filter((item) => item.data_type === 'AllergyHistory');
+  const [latestAllergy, ...earlierAllergies] = allergies;
+  const earlierAllergens = [...new Set(earlierAllergies.flatMap((item) => item.allergens ?? []))];
   const reviewed = ordered.find((item): item is Schema<'HomeMedicationReview'> => item.data_type === 'HomeMedicationReview' && item.encounter_id === encounterId);
   const lists = ordered.filter((item): item is Schema<'MedicationList'> => item.data_type === 'MedicationList' && (item.list_kind === 'prior'
     || (item.list_kind === 'patient_reported' && item.encounter_id === encounterId)));
@@ -137,21 +167,37 @@ export function ClinicalContext({ timeline, encounterId, snapshot, t }: {
     <div className="rx-context-grid">
       <div className="stack">
         <h3>{t('Documented allergies', 'ประวัติแพ้ยาที่บันทึกไว้')}</h3>
-        {allergies.length ? <ul className="rx-findings">{allergies.map((item) => <li key={item.item_id}>
-          <strong>{statusLabels[item.status]}</strong>
-          {!!item.allergens?.length && <p>{item.allergens.join(', ')}</p>}
-          <div className="muted">{timeLabel(item.available_at, t)}{item.encounter_id !== encounterId && ` · ${t('Earlier visit', 'การเข้ารับบริการครั้งก่อน')}`}</div>
-          <div className="rx-code muted">{item.item_id}</div>
-        </li>)}</ul> : <p className="muted">{t('No structured allergy assessment recorded.', 'ยังไม่มีการบันทึกการประเมินประวัติแพ้ยา')}</p>}
+        {latestAllergy ? <div className="rx-context-record">
+          <strong>{statusLabels[latestAllergy.status]}</strong>
+          {!!latestAllergy.allergens?.length && <p>{latestAllergy.allergens.join(', ')}</p>}
+          <div className="muted">{timeLabel(latestAllergy.available_at, t)}{latestAllergy.encounter_id !== encounterId && ` · ${t('Earlier visit', 'การเข้ารับบริการครั้งก่อน')}`}</div>
+          <div className="rx-code muted rx-reference">{latestAllergy.item_id}</div>
+        </div> : <p className="muted">{t('No structured allergy assessment recorded.', 'ยังไม่มีการบันทึกการประเมินประวัติแพ้ยา')}</p>}
+        {earlierAllergies.length > 0 && <details className="rx-details">
+          <summary>{t('Earlier allergy assessments', 'ประวัติการประเมินการแพ้ยาก่อนหน้า')} ({earlierAllergies.length})
+            {earlierAllergens.length > 0 && <span className="rx-allergen-summary">{earlierAllergens.join(', ')}</span>}
+          </summary>
+          <ul className="rx-findings rx-details-body">{earlierAllergies.map((item) => <li key={item.item_id}>
+            <strong>{statusLabels[item.status]}</strong>
+            {!!item.allergens?.length && <p>{item.allergens.join(', ')}</p>}
+            <div className="muted">{timeLabel(item.available_at, t)}{item.encounter_id !== encounterId && ` · ${t('Earlier visit', 'การเข้ารับบริการครั้งก่อน')}`}</div>
+            <div className="rx-code muted rx-reference">{item.item_id}</div>
+          </li>)}</ul>
+        </details>}
       </div>
       <div className="stack">
         <h3>{t('Home medication review', 'การทบทวนยาที่ใช้ประจำ')}</h3>
         {reviewed ? <>
-          <p className="muted">{timeLabel(reviewed.available_at, t)} · <span className="rx-code">{reviewed.item_id}</span></p>
-          {reviewed.entries.length ? <ul className="rx-findings">{reviewed.entries.map((entry, i) => <li key={i}>
-            <MedicineList lines={[entry.medication]} t={t} />
-            <div className="muted">{useLabels[entry.current_use]}{entry.expected_order ? ` · ${t('Order planned', 'มีแผนสั่งยา')}` : ''}</div>
-          </li>)}</ul> : <p className="muted">{t('Reviewed with no home medicines listed.', 'ทบทวนแล้วและไม่พบรายการยาที่ใช้ประจำ')}</p>}
+          <p className="muted">{timeLabel(reviewed.available_at, t)}</p>
+          {reviewed.entries.length ? <details className="rx-details"><summary>
+            {t('Reviewed home medicines', 'ยาที่ใช้ประจำวันที่ทบทวนแล้ว')} ({reviewed.entries.length})
+          </summary><div className="stack rx-details-body">
+            <div className="rx-code muted rx-reference">{reviewed.item_id}</div>
+            <ul className="rx-findings">{reviewed.entries.map((entry, i) => <li key={i}>
+              <MedicineList lines={[entry.medication]} t={t} />
+              <div className="muted">{useLabels[entry.current_use]}{entry.expected_order ? ` · ${t('Order planned', 'มีแผนสั่งยา')}` : ''}</div>
+            </li>)}</ul>
+          </div></details> : <p className="muted">{t('Reviewed with no home medicines listed.', 'ทบทวนแล้วและไม่พบรายการยาที่ใช้ประจำ')}</p>}
         </> : <p className="muted">{t('No verified home medication review is recorded for this visit.', 'ยังไม่มีการยืนยันรายการยาที่ใช้ประจำสำหรับครั้งนี้')}</p>}
         {!!lists.length && <details className="rx-details"><summary>{t('Other recorded medication lists', 'รายการยาอื่นที่บันทึกไว้')} ({lists.length})</summary>
           <div className="stack rx-details-body">{lists.map((list) => <div key={list.item_id}>
