@@ -157,15 +157,19 @@ async def workflow_view(session: AsyncSession, encounter_id: str, user: models.U
         select(w).where(w.encounter_id == encounter_id).order_by(w.created_at, w.work_item_id)
     ))
     output, run, graph = models.Output, models.NodeRunRow, models.Graph
-    alert_rows = await session.scalars(
-        select(output).where(
-            output.output_type == TypeName.ALERTS, output.origin == "node",
-            select(run.graph_id).join(graph, graph.graph_id == run.graph_id).where(
-                graph.patient_id == encounter.patient_id, graph.encounter_id == encounter_id, ~graph.experiment,
-                run.output_ids.contains(func.jsonb_build_array(output.output_id)),
-            ).exists(),
-        ).order_by(output.produced_at, output.output_id)
+    alert_rows = await session.execute(
+        select(output, run.graph_id).select_from(graph)
+        .join(run, run.graph_id == graph.graph_id)
+        .join(output, run.output_ids.contains(func.jsonb_build_array(output.output_id)))
+        .where(graph.patient_id == encounter.patient_id, graph.encounter_id == encounter_id, ~graph.experiment,
+               output.output_type == TypeName.ALERTS, output.origin == "node")
+        .order_by(output.produced_at, output.output_id, run.graph_id)
     )
+    alerts = {}
+    alert_graph_ids: dict[str, set[str]] = {}
+    for row, graph_id in alert_rows:
+        alerts[row.output_id] = row
+        alert_graph_ids.setdefault(row.output_id, set()).add(graph_id)
     latest = await state.attempts(session, encounter_id)
     orders = await state.active_orders(session, encounter)
     holds = state.outstanding_holds(history)
@@ -188,7 +192,8 @@ async def workflow_view(session: AsyncSession, encounter_id: str, user: models.U
             EncounterActionView.model_validate(action.receipt if "action_id" in action.receipt else action)
             for action in history
         ],
-        alerts=[store.load_output(row) for row in alert_rows],
+        alerts=[store.load_output(row) for row in alerts.values()],
+        alert_graph_ids={output_id: sorted(ids) for output_id, ids in alert_graph_ids.items()},
         active_order_ids=sorted(orders), reviews=reviews,
         available_commands=_available_commands(
             user, work, latest, orders, holds,

@@ -148,21 +148,17 @@ exposure, patient applicability and the source conditions.
 2. Staff confirm which home medicines the patient is taking. The doctor selects products with
    the TMT catalogue and saves a new-order medication list. T3 checks exact ingredient conflicts
    and screens the new orders and their pairs with confirmed home medicines against FEST and DDInter.
-3. The pharmacist reviews the cited findings and records a checkpoint decision. T3 retains
-   conflicting intake evidence and marks unknown allergy status for review. A later allergy
-   entry is included the next time T3 runs, such as after a replacement order or a revised
-   home review.
+3. The pharmacist reviews the cited findings and records the decision for the current work item.
+   In managed visits this is `record_pharmacy_review` on the encounter's actions endpoint. Its receipt
+   names the exact order batch and frozen Snapshot, with the associated checkpoint decision.
 
-**A new allergy refreshes T3 (fixed 25 Nov 2026).** Saving an `AllergyHistory` after the
-orders starts a new T3, just like an order replacement or a revised full home review. T3 reads
-allergy histories from every visit, so an allergy recorded under an earlier visit refreshes the
-patient's current visit (the one with orders) too, and every pending pharmacy review of the patient
-that predates the allergy becomes stale, whichever visit it belongs to.
-The save returns the new `graph_id`, the earlier pending report leaves the worklist, and signing
-it returns `409 stale_pharmacy_review`. Before this fix the allergy save started nothing and the
-earlier report, which didn't know the allergy, could still be signed. The
-[synthetic visit walkthrough](clinical-front-door-walkthrough.md#t3--the-pharmacist-reviews-a-proposed-prescription)
-shows the flow.
+**New evidence refreshes pending reviews.** The T3 Compiler considers patient-wide allergy history and
+the home-medication review for the visit. An allergy change refreshes affected visits with orders. A home list
+refreshes the affected visit when it is current or has pharmacy work. A completed visit from an earlier intake
+keeps its decision and Snapshot. Staff see the most recent allergy assessment and any older definitive
+finding that the current assessment leaves uncertain. The pharmacy report presents the evidence from its
+Snapshot independently of the editor. If a newer assessment supersedes a waiting review, the server rejects
+the old decision and staff open the refreshed report. [Synthetic visit walkthrough](clinical-front-door-walkthrough.md#current-staff-workflow)
 
 The synthetic integration case selected clarithromycin and simvastatin from TMT and recorded
 clarithromycin in the allergy history. Both sources flagged the pair, DDInter reported

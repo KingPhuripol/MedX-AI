@@ -64,6 +64,7 @@ export function errorMessage(error: unknown, t: Translate) {
   if (error.status === 409 && ['stale_work_item', 'stale_checkpoint', 'stale_encounter', 'stale_pharmacy_review'].includes(error.code)) {
     return t('This visit changed. Review the refreshed case before trying again.', 'ข้อมูลเปลี่ยนแปลง โปรดตรวจสอบเคสล่าสุดก่อนลองใหม่');
   }
+  if (error.code === 'stale_medication_evidence') return t('A newer assessment was saved. Load it before submitting.', 'มีการบันทึกการประเมินใหม่ โปรดโหลดข้อมูลล่าสุดก่อนบันทึก');
   if (error.status === 0 || error.status === 503) return t('The service could not be reached. Try again.', 'ไม่สามารถเชื่อมต่อบริการได้ โปรดลองใหม่');
   return error.message;
 }

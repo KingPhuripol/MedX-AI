@@ -2,6 +2,18 @@
 
 This synthetic visit follows a patient who reports coughing for three days. It shows what staff enter, what the backend does with each save, and where a model is called. Screen actions describe a staff client using the API. The trace is from the merged backend at `a8bbae0` on 23 Nov 2026.
 
+## Current staff workflow
+
+Staff open a managed visit through `POST /patients/{patient_id}/encounters` and follow assigned work through `GET /work-items`. Each save names the encounter. At T1 the nurse records a handoff by confirming or editing the department suggestion. At T2 the doctor can add tests, review care, complete the visit without medication, or submit an order. At T3 the pharmacist signs the current screening or returns an exact order batch to its original prescriber. Managed completion, hold and sign-off are all commands on `POST /encounters/{encounter_id}/actions`, with the work ID and revision.
+
+Nurses, doctors and pharmacists can record a fresh allergy assessment and a full home-medication review in an active visit. The editor compares the latest saved record on submit. A current screening remains tied to its frozen Snapshot. Fresh evidence refreshes affected pending T3 reviews. If a decision form is open when its assessment changes, staff must open the new report before submitting.
+
+History shows managed visits with their action ledger and earlier evidence grouped by its recorded encounter ID. Staff can open saved historical decisions and Case Graph Snapshots. An Alembic upgrade from `5c2e8a1f7b90` through both managed-encounter migrations preserved the synthetic clinical items, graphs, Snapshots and checkpoint decision used for the upgrade check.
+
+[Managed API](api/README.md#managed-encounters-and-work-items) · [Staff frontend](../frontend/README.md)
+
+## Historical API trace
+
 ## T1 · The nurse opens the visit and takes vitals
 
 The nurse signs in with `POST /auth/login` (`login()`), creates the patient and encounter with `POST /patients` (`create_patient()`), and opens `GET /patients/{id}/timeline` (`timeline()`). The client can subscribe to `GET /events?patient_id={id}` while the visit is open.

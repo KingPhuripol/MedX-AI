@@ -1,6 +1,6 @@
 'use client';
 
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, Network, RotateCcw } from 'lucide-react';
 import Link from 'next/link';
 import { useRef, useState } from 'react';
@@ -107,19 +107,24 @@ export function Encounter({ id, view }: { id: string; view: View }) {
   const graphId = (workflow.reviews?.find(review => review.stage === roleStage) ?? workflow.reviews?.at(-1))?.graph_id;
   const context: EncounterContext = {
     user, patient: patient.data, workflow, timeline: timeline.data || [], checkpoints, t, refresh,
-    saveItem(values) {
-      const signature = JSON.stringify(['item', id, values]);
+    saveItem(values, options) {
+      const params = new URLSearchParams();
+      if (options?.expectedLatestItemId !== undefined) params.set('expected_latest_item_id', options.expectedLatestItemId ?? '');
+      if (options?.useServerLabReportTime) params.set('use_server_lab_report_time', 'true');
+      const query = params.toString();
+      const signature = JSON.stringify(['item', id, values, query]);
       let payload = writes.current.get(signature);
       if (!payload) {
         payload = { ...values, item_id: values.item_id || `i-${crypto.randomUUID()}`, patient_id: pid, encounter_id: id,
           available_at: new Date().toISOString(), source: { kind: 'staff_entry' }, data_policy: 'local_only' };
         writes.current.set(signature, payload);
       }
-      return mutate(`/patients/${key(pid)}/items`, payload, signature);
+      return mutate(`/patients/${key(pid)}/items${query ? `?${query}` : ''}`, payload, signature);
     },
     runCommand(kind, details = {}) {
       const option = workflow.available_commands?.find(candidate => candidate.kind === kind
         && (!details.work_item_id || details.work_item_id === candidate.work_item_id)
+        && (details.expected_revision === undefined || details.expected_revision === candidate.expected_revision)
         && (kind !== 'hold_prescription' || candidate.order_item_ids?.includes(String(details.order_item_id))));
       if (!option) return Promise.reject(new ApiError(409, 'stale_work_item', 'Refresh the encounter to find current work.'));
       const body = { ...details, kind, work_item_id: option.work_item_id, expected_revision: option.expected_revision };
@@ -172,19 +177,16 @@ function GraphLinks({ workflow, id }: { workflow: Schema<'EncounterWorkflow'>; i
 
 function Alerts({ workflow, omitGraphId }: { workflow: Schema<'EncounterWorkflow'>; omitGraphId?: string }) {
   const { t, language } = useLocale();
-  const latest = useQueries({ queries: (workflow.reviews || []).map(review => ({
-    queryKey: ['graph', review.graph_id],
-    queryFn: () => api.get<Schema<'GraphDetail'>>(`/graphs/${key(review.graph_id)}`),
-  })) });
-  const groups = (workflow.alerts || []).filter(output => output.graph_id !== omitGraphId && !!output.alerts?.length);
+  const graphs = (output: Schema<'Alerts'>) => workflow.alert_graph_ids?.[output.output_id] ?? [output.graph_id];
+  const groups = (workflow.alerts || []).filter(output => (!omitGraphId || !graphs(output).includes(omitGraphId)) && !!output.alerts?.length);
   if (!groups.length) return null;
-  const present = new Set(latest.flatMap(query => query.data?.outputs.map(output => output.output_id) || []));
-  const current = groups.filter(output => present.has(output.output_id));
-  const previous = groups.filter(output => !present.has(output.output_id));
+  const latest = new Set(workflow.reviews?.map(review => review.graph_id));
+  const current = groups.filter(output => graphs(output).some(id => latest.has(id)));
+  const previous = groups.filter(output => !current.includes(output));
   const previousCritical = previous.reduce((count, output) => count + (output.alerts || []).filter(alert => alert.severity === 'critical').length, 0);
   const render = (output: Schema<'Alerts'>) => <div className="evidence-card" key={output.output_id}>
     <OutputDetails output={output}/>
-    <Link className="text-link small" href={`/encounters/${key(workflow.encounter.encounter_id)}/graph/${key(output.graph_id)}`}>{t('Source graph', 'กราฟต้นทาง')} · {displayDate(output.produced_at, language)}</Link>
+    <Link className="text-link small" href={`/encounters/${key(workflow.encounter.encounter_id)}/graph/${key(graphs(output).find(id => latest.has(id)) ?? graphs(output)[0] ?? output.graph_id)}`}>{t('Assessment graph', 'กราฟการประเมิน')} · {displayDate(output.produced_at, language)}</Link>
   </div>;
   const critical = current.some(output => output.alerts?.some(alert => alert.severity === 'critical'));
   return <section className={`notice case-alerts ${critical || previousCritical ? 'notice-error' : 'notice-warn'}`}><h2>{t('Clinical alerts', 'สัญญาณเตือนทางคลินิก')}</h2>

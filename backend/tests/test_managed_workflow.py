@@ -22,6 +22,7 @@ from .test_runtime import (
     lab,
     make_runtime,
     post,
+    runs,
     vitals,
     waiting,
 )
@@ -80,6 +81,62 @@ def handoff(client, runtime, nurse, patient_id, encounter_id):
     assert (stale.status_code, stale.json()["code"]) == (409, "stale_checkpoint")
     response = decision(client, nurse, selected)
     assert response.status_code == 201, response.text
+
+
+def test_medication_assessment_precondition_is_scoped_and_idempotent(client, db_rows):
+    nurse, doctor, pharmacist = (login(client, role) for role in ("nurse-demo", "doctor-demo", "pharmacist-demo"))
+    pid, encounter_id = new_visit(client, nurse)
+    path = f"/patients/{pid}/items"
+    first = base(pid, "allergy-basis", "AllergyHistory", encounter_id=encounter_id,
+                 status="confirmed_none", allergens=[])
+    latest = first | {"item_id": "allergy-correction", "status": "present", "allergens": ["Synthetic allergen"]}
+    stale = first | {"item_id": "allergy-stale"}
+    assert client.post(path, headers=nurse, params={"expected_latest_item_id": ""}, json=first).status_code == 201
+    guard = {"expected_latest_item_id": first["item_id"]}
+    correction = client.post(path, headers=pharmacist, params=guard, json=latest)
+    assert correction.status_code == 201, correction.text
+    conflict = client.post(path, headers=doctor, params=guard, json=stale)
+    assert (conflict.status_code, conflict.json()["code"]) == (409, "stale_medication_evidence")
+    assert client.post(path, headers=pharmacist, params=guard, json=latest).json() == correction.json()
+    assert db_rows(
+        "SELECT item_id, author_id FROM data_items WHERE encounter_id = $1 ORDER BY item_id", encounter_id,
+    ) == [
+        {"item_id": "allergy-basis", "author_id": "nurse-demo"},
+        {"item_id": "allergy-correction", "author_id": "pharmacist-demo"},
+    ]
+
+
+def test_staff_lab_can_use_transaction_report_time(client):
+    nurse, doctor = (login(client, role) for role in ("nurse-demo", "doctor-demo"))
+    pid, encounter_id = new_visit(client, nurse)
+    body = lab(pid, "server-lab-time") | {"encounter_id": encounter_id}
+    path = f"/patients/{pid}/items"
+    response = client.post(path, headers=doctor, json=body, params={"use_server_lab_report_time": True})
+    assert response.status_code == 201, response.text
+    timeline = client.get(f"/patients/{pid}/timeline", headers=doctor).json()
+    [item] = [item for item in timeline if item["item_id"] == body["item_id"]]
+    assert item["results"][0]["reported_at"] == item["available_at"]
+    assert client.post(path, headers=doctor, json=body, params={"use_server_lab_report_time": True}).json() == response.json()
+
+
+def test_cached_critical_alert_identifies_its_current_graph(client):
+    nurse = login(client, "nurse-demo")
+    pid, encounter_id = new_visit(client, nurse)
+    runtime = make_runtime(client, runner=default_registry(FakeModel()))
+    first_id = post(client, nurse, vitals(pid, "red-flag-vitals", spo2=84) | {"encounter_id": encounter_id})
+    client.portal.call(runtime.drain)
+    note = base(pid, "followup-note", "ClinicalText", encounter_id=encounter_id, kind="clinical_note",
+                language="en", text="Fictional non-intake note added while the nurse review waits.")
+    next_id = post(client, nurse, note)
+    client.portal.call(runtime.drain)
+    next_graph = client.get(f"/graphs/{next_id}", headers=nurse).json()
+    assert runs(next_graph)["red_flag"]["status"] == "cached"
+    report = next(output for output in next_graph["outputs"] if output["output_type"] == "Alerts")
+    assert report["graph_id"] == first_id
+    assert any(alert["severity"] == "critical" for alert in report["alerts"])
+    workflow_after = visit_workflow(client, nurse, encounter_id)
+    assert set(workflow_after["alert_graph_ids"][report["output_id"]]) == {first_id, next_id}
+    assert [output["output_id"] for output in workflow_after["alerts"]].count(report["output_id"]) == 1
 
 
 def test_managed_handoff_completes_without_medication_and_preserves_an_older_visit(client, db_rows):
@@ -422,6 +479,11 @@ def test_late_allergy_refreshes_both_actionable_visits_then_only_current(client,
     assert db_rows(
         "SELECT managed_encounter_id FROM compile_jobs WHERE trigger_item_id='after-pharmacy-review'",
     ) == [{"managed_encounter_id": newer}]
+    earlier_home_review = base(patient_id, "historical-home-review", "HomeMedicationReview",
+                               encounter_id=older, entries=[])
+    assert post(client, pharmacist, earlier_home_review) is None
+    assert not any(item["status"] in ("open", "blocked") and item["kind"] == "pharmacy_review"
+                   for item in visit_workflow(client, pharmacist, older)["work_items"])
 
 
 def test_unrelated_decision_integrity_error_rolls_back_without_edit_conflict(client, monkeypatch):

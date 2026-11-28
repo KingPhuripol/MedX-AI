@@ -27,6 +27,8 @@ def summary(row: models.Graph) -> GraphSummary:
         status=row.status,
         assessment_time=row.assessment_time,
         created_at=row.created_at,
+        encounter_id=row.encounter_id,
+        experiment=row.experiment,
     )
 
 

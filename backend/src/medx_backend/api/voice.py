@@ -288,7 +288,7 @@ def _wake_voice_loop(request: Request) -> None:
         loop.wake()
 
 
-def _out(row: models.VoiceSessionRow, minter: TokenMinter, token: str | None = None) -> VoiceSession:
+def _out(row: models.VoiceSessionRow, minter: TokenMinter, token: str | None = None, *, joinable: bool = False) -> VoiceSession:
     return VoiceSession(
         session_id=row.session_id,
         patient_id=row.patient_id,
@@ -296,6 +296,7 @@ def _out(row: models.VoiceSessionRow, minter: TokenMinter, token: str | None = N
         status=row.status,
         server_url=minter.server_url,
         token=token,
+        joinable=joinable or token is not None,
         expires_at=row.expires_at,
         result_item_id=row.result_item_id,
         error=row.error,
@@ -303,7 +304,8 @@ def _out(row: models.VoiceSessionRow, minter: TokenMinter, token: str | None = N
 
 
 async def _read(
-    session: AsyncSession, request: Request, row: models.VoiceSessionRow, user: models.User, now: datetime
+    session: AsyncSession, request: Request, row: models.VoiceSessionRow, user: models.User, now: datetime,
+    *, include_token: bool = True,
 ) -> VoiceSession:
     """The session as staff see it. A joinable session gets a fresh token for this user: the speaker grant
     for its creator, an observer grant for anyone else. The caller commits."""
@@ -316,6 +318,8 @@ async def _read(
         dispatch = await lifecycle.get_dispatch(session, row.session_id)
         if not row.worker_id or dispatch is None or dispatch.status != "sent":
             return _out(row, minter)
+    if not include_token:
+        return _out(row, minter, joinable=True)
     speaker = row.created_by == user.user_id
     identity = row.speaker_identity if speaker else lifecycle.observer_identity(user.user_id)
     token = minter.mint(room=room_name(row.session_id), identity=identity, now=now, expires_at=row.expires_at,
@@ -477,6 +481,7 @@ async def list_voice_sessions(
     user: models.User = Depends(_voice),
     session: AsyncSession = Depends(get_session),
     clock: Clock = Depends(clock),
+    include_token: bool = Query(default=True),
 ):
     """A patient's voice sessions, newest first. An active LiveKit session carries a token after dispatch and worker claim."""
     now = clock()
@@ -489,7 +494,7 @@ async def list_voice_sessions(
     out = []
     for row in (await session.scalars(q)).all():
         may_expire = lifecycle.due(row, now)
-        out.append(await _read(session, request, row, user, now))
+        out.append(await _read(session, request, row, user, now, include_token=include_token))
         if may_expire:
             # Expiration emits SSE under the global event lock. Release it before locking the next session.
             await session.commit()
@@ -505,11 +510,12 @@ async def get_voice_session(
     user: models.User = Depends(_voice),
     session: AsyncSession = Depends(get_session),
     clock: Clock = Depends(clock),
+    include_token: bool = Query(default=True),
 ):
     row = await session.get(models.VoiceSessionRow, session_id)
     if row is None:
         raise not_found("voice session", session_id)
-    out = await _read(session, request, row, user, clock())
+    out = await _read(session, request, row, user, clock(), include_token=include_token)
     await session.commit()
     return out
 

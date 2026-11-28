@@ -1,6 +1,6 @@
 # MedX staff workspace
 
-The staff app uses Next.js and the generated MedX OpenAPI types. Sign-in, work, clinical evidence, visit history, and the Case Graph use the same-origin API proxy. The server keeps the bearer token in an HTTP-only cookie. The interface supports Thai and English, and clinical source text retains its recorded language.
+The staff app uses Next.js and the generated MedX OpenAPI types. Sign-in, work, clinical evidence, visit history, and the Case Graph use the same-origin API proxy. The server keeps the bearer token in an HTTP-only cookie. The interface supports Thai and English, and clinical source text retains its recorded language. History includes managed visits and read-only earlier records with their saved graph and Snapshot. Clinical staff can add an allergy assessment or a full home-medication review. They use the latest assessment as a save precondition. Pharmacy continues to sign the current screened order and frozen Snapshot.
 
 ## Development
 
@@ -12,7 +12,7 @@ npm ci
 MEDX_BACKEND_URL=http://127.0.0.1:8000 npm run dev
 ```
 
-Enable `MEDX_UI_LIVE_VOICE=1` on the frontend server after configuring the backend LiveKit URL and dispatch, the intake worker, and the local speech dependencies or approved service. The default leaves manual intake available without creating a voice session. The optional voice dialogue uses Thai in either interface language.
+Enable `MEDX_UI_LIVE_VOICE=1` on the frontend server after configuring the backend LiveKit URL and dispatch, the intake worker, and the local speech dependencies or approved service. The default leaves manual intake available without creating a voice session. The staff page reads voice status without minting tokens and requests a token when staff join. The optional voice dialogue uses Thai in either interface language.
 
 Use `npm run generate` after changing `schemas/openapi.json`. `npm run check` runs TypeScript and ESLint. A production check is `npm run build`.
 

@@ -33,7 +33,8 @@ function hasCriticalAlert(workflow: Schema<'EncounterWorkflow'> | undefined, tas
   const stages = new Set(tasks.flatMap(task => task.owner_role === 'admin' ? [] : [stageByRole[task.owner_role]]));
   const graphs = new Set(workflow.reviews?.filter(review => stages.has(review.stage)).map(review => review.graph_id));
   for (const task of tasks) if (task.graph_id) graphs.add(task.graph_id);
-  return workflow.alerts.some(output => graphs.has(output.graph_id) && output.alerts?.some(alert => alert.severity === 'critical'));
+  return workflow.alerts.some(output => (workflow.alert_graph_ids?.[output.output_id] ?? [output.graph_id]).some(id => graphs.has(id))
+    && output.alerts?.some(alert => alert.severity === 'critical'));
 }
 
 export function useWorklist() {
@@ -71,7 +72,7 @@ function StartVisit({ close }: { close: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [patient, setPatient] = useState<Schema<'Patient'>>();
-  const [reloaded, setReloaded] = useState(false);
+  const [currentVisitId, setCurrentVisitId] = useState<string>();
   const command = useRef('');
   const router = useRouter();
   const cache = useQueryClient();
@@ -98,9 +99,13 @@ function StartVisit({ close }: { close: () => void }) {
     } catch (cause) {
       if (selected && cause instanceof ApiError && cause.code === 'stale_encounter') {
         try {
-          setPatient(await api.get<Schema<'Patient'>>(`/patients/${key(selected.patient_id)}`));
+          const patientPath = `/patients/${key(selected.patient_id)}`;
+          const [updated, visits] = await Promise.all([
+            api.get<Schema<'Patient'>>(patientPath), api.get<Schema<'EncounterView'>[]>(`${patientPath}/encounters`),
+          ]);
+          setPatient(updated);
           command.current = '';
-          setReloaded(true);
+          setCurrentVisitId(visits.find(visit => visit.encounter_id === updated.encounter_id)?.encounter_id);
         } catch (refreshError) { setError(errorMessage(refreshError, t)); return; }
       }
       setError(errorMessage(cause, t));
@@ -125,7 +130,7 @@ function StartVisit({ close }: { close: () => void }) {
           <label className="field">{t('Sex', 'เพศ')}<select name="sex" defaultValue="unknown"><option value="unknown">{t('Unknown', 'ไม่ระบุ')}</option><option value="female">{t('Female', 'หญิง')}</option><option value="male">{t('Male', 'ชาย')}</option><option value="other">{t('Other', 'อื่น ๆ')}</option></select></label>
         </div>}
       {error && <div className="notice notice-error" role="alert"><div>{error}</div>{patient && <Link className="text-link" href={`/history?patient=${key(patient.patient_id)}`}>{t('Open visit history', 'เปิดประวัติการรับบริการ')}</Link>}</div>}
-      {reloaded && patient?.encounter_id && <Link className="text-link" href={`/encounters/${key(patient.encounter_id)}`}>{t('Open current encounter', 'เปิดการรับบริการปัจจุบัน')}</Link>}
+      {currentVisitId && <Link className="text-link" href={`/encounters/${key(currentVisitId)}`}>{t('Open current encounter', 'เปิดการรับบริการปัจจุบัน')}</Link>}
       <div className="inline"><button type="submit" disabled={busy} className="btn btn-primary">{busy ? t('Opening…', 'กำลังเปิด…') : t('Open encounter', 'เปิดการรับบริการ')}<ArrowRight size={16} aria-hidden/></button></div>
     </form>
   </section>;

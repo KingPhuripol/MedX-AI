@@ -123,6 +123,7 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 409 | `id_conflict` | An `item_id` is already used by a different item, or an edited output's stored id (`edit-` + its `output_id`) already exists |
 | 409 | `already_decided` | Someone already decided this checkpoint; the first decision wins |
 | 409 | `stale_pharmacy_review` | Orders, a staff-reviewed home list or the allergy history changed. Open the newer pharmacy report. |
+| 409 | `stale_medication_evidence` | A newer assessment exists. Load the latest allergy or home-medication record for the visit. |
 | 409 | `not_waiting` | The checkpoint's node is not waiting for a decision |
 | 409 | `active_session_exists` | The patient already has an active voice session; `detail` names it |
 | 409 | `stale_encounter` | The managed encounter has changed or its intake has been retired. Refresh the patient's managed encounters. |
@@ -152,6 +153,8 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 422 | `use_voice_finalize` | A `voice_agent` item on `POST /patients/{patient_id}/items`; the Voice Agent saves it with its session's finalize |
 | 422 | `wrong_session` | The finalize item's `source` isn't `voice_agent` with `record_id` = the session id (internal) |
 | 422 | `wrong_encounter` | The staff item names another patient's encounter, or the finalize item names an encounter different from the voice session's |
+| 422 | `invalid_evidence_check` | The latest-item check applies to allergy or home medication assessments on a managed visit |
+| 422 | `invalid_report_time` | The server report time flag applies to staff-entered lab results |
 | 422 | `empty_order_list` | A managed prescription must contain at least one medication |
 | 422 | `managed_order_requires_staff` | A managed prescription must be entered by a staff doctor. Import cannot create a managed new order. |
 | 422 | `invalid_order_target` | The requested batch is outside the active prescription set of the pharmacy review |
@@ -219,11 +222,16 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
 - `GET /patients/{patient_id}/encounters` lists managed encounters, including retired intakes. Use
   `GET /encounters/{encounter_id}/workflow` for the visit's work, action history and recorded alerts.
   Retirement marks the end of the intake slot. Prescribing or review work can still be active on that visit.
+- Staff History also reads earlier records from the patient timeline and graph list. Graph summaries expose
+  `encounter_id` and `experiment` so staff can read historical evidence and exclude experiment graphs.
+  History can include evidence with no recorded visit ID. It does not create or modify encounters.
 - The workflow read gives the current prescription batch IDs under `active_order_ids` and the latest attempt for
   each stage under `reviews`. Each attempt may include a `failure_code`. When a replacement is pending or failed,
   `last_usable_graph_id` and `last_usable_checkpoint_node_id` preserve the prior target. Inspect it through
   `GET /graphs/{graph_id}`. `stale_reason` explains the newer attempt. `available_commands` gives action options for the signed-in
   staff member with each work ID and revision. Writes recheck those options against the current workflow.
+  `alert_graph_ids` maps alert output IDs to the live graphs that used them, including cache hits.
+  A cached output retains its original graph ID.
   A failed Reader that leaves a T1 or T2 abstention reports `reader_failed` and can be retried. An abstention
   caused by missing evidence remains available for staff review.
 - `GET /work-items` returns open or blocked work. Clinical staff see their own role's unassigned work and
@@ -243,6 +251,11 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
   suggestion saves the review and keeps intake work with the nurse.
   To revise a held prescription, the original prescribing doctor submits a nonempty replacement with
   `supersedes_item_id` pointing to the held order. Pharmacy reviews use `record_pharmacy_review`.
+- For a guarded allergy or home-medication assessment, pass `expected_latest_item_id` on the item write.
+  An empty value expects no existing assessment of that type in the visit. The server checks under the
+  patient write lock. Replaying a committed item returns its original receipt.
+- Staff lab entries without a source report time can pass `use_server_lab_report_time=true` and a
+  schema-valid timestamp. The backend sets `results[].reported_at` and `available_at` to its receipt time.
 - `POST /encounters/{encounter_id}/voice/sessions` starts Thai Cascade voice intake for the explicit
   current managed encounter. The request defaults to `{"mode":"cascade","language":"th"}`.
 - Subscribe to `GET /events?workflow=true` for `workflow_updated`. On reconnect or after an update,
@@ -549,5 +562,5 @@ curl -s "$B/internal/audit?patient_id=p-demo-001&limit=5" -H "Authorization: Bea
 Places where the code and the contract disagree, or where a choice is still open. (Contract 1.1.0 lists the login 401/429, download 502 and the three decision 409 codes, and no longer says `data_policy` is checked per role. Contract 1.1.1 lists Regenerate's 201 / 422.)
 
 1. **The Voice Agent service can't upload audio.** `audio/webm` is allowed for Voice Agent recordings (`storage.py`), but `POST /patients/{patient_id}/files` is staff only, and no service scope allows uploads. A browser can upload a recording with the staff token; if the worker should store recordings itself, it needs a scope.
-2. **Reads of a joinable voice session write.** `GET /voice/sessions` and `GET /voice/sessions/{session_id}` mint a token and write a usage row once the session is joinable. Polling after that point raises `minted` counts.
+2. **Voice token reads write usage.** The default `GET /voice/sessions` and `GET /voice/sessions/{session_id}` mint when joinable. Read with `include_token=false` to see `joinable` and `status` without minting. The staff dashboard requests a token when joining.
 3. **Compile failures have no event.** A compile job that fails (CompileError) is kept with its reasons in `compile_jobs.error` and an audit entry `compile_failed`, but the contract has no event type for it, so the dashboard isn't pushed the failure. It can look the `graph_id` from `ItemCreated` up: `GET /graphs/{graph_id}` answers 404 `compile_failed` with the reasons (or `graph_pending` while it waits).

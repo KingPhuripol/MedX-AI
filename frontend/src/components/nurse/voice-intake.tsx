@@ -5,6 +5,7 @@ import { Headphones, MessageSquare, Mic, MicOff, PhoneOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useEncounter } from "@/components/case-context";
 import { useLocale } from "@/components/providers";
+import { useStaffUpdates } from "@/components/staff-shell";
 import { api, errorMessage, type Schema, type Translate } from "@/lib/api";
 import styles from "./nurse.module.css";
 
@@ -12,7 +13,8 @@ type VoiceSession = Schema<"VoiceSession">;
 type Statement = Schema<"ClinicalText">;
 type VoiceLine = { speaker: "agent" | "patient"; text: string };
 const sessionUrl = (id: string) => `/voice/sessions/${encodeURIComponent(id)}`;
-const patientSessions = (id: string) => `/voice/sessions?patient_id=${encodeURIComponent(id)}`;
+const patientSessions = (id: string) => `/voice/sessions?patient_id=${encodeURIComponent(id)}&include_token=false`;
+const recoveryDelays = [1500, 3000, 6000, 12000, 24000, 30000];
 const isWorker = (identity?: string) => identity?.startsWith("medx-agent-") ?? false;
 
 function isOpen(session: VoiceSession) {
@@ -40,11 +42,13 @@ function SavedStatement({ item, t }: { item: Statement; t: Translate }) {
 export function VoiceIntake({ editable, saved }: { editable: boolean; saved: Statement[] }) {
   const { patient, workflow, t, refresh } = useEncounter();
   const { voiceEnabled } = useLocale();
+  const { connection, events } = useStaffUpdates();
   const encounterId = workflow.encounter.encounter_id;
   const patientId = patient.patient_id;
   const [session, setSession] = useState<VoiceSession>();
   const [consent, setConsent] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [requestingJoin, setRequestingJoin] = useState(false);
   const [error, setError] = useState<string>();
   const [monitorError, setMonitorError] = useState(false);
   const [localMic, setLocalMic] = useState(false);
@@ -54,6 +58,8 @@ export function VoiceIntake({ editable, saved }: { editable: boolean; saved: Sta
   const [lines, setLines] = useState<VoiceLine[]>([]);
   const [partial, setPartial] = useState("");
   const room = useRef<Room | null>(null);
+  const joinRequest = useRef<AbortController | null>(null);
+  const retryMonitor = useRef<(() => void) | null>(null);
   const media = useRef<HTMLDivElement | null>(null);
   const writeGeneration = useRef(0);
   const refreshRef = useRef(refresh);
@@ -61,8 +67,10 @@ export function VoiceIntake({ editable, saved }: { editable: boolean; saved: Sta
   useEffect(() => { refreshRef.current = refresh; }, [refresh]);
   useEffect(() => { savedRef.current = saved; }, [saved]);
 
+  const localFake = session?.token?.startsWith("dev-fake-token");
+  const watchedId = session && isOpen(session) ? session.session_id : undefined;
   useEffect(() => {
-    if (!editable || !voiceEnabled) return;
+    if (!editable || !voiceEnabled || watchedId) return;
     const abort = new AbortController();
     const expected = writeGeneration.current;
 
@@ -71,58 +79,101 @@ export function VoiceIntake({ editable, saved }: { editable: boolean; saved: Sta
         const list = await api.get<VoiceSession[]>(patientSessions(patientId), abort.signal);
         // The server blocks rollover while a session is open. Only look it up on the current encounter.
         const found = list.find(isOpen) ?? list.find((entry) => savedRef.current.some((item) => item.item_id === entry.result_item_id));
-        if (!abort.signal.aborted && expected === writeGeneration.current && found) setSession(found);
+        if (!abort.signal.aborted && expected === writeGeneration.current && found) {
+          setSession(current => !current || (isOpen(found) && found.session_id !== current.session_id) ? found : current);
+        }
       } catch { /* Manual intake is still available. */ }
     }
 
     void discover();
     return () => abort.abort();
-  }, [editable, patientId, voiceEnabled]);
+  }, [connection, editable, patientId, voiceEnabled, watchedId]);
 
-  const localFake = session?.token?.startsWith("dev-fake-token");
-  const watchedId = voiceEnabled && session && isOpen(session) && !localFake ? session.session_id : undefined;
   useEffect(() => {
-    if (!watchedId) return;
-    const id = watchedId;
-    let stopped = false;
-    let timer = 0;
+    if (!voiceEnabled || !editable) return;
     const abort = new AbortController();
+    let timer: number | undefined;
+    let attempt = 0;
+    let pending = false;
+    let queuedId: string | undefined;
 
-    async function read() {
-      try {
-        const next = await api.get<VoiceSession>(sessionUrl(id), abort.signal);
-        if (stopped) return;
-        setMonitorError(false);
-        setSession(next);
-        if (!isOpen(next)) {
-          void Promise.resolve(refreshRef.current()).catch(() => {});
-          return;
-        }
-      } catch {
-        if (stopped) return;
-        setMonitorError(true);
-      }
-      timer = window.setTimeout(read, room.current ? 6000 : 2500);
+    function recover(id: string) {
+      const delay = recoveryDelays[attempt++];
+      if (delay === undefined) { setMonitorError(true); return; }
+      timer = window.setTimeout(() => void read(id), delay);
     }
 
-    timer = window.setTimeout(read, 1200);
-    return () => { stopped = true; abort.abort(); window.clearTimeout(timer); };
-  }, [watchedId]);
+    async function read(id: string) {
+      if (pending) { queuedId = id; return; }
+      window.clearTimeout(timer);
+      pending = true;
+      const expected = writeGeneration.current;
+      try {
+        const next = await api.get<VoiceSession>(`${sessionUrl(id)}?include_token=false`, abort.signal);
+        if (abort.signal.aborted || expected !== writeGeneration.current) return;
+        setMonitorError(false);
+        if (id === watchedId || isOpen(next)) {
+          setSession(current => {
+            if (current?.session_id !== next.session_id) return next;
+            if (!isOpen(current) && isOpen(next)) return current;
+            return next.status === "active" && current.token?.startsWith("dev-fake-token") ? { ...next, token: current.token } : next;
+          });
+        }
+        if (!isOpen(next)) {
+          if (id === watchedId) void Promise.resolve(refreshRef.current()).catch(() => {});
+          return;
+        }
+        if (connection !== "live") recover(id);
+        else attempt = 0;
+      } catch {
+        if (!abort.signal.aborted && expected === writeGeneration.current) recover(id);
+      } finally {
+        pending = false;
+        const queued = queuedId;
+        queuedId = undefined;
+        if (queued && !abort.signal.aborted) void read(queued);
+      }
+    }
+
+    const updated = (message: Event) => {
+      const event = (message as CustomEvent<Schema<"Event">>).detail;
+      if (event.patient_id !== patientId || !event.session_id || (watchedId && watchedId !== event.session_id)) return;
+      attempt = 0;
+      void read(event.session_id);
+    };
+    events.addEventListener("voice_session_updated", updated);
+    retryMonitor.current = () => {
+      if (!watchedId) return;
+      attempt = 0;
+      void read(watchedId);
+    };
+    if (watchedId) void read(watchedId);
+    return () => {
+      retryMonitor.current = null;
+      events.removeEventListener("voice_session_updated", updated);
+      abort.abort();
+      window.clearTimeout(timer);
+    };
+  }, [connection, editable, events, patientId, voiceEnabled, watchedId]);
 
   useEffect(() => () => {
+    joinRequest.current?.abort();
+    joinRequest.current = null;
     const current = room.current;
     room.current = null;
     if (current) void current.disconnect();
   }, []);
 
   useEffect(() => {
-    if (!room.current || (voiceEnabled && session?.status === "active")) return;
-    if (voiceEnabled && session?.status === "extracting") {
+    if (voiceEnabled && editable && session?.status === "active") return;
+    joinRequest.current?.abort();
+    if (!room.current) return;
+    if (voiceEnabled && editable && session?.status === "extracting") {
       void room.current.localParticipant.setMicrophoneEnabled(false).catch(() => {});
     } else {
       void room.current.disconnect();
     }
-  }, [session?.status, voiceEnabled]);
+  }, [editable, session?.status, voiceEnabled]);
 
   async function start() {
     if (!voiceEnabled || !editable || !consent || creating) return;
@@ -159,9 +210,30 @@ export function VoiceIntake({ editable, saved }: { editable: boolean; saved: Sta
   }
 
   async function join() {
-    if (!voiceEnabled || !session?.token || localFake || session.status !== "active" || room.current) return;
-    const { server_url, token, session_id } = session;
+    if (!voiceEnabled || !editable || !session || localFake || session.status !== "active" || room.current || joinRequest.current) return;
+    const request = new AbortController();
+    joinRequest.current = request;
     setError(undefined);
+    setRequestingJoin(true);
+    try {
+      const grant = session.token ? session : await api.get<VoiceSession>(sessionUrl(session.session_id), request.signal);
+      if (request.signal.aborted) return;
+      if (grant.status !== "active" || !grant.token || grant.token.startsWith("dev-fake-token")) {
+        setSession(grant);
+        return;
+      }
+      await connect(grant.server_url, grant.token, grant.session_id);
+    } catch (problem) {
+      if (!request.signal.aborted) setError(errorMessage(problem, t));
+    } finally {
+      if (joinRequest.current === request) {
+        joinRequest.current = null;
+        setRequestingJoin(false);
+      }
+    }
+  }
+
+  async function connect(serverUrl: string, token: string, sessionId: string) {
     const next = new Room();
     room.current = next;
     const audioElements = new Map<Track, HTMLMediaElement>();
@@ -208,10 +280,10 @@ export function VoiceIntake({ editable, saved }: { editable: boolean; saved: Sta
     void next.startAudio().catch(() => {});
 
     try {
-      await next.connect(server_url, token);
+      await next.connect(serverUrl, token);
       if (room.current !== next) return;
       setRemoteAudio(next.canPlaybackAudio);
-      setSpeaker(next.localParticipant.identity === `speaker-${session_id}`);
+      setSpeaker(next.localParticipant.identity === `speaker-${sessionId}`);
     } catch {
       if (room.current === next) {
         await next.disconnect();
@@ -235,12 +307,13 @@ export function VoiceIntake({ editable, saved }: { editable: boolean; saved: Sta
   }
 
   const attached = roomState === ConnectionState.Connected;
-  const connecting = roomState === ConnectionState.Connecting || roomState === ConnectionState.Reconnecting;
+  const connecting = requestingJoin || roomState === ConnectionState.Connecting || roomState === ConnectionState.Reconnecting;
+  const joinable = session?.joinable ?? !!session?.token;
   const latestStatement = saved.find((item) => item.item_id === session?.result_item_id) ?? saved.at(-1);
   const label = session?.status === "active"
     ? localFake ? t("Live audio unavailable", "ไม่สามารถใช้เสียงสดได้")
       : attached ? t("Voice room connected", "เชื่อมต่อห้องเสียงแล้ว")
-      : session.token ? t("Ready to connect", "พร้อมเชื่อมต่อ")
+      : joinable ? t("Ready to connect", "พร้อมเชื่อมต่อ")
       : t("Connecting the voice agent", "กำลังเชื่อมต่อ Voice Agent")
     : session?.status === "extracting" ? t("Saving the transcript", "กำลังบันทึกบทสนทนา")
     : session?.status === "completed" ? t("Voice intake saved", "บันทึกบทสนทนาแล้ว")
@@ -268,7 +341,7 @@ export function VoiceIntake({ editable, saved }: { editable: boolean; saved: Sta
         {voiceEnabled && session?.status === "active" ? (
           <div className="stack">
             {localFake ? <p className="notice" role="status">{t("Live audio is unavailable on this server. Use manual entry.", "เซิร์ฟเวอร์นี้ไม่รองรับเสียงสด กรุณากรอกข้อมูลด้วยตนเอง")}</p>
-              : !session.token ? <p className="muted" role="status">{t("Waiting for the voice agent to join…", "กำลังรอ Voice Agent เข้าร่วม…")}</p>
+              : !attached && !joinable ? <p className="muted" role="status">{t("Waiting for the voice agent to join…", "กำลังรอ Voice Agent เข้าร่วม…")}</p>
               : !attached ? <div><button type="button" className="btn btn-primary" disabled={connecting} onClick={() => void join()}>
                 <Headphones size={16} aria-hidden="true" /> {connecting ? t("Connecting…", "กำลังเชื่อมต่อ…") : lines.length ? t("Reconnect voice session", "เชื่อมต่อเซสชันเสียงใหม่") : t("Join voice session", "เข้าร่วมเซสชันเสียง")}
               </button></div> : (
@@ -288,7 +361,10 @@ export function VoiceIntake({ editable, saved }: { editable: boolean; saved: Sta
           </div>
         ) : null}
         {session?.status === "failed" && session.error ? <p className="muted">{session.error}</p> : null}
-        {monitorError ? <p className="notice" role="status">{t("Voice status disconnected. Retrying…", "ขาดการเชื่อมต่อสถานะเสียง กำลังลองใหม่…")}</p> : null}
+        {monitorError && watchedId ? <div className="notice inline">
+          <span role="status">{t("Live voice status is paused.", "การอัปเดตสถานะเสียงสดหยุดชั่วคราว")}</span>
+          <button className="btn btn-secondary" type="button" onClick={() => retryMonitor.current?.()}>{t("Check voice status", "ตรวจสอบสถานะเสียง")}</button>
+        </div> : null}
         {error ? <p className={`notice ${styles.error}`} role="alert">{error}</p> : null}
         {editable ? <p><a href="#complaint-title">{t("Enter the chief complaint manually", "กรอกอาการสำคัญด้วยตนเอง")}</a></p> : null}
       </section>

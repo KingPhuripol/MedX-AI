@@ -215,22 +215,23 @@ async def enqueue_for_item(
 
     prior = isinstance(item, MedicationList) and item.list_kind is MedicationListKind.PRIOR
     longitudinal = isinstance(item, AllergyHistory) or prior
+    patient = models.Patient
+    current = select(patient.encounter_id).where(patient.patient_id == item.patient_id).scalar_subquery()
+    can_refresh_pharmacy = or_(
+        (encounter.encounter_id == current).is_(True),
+        _outstanding_work(encounter.encounter_id, WorkKind.PHARMACY_REVIEW, WorkKind.ORDER_REVISION),
+        _undecided_managed_review(encounter.encounter_id, Stage.T3),
+    )
     # Backdated imports can supersede a managed attempt by sequence. Keep evidence already
     # available at the write time; the trigger sequence still excludes subsequent writes.
     managed_cutoff = max(item.available_at, created_at)
     if longitudinal:
-        patient = models.Patient
-        current = select(patient.encounter_id).where(patient.patient_id == item.patient_id).scalar_subquery()
         is_current = (encounter.encounter_id == current).is_(True)
         candidates = (
             patient_encounters
             .where(
                 _has_orders(item.patient_id, encounter.encounter_id, managed_cutoff, seq),
-                or_(
-                    is_current,
-                    _outstanding_work(encounter.encounter_id, WorkKind.PHARMACY_REVIEW, WorkKind.ORDER_REVISION),
-                    _undecided_managed_review(encounter.encounter_id, Stage.T3),
-                ),
+                can_refresh_pharmacy,
             )
             .order_by(is_current.desc(), encounter.opened_at.desc(), encounter.encounter_id)
         )
@@ -247,7 +248,11 @@ async def enqueue_for_item(
             isinstance(item, (ClinicalText, Vitals, HomeMedicationReview))
             or isinstance(item, MedicationList) and item.list_kind is MedicationListKind.PATIENT_REPORTED
         )
-        and await session.scalar(select(_has_orders(item.patient_id, managed_id, managed_cutoff, seq)))
+        and await session.scalar(patient_encounters.where(
+            encounter.encounter_id == managed_id,
+            _has_orders(item.patient_id, managed_id, managed_cutoff, seq),
+            can_refresh_pharmacy,
+        ))
     ):
         targets.append((Stage.T3, managed_id, managed_id))
 

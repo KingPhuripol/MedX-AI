@@ -9,9 +9,11 @@ import { useEncounter } from "@/components/case-context";
 import { BlockedLabel } from "@/components/common";
 import { ClinicalEntry } from "@/components/doctor/clinical-entry";
 import { MedicationLines, PrescriptionForm, RevisionComparison } from "@/components/doctor/prescriptions";
+import { MedicationEvidenceEditor } from "@/components/nurse/forms";
 import { ReviewForm } from "@/components/review-form";
-import { errorMessage, type Schema, type Translate } from "@/lib/api";
+import { ApiError, errorMessage, type Schema, type Translate } from "@/lib/api";
 import { departmentLabel } from "@/lib/department";
+import { allergyEvidence, allergyEvidenceLabel, homeMedicationUseLabel, isActiveClinicalVisit, latestVisitMedicationEvidence } from "@/lib/medication-evidence";
 
 import styles from "@/components/doctor/doctor.module.css";
 
@@ -61,24 +63,23 @@ export function VisitVitals() {
 
 export function MedicationContext() {
   const { workflow, timeline, t } = useEncounter();
-  const items = timeline.filter((item) => item.encounter_id === workflow.encounter.encounter_id);
-  const allergies = items.findLast((item) => item.data_type === "AllergyHistory");
-  const homeMedications = items.findLast((item) => item.data_type === "HomeMedicationReview");
-  const medicationUse: Record<Schema<"HomeMedicationUse">, string> = {
-    taking: t("Taking", "ใช้อยู่"), on_hold: t("On hold", "พักการใช้"),
-    stopped: t("Stopped", "หยุดใช้แล้ว"), unsure: t("Unsure", "ไม่แน่ใจ"),
-  };
-  const allergyLabel = allergies?.status === "present" ? (allergies.allergens?.join(", ") || t("Allergies reported", "มีประวัติแพ้ยา"))
-    : allergies?.status === "confirmed_none" ? t("Confirmed no known allergies", "ยืนยันว่าไม่มีประวัติแพ้ยาที่ทราบ")
-      : allergies ? t("Unknown", "ไม่ทราบ") : t("Not recorded", "ยังไม่ได้บันทึก");
+  const encounterId = workflow.encounter.encounter_id;
+  const { latest, carried } = allergyEvidence(timeline);
+  const allergies = [...latest, ...carried];
+  const homeMedications = latestVisitMedicationEvidence(timeline, encounterId, "HomeMedicationReview");
   const medicationsLabel = homeMedications?.entries.length
-    ? homeMedications.entries.map(({ medication, current_use }) => `${medication.name} (${medicationUse[current_use]})`).join(", ")
+    ? homeMedications.entries.map(({ medication, current_use }) => `${medication.name} (${homeMedicationUseLabel(t, current_use)})`).join(", ")
     : homeMedications ? t("None reported", "ไม่พบรายการยาที่ผู้ป่วยแจ้ง") : t("Not recorded", "ยังไม่ได้บันทึก");
 
   return <dl className={styles.medicationContext} aria-label={t("Medication context", "ข้อมูลเกี่ยวกับยา")}>
     <div>
       <dt>{t("Medication allergies", "ประวัติแพ้ยา")}</dt>
-      <dd className={allergies?.status === "present" ? "badge badge-danger" : ""}>{allergyLabel}</dd>
+      <dd className={styles.allergySummary}>
+        {allergies.length ? allergies.map((assessment) => <span key={assessment.item_id}
+          className={assessment.status === "present" ? "badge badge-danger" : ""}>
+          {allergyEvidenceLabel(assessment, encounterId, t)}
+        </span>) : t("Not recorded", "ยังไม่ได้บันทึก")}
+      </dd>
     </div>
     <div>
       <dt>{t("Home medications reviewed", "ยาที่ใช้ก่อนมารับบริการ")}</dt>
@@ -163,32 +164,38 @@ function Consultation() {
   const priorGraph = latestT2?.last_usable_graph_id !== latestT2?.graph_id ? latestT2?.last_usable_graph_id : null;
   const noMedication = workflow.actions.find((action) => action.kind === "completed_no_medication");
   const terminal = !!noMedication || workflow.actions.some((action) => action.kind === "pharmacy_review_recorded");
-  const closeOption = workflow.available_commands?.some((command) => command.kind === "complete_no_medication");
+  const closeOption = workflow.available_commands?.find((command) => command.kind === "complete_no_medication");
   const canRetry = !!t2Work && workflow.available_commands?.some((command) => command.kind === "retry_stage" && command.work_item_id === t2Work.work_item_id);
   const items = timeline.filter((item) => item.encounter_id === encounterId);
   const signed = items.find((item) => item.data_type === "ConfirmedResult" && item.graph_id === latestT2?.graph_id
     && item.checkpoint_node_id === latestT2?.checkpoint_node_id);
-  const [closeForm, setCloseForm] = useState(false);
+  const [closeTarget, setCloseTarget] = useState<Schema<"WorkflowCommandOption"> | null>(null);
+  const [closeRejected, setCloseRejected] = useState(false);
   const [closeNote, setCloseNote] = useState("");
   const [busy, setBusy] = useState<"close" | "retry" | null>(null);
   const [error, setError] = useState("");
   const [savedClose, setSavedClose] = useState<Action | null>(null);
   const lock = useRef(false);
   const closeReceipt = noMedication ?? savedClose;
+  const closeIsCurrent = closeTarget !== null && !closeRejected && closeOption?.work_item_id === closeTarget.work_item_id
+    && closeOption.expected_revision === closeTarget.expected_revision;
 
   async function command(kind: "complete_no_medication" | "retry_stage") {
-    if (lock.current) return;
+    if (lock.current || (kind === "complete_no_medication" && (!closeTarget || !closeIsCurrent))) return;
     lock.current = true;
     setError("");
     setBusy(kind === "retry_stage" ? "retry" : "close");
     try {
-      const receipt = await runCommand(kind, kind === "complete_no_medication" ? { note: closeNote.trim() || null } : undefined);
+      const receipt = await runCommand(kind, kind === "complete_no_medication" && closeTarget ? {
+        work_item_id: closeTarget.work_item_id, expected_revision: closeTarget.expected_revision, note: closeNote.trim() || null,
+      } : { work_item_id: t2Work?.work_item_id });
       if (kind === "complete_no_medication") {
         setSavedClose(receipt);
-        setCloseForm(false);
+        setCloseTarget(null);
       }
     } catch (problem) {
-      setError(errorMessage(problem, t));
+      if (kind === "complete_no_medication" && problem instanceof ApiError && problem.status === 409) setCloseRejected(true);
+      else setError(errorMessage(problem, t));
     } finally {
       lock.current = false;
       setBusy(null);
@@ -197,7 +204,7 @@ function Consultation() {
 
   function close(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (closeOption) void command("complete_no_medication");
+    if (closeIsCurrent) void command("complete_no_medication");
   }
 
   return (
@@ -245,24 +252,27 @@ function Consultation() {
 
       {!terminal && !closeReceipt && <ClinicalEntry />}
 
-      {(closeOption || closeReceipt || closeForm) && <section className="panel stack" aria-labelledby="doctor-close">
+      {(closeOption || closeReceipt || closeTarget) && <section className="panel stack" aria-labelledby="doctor-close">
         <div className="panel-header"><h3 id="doctor-close">{t("Visit completion", "สรุปการตรวจรักษา")}</h3></div>
         {closeReceipt ? <div className={styles.success} role="status">
           <strong>{t("Visit completed without medication", "ปิดการตรวจโดยไม่สั่งยาแล้ว")}</strong>
           <p>{closeReceipt.actor_id} · {timeLabel(closeReceipt.created_at, t)}</p>
           {closeReceipt.reason && <p>{closeReceipt.reason}</p>}
-        </div> : closeForm ? (
+        </div> : closeTarget ? (
           <form className={styles.confirmation} onSubmit={close}>
             <h4>{t("Confirm completion without medication", "ยืนยันการปิดการตรวจโดยไม่สั่งยา")}</h4>
             <p>{t("This records the visit outcome in the patient’s history.", "ระบบจะบันทึกผลการตรวจในประวัติของผู้ป่วย")}</p>
-            {!closeOption && <p className="notice" role="status">{t("The visit changed. Review its current work before completing it.", "ข้อมูลการตรวจเปลี่ยนแปลง โปรดตรวจสอบงานปัจจุบันก่อนปิดการตรวจ")}</p>}
+            {!closeIsCurrent && <p className="notice notice-error" role="alert">{t("The visit changed. Review the latest case, then reopen completion.", "ข้อมูลการตรวจเปลี่ยนแปลง ตรวจสอบเคสล่าสุดแล้วเปิดแบบปิดการตรวจใหม่")}</p>}
             <label className="field"><span>{t("Closing note (optional)", "หมายเหตุปิดการตรวจ (ไม่บังคับ)")}</span><textarea value={closeNote} disabled={!!busy} maxLength={4000} rows={3} onChange={(event) => setCloseNote(event.target.value)} /></label>
             <div className="inline">
-              <button type="button" className="btn btn-secondary" disabled={!!busy} onClick={() => setCloseForm(false)}>{t("Cancel", "ยกเลิก")}</button>
-              <button type="submit" className="btn btn-primary" disabled={!closeOption || !!busy}>{busy === "close" ? t("Completing…", "กำลังปิดการตรวจ…") : t("Confirm completion", "ยืนยันปิดการตรวจ")}</button>
+              <button type="button" className="btn btn-secondary" disabled={!!busy} onClick={() => { setCloseTarget(null); setError(""); }}>{t("Cancel", "ยกเลิก")}</button>
+              <button type="submit" className="btn btn-primary" disabled={!closeIsCurrent || !!busy}>{busy === "close" ? t("Completing…", "กำลังปิดการตรวจ…") : t("Confirm completion", "ยืนยันปิดการตรวจ")}</button>
             </div>
           </form>
-        ) : <button type="button" className={`btn btn-secondary ${styles.start}`} onClick={() => setCloseForm(true)}>{t("Complete without medication", "ปิดการตรวจโดยไม่สั่งยา")}</button>}
+        ) : closeOption && <button type="button" className={`btn btn-secondary ${styles.start}`} onClick={() => {
+          setCloseRejected(false);
+          setCloseTarget(closeOption);
+        }}>{t("Complete without medication", "ปิดการตรวจโดยไม่สั่งยา")}</button>}
       </section>}
       {error && <p className="notice" role="alert">{error}</p>}
     </div>
@@ -415,6 +425,7 @@ function DoctorWorkspace() {
   return (
     <div className={styles.doctor}>
       <MedicationContext />
+      {isActiveClinicalVisit(workflow) && <MedicationEvidenceEditor />}
       <VisitVitals />
       <div className={styles.workGrid}>
         <PatientSummary />

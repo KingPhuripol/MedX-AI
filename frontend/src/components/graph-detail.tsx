@@ -30,35 +30,62 @@ const runLabels = (t: Translate): Record<Schema<'NodeStatus'> | Schema<'GraphSta
   skipped: t('Skipped', 'ข้ามขั้นตอน'),
 });
 
+type GraphScope = { kind: 'managed'; encounterId: string }
+  | { kind: 'archive'; encounterId: string | null; patient: Schema<'Patient'>; backHref: string };
+
 export function CaseGraph({ encounterId, graphId }: { encounterId: string; graphId: string }) {
+  return <GraphView graphId={graphId} scope={{ kind: 'managed', encounterId }}/>;
+}
+
+export function ArchivedCaseGraph({ encounterId, graphId, patient, backHref }: { encounterId: string | null; graphId: string; patient: Schema<'Patient'>; backHref: string }) {
+  return <GraphView graphId={graphId} scope={{ kind: 'archive', encounterId, patient, backHref }}/>;
+}
+
+function GraphView({ scope, graphId }: { scope: GraphScope; graphId: string }) {
   const { t, language } = useLocale();
   const labels = nodeLabels(t);
   const statuses = runLabels(t);
   const [view, setView] = useState<'connections' | 'nodes' | 'evidence'>('connections');
-  const graph = useQuery({ queryKey: ['graph', graphId], queryFn: () => api.get<Schema<'GraphDetail'>>(`/graphs/${key(graphId)}`) });
-  const belongs = graph.data?.graph.encounter_id === encounterId;
-  const workflow = useQuery(workflowOptions(encounterId));
-  const patientId = workflow.data?.encounter.patient_id;
-  const patient = useQuery({ ...patientOptions(patientId || ''), enabled: !!patientId });
-  const snapshot = useQuery({ queryKey: ['snapshot', graphId], enabled: !!graph.data && belongs, queryFn: () => api.get<Schema<'Snapshot'>>(`/graphs/${key(graphId)}/snapshot`) });
+  const archived = scope.kind === 'archive';
+  const { encounterId } = scope;
+  const workflow = useQuery({ ...workflowOptions(encounterId ?? ''), enabled: !archived });
+  const patientId = archived ? scope.patient.patient_id : workflow.data?.encounter.patient_id;
+  const patient = useQuery({ ...patientOptions(patientId || ''), enabled: !archived && !!patientId });
+  const allowed = archived || workflow.data?.encounter.encounter_id === encounterId;
+  const graph = useQuery({ queryKey: ['graph', graphId], enabled: allowed, queryFn: () => api.get<Schema<'GraphDetail'>>(`/graphs/${key(graphId)}`) });
+  const source = graph.data;
+  const belongs = source?.graph.graph_id === graphId && (source.graph.encounter_id ?? null) === encounterId
+    && source.graph.patient_id === patientId
+    && (archived ? source.graph.reason === 'new_data' : allowed);
+  const snapshot = useQuery({ queryKey: ['snapshot', graphId], enabled: belongs, queryFn: () => api.get<Schema<'Snapshot'>>(`/graphs/${key(graphId)}/snapshot`) });
+  const frozen = snapshot.data && (!archived || (snapshot.data.patient_id === patientId
+    && (snapshot.data.encounter_id ?? null) === encounterId
+    && Date.parse(snapshot.data.assessment_time) === Date.parse(source?.graph.assessment_time ?? '')
+    && snapshot.data.items?.every(item => item.patient_id === patientId) !== false)) ? snapshot.data : undefined;
   function download() {
-    if (!belongs || !graph.data || !snapshot.data) return;
-    const file = new Blob([JSON.stringify({ ...graph.data, snapshot: snapshot.data }, null, 2)], { type: 'application/json' });
+    if (!belongs || !source || !frozen) return;
+    const file = new Blob([JSON.stringify({ ...source, snapshot: frozen }, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(file);
     const link = document.createElement('a'); link.href = url; link.download = `${graphId}.json`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  const source = graph.data;
   const unavailable = graph.error instanceof ApiError ? graph.error.code : '';
   const alerts = source?.outputs.flatMap(output => output.output_type === 'Alerts' ? output.alerts ?? [] : []) || [];
   const critical = alerts.filter(alert => alert.severity === 'critical');
   return <div className="stack page-stack case-page">
-    <Link href={`/encounters/${key(encounterId)}?view=evidence`} className="back-link"><ArrowLeft size={16} aria-hidden/>{t('Back to encounter evidence', 'กลับไปยังหลักฐานการรับบริการ')}</Link>
-    {patient.data && workflow.data && <CaseHeading patient={patient.data} workflow={workflow.data}/>}
-    <CaseNavigation id={encounterId} view="graph" graphId={graphId}/>
-    <header className="graph-heading"><div><h2>{t('Case Graph', 'กราฟเคส')}</h2>{source && belongs && <p className="muted">{t('Assessment', 'การประเมิน')} · {displayDate(source.graph.assessment_time, language)}</p>}</div>
-      <button type="button" className="btn graph-export" onClick={download} disabled={!snapshot.data || !belongs}><Download size={17} aria-hidden/>{t('Export graph JSON', 'ส่งออกกราฟ JSON')}</button></header>
-    {graph.isPending ? <Loading/> : graph.isError && !source ? unavailable === 'graph_pending' || unavailable === 'compile_failed' ? <div className="panel stack" role="status"><strong>{unavailable === 'graph_pending' ? t('Graph is processing', 'กำลังสร้างกราฟ') : t('Graph processing failed', 'สร้างกราฟไม่สำเร็จ')}</strong><button className="btn btn-secondary" type="button" onClick={() => void graph.refetch()}>{t('Refresh', 'รีเฟรช')}</button></div> : <Failure error={graph.error} retry={() => void graph.refetch()}/>
+    {archived ? <Link href={scope.backHref} className="back-link"><ArrowLeft size={16} aria-hidden/>{t('Back to historical record', 'กลับไปยังข้อมูลในประวัติเดิม')}</Link> : <>
+      <Link href={`/encounters/${key(scope.encounterId)}?view=evidence`} className="back-link"><ArrowLeft size={16} aria-hidden/>{t('Back to encounter evidence', 'กลับไปยังหลักฐานการรับบริการ')}</Link>
+      {patient.data && workflow.data && <CaseHeading patient={patient.data} workflow={workflow.data}/>}
+      <CaseNavigation id={scope.encounterId} view="graph" graphId={graphId}/>
+    </>}
+    <header className="graph-heading"><div>{archived ? <>
+      <h1>{t('Archived Case Graph', 'กราฟเคสในประวัติเดิม')}</h1>
+      <p className="muted">{scope.patient.display_name} · {encounterId ?? t('No encounter ID', 'ไม่มีรหัสการรับบริการ')}</p>
+    </> : <h2>{t('Case Graph', 'กราฟเคส')}</h2>}{source && belongs && <p className="muted">{t('Assessment', 'การประเมิน')} · {displayDate(source.graph.assessment_time, language)}</p>}</div>
+      <button type="button" className="btn graph-export" onClick={download} disabled={!frozen || !belongs}><Download size={17} aria-hidden/>{t('Export graph JSON', 'ส่งออกกราฟ JSON')}</button></header>
+    {!archived && workflow.isError && !workflow.data ? <Failure error={workflow.error} retry={() => void workflow.refetch()}/>
+      : (!archived && workflow.isPending) || (allowed && graph.isPending) ? <Loading/>
+      : graph.isError && !source ? unavailable === 'graph_pending' || unavailable === 'compile_failed' ? <div className="panel stack" role="status"><strong>{unavailable === 'graph_pending' ? t('Graph is processing', 'กำลังสร้างกราฟ') : t('Graph processing failed', 'สร้างกราฟไม่สำเร็จ')}</strong><button className="btn btn-secondary" type="button" onClick={() => void graph.refetch()}>{t('Refresh', 'รีเฟรช')}</button></div> : <Failure error={graph.error} retry={() => void graph.refetch()}/>
       : !source || !belongs ? <div className="notice notice-error" role="alert">{t('This graph does not belong to the selected encounter.', 'กราฟนี้ไม่อยู่ในการรับบริการที่เลือก')}</div> : <>
         <dl className="graph-counts">
           {[
@@ -90,9 +117,10 @@ export function CaseGraph({ encounterId, graphId }: { encounterId: string; graph
               {!!inputs.length && <p className="muted">{t('From', 'จาก')} {inputs.map(edge => edge.source).join(', ')}</p>}
               {outputs.map(output => <div key={output.output_id} className="review-output"><h4>{OutputLabel(output, t)}</h4><OutputDetails output={output}/></div>)}
             </li>;
-          })}</ol></section> : snapshot.isPending ? <Loading/> : snapshot.isError ? <Failure error={snapshot.error} retry={() => void snapshot.refetch()}/> : <section className="stack">
-          <div className="panel-header"><h2>{t('Evidence at assessment', 'หลักฐาน ณ เวลาประเมิน')}</h2><span className="badge">{snapshot.data.items?.length || 0}</span></div>
-          {snapshot.data.items?.map(item => <EvidenceItem key={item.item_id} item={item}/>)}</section>}
+          })}</ol></section> : snapshot.isPending ? <Loading/> : snapshot.isError ? <Failure error={snapshot.error} retry={() => void snapshot.refetch()}/>
+          : !frozen ? <p className="notice notice-error" role="alert">{t('The saved Snapshot does not match this record.', 'Snapshot ที่บันทึกไว้ไม่ตรงกับข้อมูลนี้')}</p> : <section className="stack">
+          <div className="panel-header"><h2>{t('Evidence at assessment', 'หลักฐาน ณ เวลาประเมิน')}</h2><span className="badge">{frozen.items?.length || 0}</span></div>
+          {frozen.items?.map(item => <EvidenceItem key={item.item_id} item={item}/>)}</section>}
         </div>
       </>}
   </div>;

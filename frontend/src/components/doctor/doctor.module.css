@@ -93,6 +93,17 @@
   white-space: normal;
 }
 
+.allergySummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .5rem;
+}
+
+.allergySummary span {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .vitalGrid {
   display: grid;
   gap: .65rem;

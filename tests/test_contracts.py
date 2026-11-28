@@ -870,7 +870,7 @@ def test_contract_1_1_0_additions():
     from medx_contracts.api import build_app
     from medx_contracts.common import CONTRACT_VERSION
 
-    assert CONTRACT_VERSION == "1.7.0"
+    assert CONTRACT_VERSION == "1.8.0"
     spec = build_app().openapi()
     assert spec["info"]["version"] == CONTRACT_VERSION
     download = spec["paths"]["/patients/{patient_id}/files/{sha256}"]["get"]

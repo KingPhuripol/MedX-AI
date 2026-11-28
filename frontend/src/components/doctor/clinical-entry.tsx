@@ -12,6 +12,7 @@ import styles from "./doctor.module.css";
 type Entry = "note" | "lab" | "image";
 type LabDraft = { id: number; name: string; value: string; unit: string; flag: Schema<"LabFlag"> | "" };
 const blankLab = (id: number): LabDraft => ({ id, name: "", value: "", unit: "", flag: "" });
+const automaticReportPlaceholder = "1970-01-01T00:00:00.000Z";
 
 export function ClinicalEntry() {
   const { patient, saveItem, t } = useEncounter();
@@ -21,7 +22,6 @@ export function ClinicalEntry() {
   const [labs, setLabs] = useState([blankLab(0)]);
   const nextLabId = useRef(1);
   const [reportedAt, setReportedAt] = useState("");
-  const lastAutomaticReport = useRef<{ form: string; time: string } | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [view, setView] = useState<Schema<"CXRView"> | "">("");
   const [fileFieldKey, setFileFieldKey] = useState(0);
@@ -69,13 +69,9 @@ export function ClinicalEntry() {
         setSaved({ entry, graph: result.graph_id });
         setNote("");
       } else if (entry === "lab" && labs.every((row) => row.name.trim() && row.value.trim())) {
-        const snapshot = JSON.stringify(labs);
-        const existing = lastAutomaticReport.current;
-        const time = reportedAt || (existing?.form === snapshot ? existing.time : new Date().toISOString());
-        if (!reportedAt) lastAutomaticReport.current = { form: snapshot, time };
-        const reported = new Date(time);
-        if (Number.isNaN(reported.getTime()) || reported.getTime() > Date.now()) {
-          reportError(t("Enter a report time at or before the current time.", "ระบุเวลารายงานผลที่ไม่เกินเวลาปัจจุบัน"));
+        const reported = reportedAt ? new Date(reportedAt) : null;
+        if (reported && Number.isNaN(reported.getTime())) {
+          reportError(t("Enter a valid report time.", "ระบุเวลารายงานผลที่ถูกต้อง"));
           return;
         }
         const result = await saveItem({ data_type: "LabSeries", results: labs.map((row) => {
@@ -85,13 +81,12 @@ export function ClinicalEntry() {
             ...(Number.isFinite(value) ? { value } : { value_text: row.value.trim() }),
             unit: row.unit.trim() || null,
             flag: row.flag || null,
-            reported_at: reported.toISOString(),
+            reported_at: reported?.toISOString() ?? automaticReportPlaceholder,
           };
-        }) });
+        }) }, reported ? undefined : { useServerLabReportTime: true });
         setSaved({ entry, graph: result.graph_id });
         setLabs([blankLab(nextLabId.current++)]);
         setReportedAt("");
-        lastAutomaticReport.current = null;
       } else if (entry === "image" && file) {
         if (!["image/png", "image/jpeg"].includes(file.type)) {
           reportError(t("Choose a PNG or JPEG X-ray image.", "เลือกภาพเอกซเรย์ PNG หรือ JPEG"));
@@ -172,7 +167,7 @@ export function ClinicalEntry() {
               }}><Plus size={17} aria-hidden />{t("Add result", "เพิ่มผลตรวจ")}</button>
               <label className={`field ${styles.compactField}`}><span>{t("Reported at", "เวลารายงานผล")}</span>
                 <input type="datetime-local" value={reportedAt} onChange={(event) => setReportedAt(event.target.value)} />
-                <span className="muted">{t("Leave blank to use the current time.", "เว้นว่างเพื่อใช้เวลาปัจจุบัน")}</span>
+                <span className="muted">{t("Leave blank to use the time the server records the result.", "เว้นว่างเพื่อใช้เวลาที่เซิร์ฟเวอร์บันทึกผล")}</span>
               </label>
             </>
           )}

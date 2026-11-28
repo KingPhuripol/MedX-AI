@@ -10,13 +10,27 @@ import { Brand, Failure, isUnauthorized, LanguageSwitch, Loading, RoleLabel } fr
 import { useLocale } from './providers';
 
 const User = createContext<Schema<'User'> | null>(null);
+type Connection = 'connecting' | 'live' | 'reconnecting';
+const Updates = createContext<{ connection: Connection; events: EventTarget } | null>(null);
+
 export function useStaff() {
   const user = useContext(User);
   if (!user) throw new Error('Staff session is missing.');
   return user;
 }
 
+export function useStaffUpdates() {
+  const updates = useContext(Updates);
+  if (!updates) throw new Error('Staff updates provider is missing.');
+  return updates;
+}
+
 const streamEvents = ['item_added', 'workflow_updated', 'checkpoint_waiting', 'checkpoint_decided', 'graph_compiled'];
+
+function readEvent(event: MessageEvent<string>): Schema<'Event'> | undefined {
+  try { return JSON.parse(event.data) || undefined; }
+  catch { return undefined; }
+}
 
 export function StaffShell({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -25,7 +39,8 @@ export function StaffShell({ children }: { children: ReactNode }) {
   const cache = useQueryClient();
   const { t } = useLocale();
   const session = useQuery({ queryKey: ['session'], queryFn: () => api.currentUser(), staleTime: 20_000, refetchInterval: 30_000 });
-  const [connection, setConnection] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
+  const [connection, setConnection] = useState<Connection>('connecting');
+  const [events] = useState(() => new EventTarget());
   const [error, setError] = useState<unknown>();
   const staffId = session.data?.user_id;
   const unauthorized = isUnauthorized(session.error);
@@ -56,12 +71,30 @@ export function StaffShell({ children }: { children: ReactNode }) {
     return () => channel.close();
   }, [cache]);
   useEffect(() => {
-    if (!staffId) return;
+    if (!staffId || unauthorized) return;
     const stream = new EventSource('/api/medx/events?workflow=true');
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let refreshAll = false;
+    const graphs = new Set<string>();
+    function scheduleRefresh() {
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        const refreshMutable = refreshAll;
+        const changedGraphs = new Set(graphs);
+        refreshAll = false;
+        graphs.clear();
+        void cache.invalidateQueries({ predicate: ({ queryKey: [scope, id, category, graphId] }) => {
+          if (scope === 'session' || scope === 'snapshot' || (scope === 'pharmacy' && category === 'snapshot')) return false;
+          if (refreshMutable) return true;
+          const target = scope === 'graph' ? id : scope === 'pharmacy' ? graphId : undefined;
+          return typeof target === 'string' && changedGraphs.has(target);
+        } });
+      }, 160);
+    }
     const refresh = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => void cache.invalidateQueries({ predicate: query => query.queryKey[0] !== 'session' }), 160);
+      refreshAll = true;
+      scheduleRefresh();
     };
     stream.onopen = () => { setConnection('live'); refresh(); };
     stream.onerror = () => {
@@ -69,8 +102,20 @@ export function StaffShell({ children }: { children: ReactNode }) {
       void cache.invalidateQueries({ queryKey: ['session'] });
     };
     for (const name of streamEvents) stream.addEventListener(name, refresh);
-    return () => { stream.close(); if (timer) clearTimeout(timer); };
-  }, [cache, staffId]);
+    stream.addEventListener('node_updated', (message: MessageEvent<string>) => {
+      const id = readEvent(message)?.graph_id;
+      if (typeof id !== 'string') return;
+      graphs.add(id);
+      scheduleRefresh();
+    });
+    stream.addEventListener('voice_session_updated', (message: MessageEvent<string>) => {
+      const event = readEvent(message);
+      if (typeof event?.session_id === 'string' && typeof event.patient_id === 'string') {
+        events.dispatchEvent(new CustomEvent('voice_session_updated', { detail: event }));
+      }
+    });
+    return () => { stream.close(); if (timer !== undefined) clearTimeout(timer); };
+  }, [cache, events, staffId, unauthorized]);
 
   async function logout() {
     try {
@@ -94,7 +139,7 @@ export function StaffShell({ children }: { children: ReactNode }) {
   }[user.role];
   const initials = user.display_name.split(/\s+/u).filter(Boolean).slice(0, 2).map(name => Array.from(name)[0]).join('');
   const queueSize = new Set(work.data?.map(task => task.encounter_id)).size;
-  return <User.Provider value={session.data}>
+  return <User.Provider value={session.data}><Updates.Provider value={{ connection, events }}>
     <div className="staff-app">
       <a className="skip-link" href="#main">{t('Skip to content', 'ข้ามไปยังเนื้อหา')}</a>
       <header className="staff-header">
@@ -116,5 +161,5 @@ export function StaffShell({ children }: { children: ReactNode }) {
         <main id="main" className="content-shell" tabIndex={-1}>{error !== undefined && <p className="notice notice-error" role="alert">{errorMessage(error, t)}</p>}{children}</main>
       </div>
     </div>
-  </User.Provider>;
+  </Updates.Provider></User.Provider>;
 }

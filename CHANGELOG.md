@@ -1,5 +1,11 @@
 # Changelog
 
+## Contract 1.8.0
+
+- Graph summaries expose the encounter ID and experiment status for read-only historical browsing. Workflow reads identify every live graph that used each alert output, including cache hits.
+- Staff can condition a medication assessment on the latest record for that visit. Lab entry can use the server receipt time for results without a documented report time.
+- Voice reads can return readiness and status without minting a room token.
+
 ## Contract 1.7.0
 
 - Add managed encounter creation and history, encounter workflow and worklist reads, and typed

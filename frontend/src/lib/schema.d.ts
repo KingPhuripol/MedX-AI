@@ -1148,6 +1148,13 @@ export interface components {
             actions: components["schemas"]["EncounterActionView"][];
             /** Alerts */
             alerts?: components["schemas"]["Alerts"][];
+            /**
+             * Alert Graph Ids
+             * @description For each alert output ID, live graphs that used the output, including cache hits.
+             */
+            alert_graph_ids?: {
+                [key: string]: string[];
+            };
             /** Active Order Ids */
             active_order_ids?: string[];
             /** Reviews */
@@ -1388,6 +1395,13 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Encounter Id */
+            encounter_id?: string | null;
+            /**
+             * Experiment
+             * @default false
+             */
+            experiment: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2339,6 +2353,12 @@ export interface components {
              */
             token?: string | null;
             /**
+             * Joinable
+             * @description The active session is ready for a room join.
+             * @default false
+             */
+            joinable: boolean;
+            /**
              * Expires At
              * Format: date-time
              */
@@ -3285,7 +3305,10 @@ export interface operations {
     };
     add_item_patients__patient_id__items_post: {
         parameters: {
-            query?: never;
+            query?: {
+                expected_latest_item_id?: string | null;
+                use_server_lab_report_time?: boolean;
+            };
             header?: never;
             path: {
                 patient_id: string;
@@ -3937,6 +3960,7 @@ export interface operations {
         parameters: {
             query: {
                 patient_id: string;
+                include_token?: boolean;
             };
             header?: never;
             path?: never;
@@ -4133,7 +4157,9 @@ export interface operations {
     };
     get_voice_session_voice_sessions__session_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_token?: boolean;
+            };
             header?: never;
             path: {
                 session_id: string;

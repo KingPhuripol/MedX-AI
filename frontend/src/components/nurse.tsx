@@ -96,13 +96,14 @@ function ReferralReview({ reviewed }: { reviewed: boolean }) {
 function NurseWorkspace() {
   const { patient, workflow, timeline, user } = useEncounter();
   const encounter = workflow.encounter;
-  const editable = user.role === "nurse" && !encounter.retired_at && patient.encounter_id === encounter.encounter_id;
+  const currentIntake = !encounter.retired_at && patient.encounter_id === encounter.encounter_id;
+  const pendingIntake = workflow.work_items.some((item) => (item.kind === "intake" || item.kind === "t1_review")
+    && (item.status === "open" || item.status === "blocked"));
+  const editable = user.role === "nurse" && (currentIntake || pendingIntake);
   const visitItems = timeline.filter((item) => item.encounter_id === encounter.encounter_id);
   const complaint = visitItems.findLast((item) => item.data_type === "ClinicalText" && ["chief_complaint", "intake_conversation"].includes(item.kind));
   const voice = visitItems.filter((item): item is Schema<"ClinicalText"> => item.data_type === "ClinicalText" && item.kind === "intake_conversation");
   const vitals = visitItems.findLast((item) => item.data_type === "Vitals");
-  const allergies = visitItems.findLast((item) => item.data_type === "AllergyHistory");
-  const medications = visitItems.findLast((item) => item.data_type === "HomeMedicationReview");
   const currentReview = workflow.reviews?.find((review) => review.stage === "t1");
   const reviewed = !!currentReview && visitItems.some((item) => item.data_type === "ConfirmedResult"
     && item.graph_id === currentReview.graph_id && item.checkpoint_node_id === currentReview.checkpoint_node_id);
@@ -118,12 +119,12 @@ function NurseWorkspace() {
           <ComplaintForm latest={complaint?.data_type === "ClinicalText" ? complaint : undefined} editable={editable} />
         </div>
         <div className={styles.voice}>
-          <VoiceIntake editable={editable} saved={voice} />
+          <VoiceIntake editable={editable && currentIntake} saved={voice} />
         </div>
         <div className={`${styles.intakeMain} ${styles.medicalHistory}`}>
           <IntakeDetails transcript={voice.at(-1)} />
-          <AllergiesForm latest={allergies} editable={editable} />
-          <HomeMedsForm latest={medications} editable={editable} />
+          <AllergiesForm editable={editable} />
+          <HomeMedsForm editable={editable} />
         </div>
       </div>
     </div>

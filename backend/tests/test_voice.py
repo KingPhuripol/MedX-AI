@@ -235,16 +235,21 @@ def test_create_list_get(client, nurse, at, db_rows):
     sid = s["session_id"]
     VoiceSession.model_validate(s)
     assert set(s) == {"session_id", "patient_id", "mode", "status", "server_url", "token", "expires_at",
-                      "result_item_id", "error"}  # the contract response is unchanged
+                      "result_item_id", "error", "joinable"}
     assert s["status"] == "active" and s["patient_id"] == PATIENT and s["mode"] == "cascade"
     assert s["server_url"] == DEV_SERVER_URL
     assert s["token"] == f"dev-fake-token.medx-voice-{sid}.speaker-{sid}.publish"
+    assert s["joinable"]
     assert datetime.fromisoformat(s["expires_at"]) == T0 + TTL
 
     listed = client.get(SESSIONS, params={"patient_id": PATIENT}, headers=nurse).json()
     assert [x["session_id"] for x in listed] == [sid] and listed[0]["token"].endswith(f"speaker-{sid}.publish")
     got = client.get(f"{SESSIONS}/{sid}", headers=login(client, "doctor-demo")).json()
     assert got["status"] == "active" and ".observer-doctor-demo-" in got["token"] and got["token"].endswith(".subscribe")
+    status_only = client.get(f"{SESSIONS}/{sid}", params={"include_token": False}, headers=nurse).json()
+    listed_without_tokens = client.get(SESSIONS, params={"patient_id": PATIENT, "include_token": False}, headers=nurse).json()
+    assert status_only["joinable"] and status_only["token"] is None
+    assert listed_without_tokens == [status_only]
 
     [row] = db_rows("SELECT patient_id, mode, language, status, created_by, ended_at, data_policy, speaker_identity, "
                     "generation, worker_id, extracting_deadline, encounter_id FROM voice_sessions")

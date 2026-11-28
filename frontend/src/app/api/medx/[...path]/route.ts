@@ -1,5 +1,5 @@
 import type { NextRequest } from 'next/server';
-import { backendUrl, problem, relay, sameOrigin, sessionCookie, voiceEnabled } from '@/lib/backend';
+import { backendUrl, problem, relay, sameOrigin, sessionCookie, upstreamHeaders, voiceEnabled } from '@/lib/backend';
 
 export const dynamic = 'force-dynamic';
 type Context = { params: Promise<{ path: string[] }> };
@@ -24,8 +24,8 @@ async function proxy(request: NextRequest, context: Context) {
   }
   const url = backendUrl(`/${path.map(encodeURIComponent).join('/')}`);
   url.search = request.nextUrl.search;
-  const headers = new Headers({ authorization: `Bearer ${token}` });
-  for (const name of ['accept', 'content-type', 'last-event-id']) {
+  const headers = upstreamHeaders(request, { authorization: `Bearer ${token}` });
+  for (const name of ['accept', 'content-type', 'if-none-match', 'last-event-id']) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }

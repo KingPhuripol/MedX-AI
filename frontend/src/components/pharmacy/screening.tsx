@@ -1,4 +1,8 @@
 import type { Schema, Timeline, Translate } from '@/lib/api';
+import {
+  allergyAssessmentTime, allergyEvidence, allergyEvidenceLabel, allergyStatusLabel,
+  compareEvidenceTimes, homeMedicationUseLabel, latestVisitMedicationEvidence,
+} from '@/lib/medication-evidence';
 import { MedicineList, timeLabel } from './prescriptions';
 
 type Report = Schema<'FestScreeningReport'>;
@@ -157,31 +161,27 @@ export function AlertList({ alerts, t }: { alerts: Alert[]; t: Translate }) {
 export function ClinicalContext({ timeline, encounterId, snapshot, t }: {
   timeline: Timeline; encounterId: string; snapshot?: Schema<'Snapshot'>; t: Translate;
 }) {
-  const items = snapshot?.items ?? timeline;
-  const ordered = [...items].sort((a, b) => Date.parse(b.available_at) - Date.parse(a.available_at));
-  const allergies = ordered.filter((item) => item.data_type === 'AllergyHistory');
-  const [latestAllergy, ...earlierAllergies] = allergies;
+  const items = snapshot ? snapshot.items ?? [] : timeline;
+  const ordered = [...items].sort((a, b) => compareEvidenceTimes(a.available_at, b.available_at)
+    || (a.item_id < b.item_id ? -1 : a.item_id > b.item_id ? 1 : 0));
+  const allergies = allergyEvidence(items);
+  const assessments = [...allergies.latest, ...allergies.carried];
+  const earlierAllergies = allergies.ordered.filter((item) => !assessments.includes(item));
   const earlierAllergens = [...new Set(earlierAllergies.flatMap((item) => item.allergens ?? []))];
-  const reviewed = ordered.find((item): item is Schema<'HomeMedicationReview'> => item.data_type === 'HomeMedicationReview' && item.encounter_id === encounterId);
+  const reviewed = latestVisitMedicationEvidence(ordered, encounterId, 'HomeMedicationReview');
   const lists = ordered.filter((item): item is Schema<'MedicationList'> => item.data_type === 'MedicationList' && (item.list_kind === 'prior'
     || (item.list_kind === 'patient_reported' && item.encounter_id === encounterId)));
-  const statusLabels = {
-    present: t('Allergy recorded', 'มีประวัติแพ้ยา'), confirmed_none: t('None confirmed', 'ยืนยันว่าไม่แพ้ยา'),
-    unknown: t('Unknown', 'ไม่ทราบประวัติแพ้ยา'),
-  };
-  const useLabels = {
-    taking: t('Taking', 'ใช้อยู่'), on_hold: t('On hold', 'หยุดชั่วคราว'),
-    stopped: t('Stopped', 'หยุดใช้แล้ว'), unsure: t('Unsure', 'ไม่แน่ใจ'),
-  };
-  const allergySummary = latestAllergy ? [statusLabels[latestAllergy.status], ...(latestAllergy.allergens ?? []),
-    latestAllergy.encounter_id !== encounterId && t('Earlier visit', 'ครั้งก่อน')].filter(Boolean).join(' · ')
-    : t('No assessment recorded', 'ยังไม่ได้บันทึก');
-  const homeSummary = reviewed ? reviewed.entries.map(entry => `${entry.medication.name} (${useLabels[entry.current_use]})`).join(', ')
+  const homeSummary = reviewed ? reviewed.entries.map(entry => `${entry.medication.name} (${homeMedicationUseLabel(t, entry.current_use)})`).join(', ')
     || t('Reviewed, none listed', 'ทบทวนแล้ว ไม่มีรายการ') : t('No verified review', 'ยังไม่ได้ยืนยัน');
   return <section className="panel stack rx-context" aria-labelledby="rx-clinical-context">
-    <h2 className="sr-only" id="rx-clinical-context">{t('Allergies and home medicines', 'ประวัติแพ้ยาและยาที่ใช้ประจำ')}</h2>
+    <h2 id="rx-clinical-context">{snapshot ? t('Medication evidence in the screening snapshot', 'ข้อมูลการใช้ยาในสแนปช็อตการคัดกรอง')
+      : t('Current medication evidence', 'ข้อมูลการใช้ยาปัจจุบัน')}</h2>
     <dl className="rx-context-summary">
-      <div><dt>{t('Allergies', 'ประวัติแพ้ยา')}</dt><dd className={latestAllergy?.status === 'present' ? 'badge badge-danger' : undefined}>{allergySummary}</dd></div>
+      <div><dt>{t('Allergies', 'ประวัติแพ้ยา')}</dt>
+        <dd>{assessments.length ? assessments.map((item) => <span key={item.item_id} className={item.status === 'present' ? 'badge badge-danger' : 'badge'}>
+          {allergyEvidenceLabel(item, encounterId, t)}
+        </span>) : t('No assessment recorded', 'ยังไม่ได้บันทึก')}</dd>
+      </div>
       <div><dt>{t('Home medicines', 'ยาที่ใช้ประจำ')}</dt><dd>{homeSummary}</dd></div>
     </dl>
     <details className="rx-context-source">
@@ -191,20 +191,19 @@ export function ClinicalContext({ timeline, encounterId, snapshot, t }: {
     <div className="rx-context-grid">
       <div className="stack">
         <h3>{t('Documented allergies', 'ประวัติแพ้ยาที่บันทึกไว้')}</h3>
-        {latestAllergy ? <div className="rx-context-record">
-          <strong>{statusLabels[latestAllergy.status]}</strong>
-          {!!latestAllergy.allergens?.length && <p>{latestAllergy.allergens.join(', ')}</p>}
-          <div className="muted">{timeLabel(latestAllergy.available_at, t)}{latestAllergy.encounter_id !== encounterId && ` · ${t('Earlier visit', 'การเข้ารับบริการครั้งก่อน')}`}</div>
-          <div className="rx-code muted rx-reference">{latestAllergy.item_id}</div>
-        </div> : <p className="muted">{t('No structured allergy assessment recorded.', 'ยังไม่มีการบันทึกการประเมินประวัติแพ้ยา')}</p>}
+        {assessments.length ? assessments.map((item) => <div className="rx-context-record" key={item.item_id}>
+          <strong>{allergyEvidenceLabel(item, encounterId, t)}</strong>
+          <div className="muted">{timeLabel(allergyAssessmentTime(item), t)}</div>
+          <div className="rx-code muted rx-reference">{item.item_id}</div>
+        </div>) : <p className="muted">{t('No structured allergy assessment recorded.', 'ยังไม่มีการบันทึกการประเมินประวัติแพ้ยา')}</p>}
         {earlierAllergies.length > 0 && <details className="rx-details">
           <summary>{t('Earlier allergy assessments', 'ประวัติการประเมินการแพ้ยาก่อนหน้า')} ({earlierAllergies.length})
             {earlierAllergens.length > 0 && <span className="rx-allergen-summary">{earlierAllergens.join(', ')}</span>}
           </summary>
           <ul className="rx-findings rx-details-body">{earlierAllergies.map((item) => <li key={item.item_id}>
-            <strong>{statusLabels[item.status]}</strong>
+            <strong>{allergyStatusLabel(t, item.status)}</strong>
             {!!item.allergens?.length && <p>{item.allergens.join(', ')}</p>}
-            <div className="muted">{timeLabel(item.available_at, t)}{item.encounter_id !== encounterId && ` · ${t('Earlier visit', 'การเข้ารับบริการครั้งก่อน')}`}</div>
+            <div className="muted">{timeLabel(allergyAssessmentTime(item), t)}{item.encounter_id !== encounterId && ` · ${t('Other visit', 'การรับบริการครั้งอื่น')}`}</div>
             <div className="rx-code muted rx-reference">{item.item_id}</div>
           </li>)}</ul>
         </details>}
@@ -219,7 +218,7 @@ export function ClinicalContext({ timeline, encounterId, snapshot, t }: {
             <div className="rx-code muted rx-reference">{reviewed.item_id}</div>
             <ul className="rx-findings">{reviewed.entries.map((entry, i) => <li key={i}>
               <MedicineList lines={[entry.medication]} t={t} />
-              <div className="muted">{useLabels[entry.current_use]}{entry.expected_order ? ` · ${t('Order planned', 'มีแผนสั่งยา')}` : ''}</div>
+              <div className="muted">{homeMedicationUseLabel(t, entry.current_use)}{entry.expected_order ? ` · ${t('Order planned', 'มีแผนสั่งยา')}` : ''}</div>
             </li>)}</ul>
           </div></details> : <p className="muted">{t('Reviewed with no home medicines listed.', 'ทบทวนแล้วและไม่พบรายการยาที่ใช้ประจำ')}</p>}
         </> : <p className="muted">{t('No verified home medication review is recorded for this visit.', 'ยังไม่มีการยืนยันรายการยาที่ใช้ประจำสำหรับครั้งนี้')}</p>}

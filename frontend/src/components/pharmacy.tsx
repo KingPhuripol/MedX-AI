@@ -4,7 +4,9 @@ import { useId, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError, errorMessage, key, type Schema, type Translate } from '@/lib/api';
 import { useEncounter } from '@/components/case-context';
+import { MedicationEvidenceEditor } from '@/components/nurse/forms';
 import { ReviewForm } from '@/components/review-form';
+import { isActiveClinicalVisit } from '@/lib/medication-evidence';
 import { PrescriptionBatch, RevisionComparison, timeLabel } from './pharmacy/prescriptions';
 import { AlertList, ClinicalContext, ScreeningOutput } from './pharmacy/screening';
 import './pharmacy/pharmacy.css';
@@ -93,8 +95,18 @@ export function PharmacyPanel() {
   });
   const result = (checkpoint?.outputs ?? graph.data?.outputs)?.find((output) => output.output_type === 'MedicationIssues');
   const previousResult = priorGraph.data?.outputs.find((output) => output.output_type === 'MedicationIssues');
-  const redFlags = (checkpoint?.outputs ?? graph.data?.outputs)?.flatMap((output) => output.output_type === 'Alerts' ? output.alerts ?? [] : []) ?? [];
-  const fallbackFlags = (workflow.alerts ?? []).filter((alert) => alert.graph_id !== currentGraphId && !!alert.alerts?.length);
+  const alertReports = new Map<string, Schema<'Alerts'>>();
+  if (review?.graph_id) {
+    for (const report of workflow.alerts ?? []) {
+      if (workflow.alert_graph_ids?.[report.output_id]?.includes(review.graph_id) ?? report.graph_id === review.graph_id) {
+        alertReports.set(report.output_id, report);
+      }
+    }
+  }
+  for (const output of [...(graph.data?.outputs ?? []), ...(checkpoint?.outputs ?? [])]) {
+    if (output.output_type === 'Alerts') alertReports.set(output.output_id, output);
+  }
+  const redFlags = [...alertReports.values()].flatMap((report) => report.alerts ?? []);
   const successReceipts = records.filter((action) => action.kind === 'pharmacy_review_recorded');
   if (lastReceipt?.kind === 'pharmacy_review_recorded' && lastReceipt.encounter_id === encounterId
     && !successReceipts.some((action) => action.action_id === lastReceipt.action_id)) successReceipts.push(lastReceipt);
@@ -142,7 +154,7 @@ export function PharmacyPanel() {
     setBusy('hold'); setRequestError(null);
     try {
       setLastReceipt(await runCommand('hold_prescription', {
-        work_item_id: holdTarget.workId, order_item_id: holdTarget.orderId, reason: holdReason.trim(),
+        work_item_id: holdTarget.workId, expected_revision: holdTarget.revision, order_item_id: holdTarget.orderId, reason: holdReason.trim(),
       }));
       setHoldTarget(null); setHoldReason('');
     } catch (error) { setRequestError({ action: 'hold', message: errorMessage(error, t) }); }
@@ -153,7 +165,9 @@ export function PharmacyPanel() {
     if (!currentReviewForm || !reviewTarget || busy) throw new ApiError(409, 'stale_work_item', staleText);
     setBusy('review');
     try {
-      setLastReceipt(await runCommand('record_pharmacy_review', { work_item_id: reviewTarget.workId, decision }));
+      setLastReceipt(await runCommand('record_pharmacy_review', {
+        work_item_id: reviewTarget.workId, expected_revision: reviewTarget.revision, decision,
+      }));
       setReviewTarget(null);
     } finally { setBusy(null); }
   }
@@ -168,6 +182,7 @@ export function PharmacyPanel() {
 
   return <div className="stack pharmacy-workspace">
     <ClinicalContext timeline={timeline} encounterId={encounterId} snapshot={basis.data} t={t} />
+    {isActiveClinicalVisit(workflow) && <MedicationEvidenceEditor />}
     <div className="panel rx-workflow" aria-label={t('Prescription progress', 'สถานะใบสั่งยา')}>
       <span className="rx-phase"><span className="rx-phase-number">1</span>{t('Medication screening', 'คัดกรองยา')}</span>
       <span className="rx-phase-divider" aria-hidden/>
@@ -217,13 +232,6 @@ export function PharmacyPanel() {
         </div>}
         {!!redFlags.length && <div className="stack"><h3>{t('Red flags in this review', 'สัญญาณอันตรายในการทบทวนครั้งนี้')}</h3><AlertList alerts={redFlags} t={t} /></div>}
         {result && <ScreeningOutput result={result} t={t} />}
-        {!!fallbackFlags.length && <details className="rx-details">
-          <summary>{t('Red flags from other assessments', 'สัญญาณอันตรายจากการประเมินอื่น')} ({fallbackFlags.length})</summary>
-          <div className="stack rx-details-body">{fallbackFlags.map((report) => <div className="stack" key={report.output_id}>
-            <div className="muted rx-code">{report.graph_id} · {timeLabel(report.produced_at, t)}</div>
-            <AlertList alerts={report.alerts ?? []} t={t} />
-          </div>)}</div>
-        </details>}
         {priorGraphId && <details className="rx-details">
           <summary>{t('Previous screening report', 'ผลคัดกรองก่อนหน้า')}</summary>
           <div className="stack rx-details-body">

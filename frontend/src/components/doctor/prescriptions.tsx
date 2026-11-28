@@ -1,10 +1,11 @@
 "use client";
 
-import { ClipboardList, Plus, Search, ShieldCheck, Trash2 } from "lucide-react";
+import { ClipboardList, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useEncounter } from "@/components/case-context";
+import { MedicationLookup } from "@/components/medication-lookup";
 import { api, errorMessage, type Schema, type Translate } from "@/lib/api";
 
 import styles from "./doctor.module.css";
@@ -12,7 +13,6 @@ import styles from "./doctor.module.css";
 type Medication = Schema<"MedicationEntry">;
 type Batch = Schema<"MedicationList">;
 type SavedItem = Schema<"ItemCreated">;
-type ProductMatches = Schema<"TMTProductMatches">;
 type DraftReport = Schema<"FestScreeningReport">;
 type Line = { id: number; medication: Medication; dose: string };
 type Submission = { itemId: string; entries: Medication[] };
@@ -26,7 +26,7 @@ function asMedication(line: Line): Medication {
   return {
     ...medication,
     name: medication.name.trim(),
-    dose_value: dose.length ? Number(dose) : null,
+    dose_value: dose.trim() ? Number(dose) : null,
     dose_unit: medication.dose_unit?.trim() || null,
     route: medication.route?.trim() || null,
     frequency: medication.frequency?.trim() || null,
@@ -72,53 +72,7 @@ function MedicineEditor({ line, index, change, remove, t }: {
   remove?: () => void;
   t: Translate;
 }) {
-  const [results, setResults] = useState<ProductMatches | null>(null);
-  const [searchError, setSearchError] = useState("");
-  const [searching, setSearching] = useState(false);
-  const searchVersion = useRef(0);
   const { medication } = line;
-
-  function changeName(name: string) {
-    searchVersion.current += 1;
-    setSearching(false);
-    setResults(null);
-    setSearchError("");
-    change({
-      ...line,
-      medication: {
-        ...medication,
-        name,
-        code: null,
-        code_system: null,
-        tmt_release: null,
-        generic_name: null,
-        label_strength: null,
-        dosage_form: null,
-      },
-    });
-  }
-
-  async function lookup() {
-    const name = medication.name.trim();
-    if (!name) return;
-    const version = ++searchVersion.current;
-    setSearching(true);
-    setSearchError("");
-    setResults(null);
-    try {
-      const data = await api.get<ProductMatches>(`/medications/catalogue?q=${encodeURIComponent(name)}`);
-      if (version === searchVersion.current) setResults(data);
-    } catch {
-      if (version === searchVersion.current) {
-        setSearchError(t(
-          "The catalogue could not be searched. You can retry or keep the documented name as written.",
-          "ไม่สามารถค้นหาบัญชียาได้ ลองค้นหาอีกครั้งหรือใช้ชื่อยาตามที่บันทึกไว้",
-        ));
-      }
-    } finally {
-      if (version === searchVersion.current) setSearching(false);
-    }
-  }
 
   return (
     <section className={styles.medicineEditor} aria-label={`${t("Medication", "ยา")} ${index + 1}`}>
@@ -126,44 +80,12 @@ function MedicineEditor({ line, index, change, remove, t }: {
         <h4>{t("Medication", "ยา")} {index + 1}</h4>
         {remove && <button type="button" className="btn btn-secondary" aria-label={`${t("Remove medication", "ลบยา")} ${index + 1}`} onClick={remove}><Trash2 size={15} aria-hidden />{t("Remove", "ลบ")}</button>}
       </div>
-      <div className={styles.searchRow}>
-        <label className="field">
-          <span>{t("Medication name", "ชื่อยา")}</span>
-          <input required maxLength={120} value={medication.name} onChange={(event) => changeName(event.target.value)} />
-        </label>
-        <button type="button" className="btn btn-secondary" disabled={!medication.name.trim() || searching} onClick={lookup}>
-          <Search size={16} aria-hidden />{searching ? t("Searching…", "กำลังค้นหา…") : t("Search TMT", "ค้นหา TMT")}
-        </button>
-      </div>
-      {searchError && <p className="notice" role="status">{searchError}</p>}
-      {results?.products.length === 0 && <p className="muted" role="status">{t("No matching products. Try a generic name or TPU code.", "ไม่พบรายการที่ตรงกัน ลองใช้ชื่อสามัญหรือรหัส TPU")}</p>}
-      {results && results.products.length > 0 && (
-        <ul className={styles.productResults} aria-label={t("Matching TMT products", "รายการยาที่พบใน TMT")}>
-          {results.products.map((product) => (
-            <li key={product.tpu}>
-              <button type="button" className={styles.productButton} onClick={() => {
-                change({ ...line, medication: {
-                  ...medication,
-                  name: product.label,
-                  generic_name: product.generic_name || null,
-                  code: product.tpu,
-                  code_system: "tmt",
-                  tmt_release: results.tmt_release,
-                  label_strength: product.strength || null,
-                  dosage_form: product.form || null,
-                } });
-                setResults(null);
-              }}>
-                <strong>{product.label}</strong>
-                <span className="muted">{[product.tpu, product.strength, product.form].filter(Boolean).join(" · ")}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {medication.code_system === "tmt" && medication.code && (
-        <p className={styles.catalogueTag}><span className="badge">TMT {medication.code}</span>{medication.label_strength}<span>{medication.dosage_form}</span></p>
-      )}
+      <MedicationLookup medication={medication} onRename={(name) => {
+        change({ ...line, medication: {
+          ...medication, name, code: null, code_system: null, tmt_release: null,
+          generic_name: null, label_strength: null, dosage_form: null,
+        } });
+      }} onSelect={(product) => change({ ...line, medication: { ...medication, ...product } })} />
       <div className={styles.medicationFields}>
         <label className="field"><span>{t("Dose", "ขนาดยา")}</span><input type="number" step="any" min="0" value={line.dose} onChange={(event) => change({ ...line, dose: event.target.value })} /></label>
         <label className="field"><span>{t("Dose unit", "หน่วยขนาดยา")}</span><input value={medication.dose_unit ?? ""} onChange={(event) => change({ ...line, medication: { ...medication, dose_unit: event.target.value } })} /></label>

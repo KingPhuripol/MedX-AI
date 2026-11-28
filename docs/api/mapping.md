@@ -1,6 +1,6 @@
 # Contract ↔ backend ↔ tasks ↔ roles
 
-What maps to what in the MedX backend, as of 28 Nov 2026 (contract v1.7.0; `backend/tests/test_docs.py` keeps Tables 1 and 2 complete). How to call each endpoint is in [README.md](README.md).
+What maps to what in the MedX backend, as of 28 Nov 2026 (contract v1.8.0; `backend/tests/test_docs.py` keeps Tables 1 and 2 complete). How to call each endpoint is in [README.md](README.md).
 
 Paths: backend code is under `backend/src/medx_backend/`, backend tests under `backend/tests/`, the contract under `src/medx_contracts/`. Task IDs are in the Notion "Tasks" database. `backend/tests/test_docs.py` fails if a contract or internal endpoint is missing from Table 1 or 2.
 
@@ -28,7 +28,7 @@ Every route is also covered by `test_routes_need_auth.py` (401 without a valid t
 | `POST /patients/{patient_id}/items` | `ItemCreated` | `api/patients.py:add_item`, rules in `permissions.py:check_item` | by source: `add_item:staff_entry` all staff; `enter_new_order` doctor; `add_item:import` admin | S1-R62, S1-R63, S1-R33 | built; returns a graph ID when the item triggers compilation | test_api, test_auth, test_events, test_runtime |
 | `POST /patients/{patient_id}/files` | `FileRef` | `api/patients.py:upload_file`, `storage.py` | `upload_file`: all staff | S1-R60, S1-R62 | built | test_api, test_files |
 | `GET /patients/{patient_id}/files/{sha256}` | bytes | `api/patients.py:download_file` | `read_patient`: all staff | S1-R60 | built | test_files, test_security |
-| `GET /patients/{patient_id}/graphs` | `list[GraphSummary]` | `api/graphs.py:list_graphs` | `read_patient`: all staff | S1-R64, S1-R67 | built (graphs come from the seed until S1-R65) | test_api |
+| `GET /patients/{patient_id}/graphs` | `list[GraphSummary]` | `api/graphs.py:list_graphs` | `read_patient`: all staff | S1-R64, S1-R67 | built; graph summaries include encounter and experiment metadata | test_api |
 | `GET /graphs/{graph_id}` | `GraphDetail` | `api/graphs.py:get_graph` | `read_patient`: all staff | S1-R64, S1-R67 | built | test_api |
 | `GET /graphs/{graph_id}/snapshot` | `Snapshot` | `api/graphs.py:get_snapshot` | `read_patient`: all staff | S1-R64, S1-R68 | built | test_api |
 | `POST /graphs/{graph_id}/regenerate` | `GraphSummary` | `api/graphs.py:regenerate` | `regenerate`: all staff | S1-R68 | done (experiment graph) | test_runtime |
@@ -88,7 +88,7 @@ From `permissions.py:RULES` and `KIND_SCOPES`. ✓ = allowed. Services can only 
 
 ## Table 4. Contract types → tables → endpoints
 
-Tables are in `models.py`; migrations in `backend/migrations/versions/`. Clinical records are stored whole as JSONB (`payload`, `graph`, `snapshot`) plus indexed columns. Postgres triggers prevent updates and deletes in `data_items`, `outputs`, `checkpoint_decisions`, `audit_log`, `events`, `voice_usage`, and `encounter_actions`. Only the `status` column can change in `graphs`.
+Tables are in `models.py`; migrations in `backend/migrations/versions/`. The read-only legacy history is projected from the existing timeline and graph records. Clinical records are stored whole as JSONB (`payload`, `graph`, `snapshot`) plus indexed columns. Postgres triggers prevent updates and deletes in `data_items`, `outputs`, `checkpoint_decisions`, `audit_log`, `events`, `voice_usage`, and `encounter_actions`. Only the `status` column can change in `graphs`.
 
 | Contract type | Table: main columns | Written by | Read by |
 |---|---|---|---|

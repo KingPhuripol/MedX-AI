@@ -10,7 +10,10 @@ export type EncounterContext = {
   timeline: Timeline;
   checkpoints: Schema<'Checkpoint'>[];
   t: Translate;
-  saveItem: (values: { data_type: string; [key: string]: unknown }) => Promise<Schema<'ItemCreated'>>;
+  saveItem: (values: { data_type: string; [key: string]: unknown }, options?: {
+    expectedLatestItemId?: string | null;
+    useServerLabReportTime?: boolean;
+  }) => Promise<Schema<'ItemCreated'>>;
   runCommand: (kind: string, details?: Record<string, unknown>) => Promise<Schema<'EncounterActionView'>>;
   decide: (checkpoint: Schema<'Checkpoint'>, body: Schema<'DecisionRequest'>) => Promise<Schema<'ConfirmedResult'>>;
   refresh: () => Promise<unknown>;

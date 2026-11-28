@@ -163,6 +163,8 @@
   font-weight: 700;
 }
 
+.reference[data-unassigned] { white-space: normal; }
+
 .status {
   display: inline-block;
   padding: 4px 8px;
@@ -176,6 +178,7 @@
 
 .status[data-group='open'] { background: #ebf2fd; color: #1b47af; }
 .status[data-group='closed'] { background: #e1f3ea; color: #245e43; }
+.status[data-group='historical'] { background: #e9eaf0; color: #3f4655; }
 
 .open {
   display: inline-flex;
@@ -193,6 +196,29 @@
 .known h2 { font-size: .95rem; }
 .known ul { display: grid; gap: 4px; margin-block-start: 6px; padding-inline-start: 0; list-style: none; }
 
+.archiveContext {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  overflow-wrap: anywhere;
+}
+
+.archiveLayout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.archiveGraphs li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding-block: 10px;
+  border-block-start: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.archiveGraphs a { min-block-size: 40px; }
+
 @media (max-width: 680px) {
   .toolbar { gap: 8px; }
   .lookup { flex: 1 0 100%; }
@@ -202,4 +228,5 @@
   .table th:nth-child(2) { width: 25%; }
   .table .actionColumn { width: 66px; }
   .patient { padding-inline: 8px; }
+  .archiveLayout { grid-template-columns: 1fr; }
 }

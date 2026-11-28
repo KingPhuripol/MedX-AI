@@ -3,7 +3,7 @@
   "info": {
     "title": "MedX Backend API",
     "description": "Draft contract (Sem1 R53) between the Clinical Dashboard, Voice Agent and Backend. All times are ISO 8601 with timezone. Data items use the shared types from medx_contracts.",
-    "version": "1.7.0"
+    "version": "1.8.0"
   },
   "paths": {
     "/auth/login": {
@@ -1155,6 +1155,33 @@
               "type": "string",
               "title": "Patient Id"
             }
+          },
+          {
+            "name": "expected_latest_item_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Latest Item Id"
+            }
+          },
+          {
+            "name": "use_server_lab_report_time",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Use Server Lab Report Time"
+            }
           }
         ],
         "requestBody": {
@@ -2132,6 +2159,16 @@
               "type": "string",
               "title": "Patient Id"
             }
+          },
+          {
+            "name": "include_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Token"
+            }
           }
         ],
         "responses": {
@@ -2299,6 +2336,16 @@
             "schema": {
               "type": "string",
               "title": "Session Id"
+            }
+          },
+          {
+            "name": "include_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Token"
             }
           }
         ],
@@ -4178,6 +4225,17 @@
             "type": "array",
             "title": "Alerts"
           },
+          "alert_graph_ids": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Alert Graph Ids",
+            "description": "For each alert output ID, live graphs that used the output, including cache hits."
+          },
           "active_order_ids": {
             "items": {
               "type": "string"
@@ -4957,6 +5015,22 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          },
+          "experiment": {
+            "type": "boolean",
+            "title": "Experiment",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -7525,6 +7599,12 @@
             ],
             "title": "Token",
             "description": "Short-lived join token; only returned while active. The browser never holds provider API keys."
+          },
+          "joinable": {
+            "type": "boolean",
+            "title": "Joinable",
+            "description": "The active session is ready for a room join.",
+            "default": false
           },
           "expires_at": {
             "type": "string",

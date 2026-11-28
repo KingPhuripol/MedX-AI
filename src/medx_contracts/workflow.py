@@ -110,6 +110,9 @@ class EncounterWorkflow(Contract):
     work_items: list[WorkItemView]
     actions: list[EncounterActionView]
     alerts: list[Alerts] = Field(default_factory=list)
+    alert_graph_ids: dict[str, list[str]] = Field(
+        default_factory=dict, description="For each alert output ID, live graphs that used the output, including cache hits."
+    )
     active_order_ids: list[str] = Field(default_factory=list)
     reviews: list[WorkflowReviewView] = Field(default_factory=list)
     available_commands: list[WorkflowCommandOption] = Field(default_factory=list)

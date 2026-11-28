@@ -18,8 +18,12 @@
 .pharmacy-workspace .rx-phase-number { display: grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; color: var(--rx-blue); background: var(--primary-light); }
 .pharmacy-workspace .rx-phase-divider { width: 32px; height: 1px; background: var(--line); }
 .pharmacy-workspace .rx-context { gap: 4px 18px; padding: 9px 16px; }
+.pharmacy-workspace .rx-context h2 { font-size: 16px; }
 .pharmacy-workspace .rx-context-summary { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; }
-.pharmacy-workspace .rx-context-summary > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 7px; }
+.pharmacy-workspace .rx-context-summary > div,
+.pharmacy-workspace .rx-context-summary dd { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 7px; min-width: 0; }
+.pharmacy-workspace .rx-context-summary dd { overflow-wrap: anywhere; }
+.pharmacy-workspace .rx-context-summary .badge { white-space: normal; }
 .pharmacy-workspace .rx-context-summary dt { font-weight: 600; }
 .pharmacy-workspace .rx-context-source > summary { color: var(--primary-dark); font-size: 13px; }
 .pharmacy-workspace .rx-context-source[open] .rx-context-grid { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }

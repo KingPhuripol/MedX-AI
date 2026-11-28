@@ -161,6 +161,33 @@
   border-radius: .5rem;
 }
 
+.allergyEvidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.allergyEvidence li {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.medicationEditor > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.sharedEditors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .8rem;
+  align-items: start;
+  margin-top: .8rem;
+}
+
 .error {
   border-inline-start: .25rem solid var(--danger);
   background: var(--danger-bg);
@@ -168,6 +195,9 @@
 }
 
 @media (max-width: 950px) {
+  .sharedEditors {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .intakeGrid {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "complaint" "voice" "medical-history";

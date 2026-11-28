@@ -1,19 +1,65 @@
 'use client';
 
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { ArrowRight, CalendarDays, Search } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarDays, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { api, key, type Schema, type Translate } from '@/lib/api';
+import { api, key, type Schema, type Timeline, type Translate } from '@/lib/api';
 import { displayDate, Failure, Loading } from './common';
+import { EvidenceItem } from './encounter';
+import { ArchivedCaseGraph } from './graph-detail';
 import { useLocale } from './providers';
 import { useStaff } from './staff-shell';
 import { patientOptions, useWorklist, workflowOptions } from './worklist';
 import styles from './history.module.css';
 
 type Visit = Schema<'EncounterView'>;
-type VisitGroup = 'open' | 'previous' | 'closed' | 'unknown';
+type VisitGroup = 'open' | 'previous' | 'closed' | 'unknown' | 'historical';
+type GraphSummary = Schema<'GraphSummary'>;
+type Archive = { encounterId: string | null; recordedAt: string; items: Timeline; graphs: GraphSummary[] };
+
+function historyUrl(patientId: string, encounterId?: string | null, graphId?: string) {
+  return `/history?patient=${key(patientId)}${encounterId !== undefined ? `&archive=${key(encounterId ?? '')}` : ''}${graphId ? `&graph=${key(graphId)}` : ''}`;
+}
+
+function usePatientHistory(patientId: string) {
+  const patient = useQuery({ ...patientOptions(patientId), enabled: !!patientId });
+  const enabled = !!patientId && patient.data?.patient_id === patientId;
+  const encounters = useQuery({ queryKey: ['patient-encounters', patientId], enabled,
+    queryFn: () => api.get<Visit[]>(`/patients/${key(patientId)}/encounters`) });
+  const timeline = useQuery({ queryKey: ['timeline', patientId], enabled,
+    queryFn: () => api.get<Timeline>(`/patients/${key(patientId)}/timeline`) });
+  const graphs = useQuery({ queryKey: ['patient-graphs', patientId], enabled,
+    queryFn: () => api.get<GraphSummary[]>(`/patients/${key(patientId)}/graphs`) });
+  return { patient, encounters, timeline, graphs };
+}
+
+function getArchives(patientId: string, visits: Visit[], items: Timeline, graphs: GraphSummary[]) {
+  const managed = new Set(visits.map(visit => visit.encounter_id));
+  const experiments = new Set(graphs.filter(graph => graph.experiment).map(graph => graph.graph_id));
+  const archives = new Map<string | null, Archive>();
+  function group(encounterId: string | null, recordedAt: string) {
+    if (encounterId !== null && managed.has(encounterId)) return;
+    let archive = archives.get(encounterId);
+    if (!archive) {
+      archive = { encounterId, recordedAt, items: [], graphs: [] };
+      archives.set(encounterId, archive);
+    }
+    if (Date.parse(recordedAt) > Date.parse(archive.recordedAt)) archive.recordedAt = recordedAt;
+    return archive;
+  }
+  for (const item of items) {
+    if (item.patient_id !== patientId || (item.data_type === 'ConfirmedResult' && experiments.has(item.graph_id))) continue;
+    group(item.encounter_id ?? null, item.available_at)?.items.push(item);
+  }
+  for (const graph of graphs) {
+    if (graph.experiment === false && graph.reason === 'new_data' && graph.encounter_id !== undefined) {
+      group(graph.encounter_id, graph.assessment_time)?.graphs.push(graph);
+    }
+  }
+  return Array.from(archives.values());
+}
 
 function visitStatus(visit: Visit, workflow: Schema<'EncounterWorkflow'> | undefined, failed: boolean, t: Translate): { group: VisitGroup; label: string } {
   if (!workflow) return { group: 'unknown', label: failed ? t('Status unavailable', 'ไม่สามารถโหลดสถานะ') : t('Loading status…', 'กำลังโหลดสถานะ…') };
@@ -35,8 +81,12 @@ function localDate(iso: string) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-const filters = ['all', 'open', 'closed'] as const;
+const filters = ['all', 'open', 'closed', 'historical'] as const;
 type Filter = typeof filters[number];
+
+function matchesFilter(group: VisitGroup, filter: Filter) {
+  return filter === 'all' || filter === group || (filter === 'historical' && group === 'previous');
+}
 
 export function History({ patientId }: { patientId: string }) {
   const { t, language } = useLocale();
@@ -46,26 +96,37 @@ export function History({ patientId }: { patientId: string }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [dateStart, setDateStart] = useState('');
   const [dateEnd, setDateEnd] = useState('');
-  const patient = useQuery({ ...patientOptions(patientId), enabled: !!patientId });
-  const encounters = useQuery({ queryKey: ['patient-encounters', patientId], queryFn: () => api.get<Visit[]>(`/patients/${key(patientId)}/encounters`), enabled: !!patientId && !!patient.data });
+  const { patient, encounters, timeline, graphs } = usePatientHistory(patientId);
   const visits = encounters.data || [];
   const workflows = useQueries({ queries: visits.map(visit => workflowOptions(visit.encounter_id)) });
+  const archives = encounters.data ? getArchives(patientId, visits, timeline.data || [], graphs.data || []) : [];
+  const archivePending = !!patientId && (patient.isPending || (!!patient.data && (encounters.isPending || timeline.isPending || graphs.isPending)));
+  const statusPending = workflows.some(query => query.isPending);
   const known = Array.from(new Map(rows.flatMap(row => row.patient ? [[row.patient.patient_id, row.patient.display_name] as const] : [])).entries());
   const heading = role === 'nurse' ? t('Visit history', 'ประวัติการคัดกรอง')
     : role === 'doctor' ? t('Visit history', 'ประวัติการรักษา')
       : role === 'pharmacist' ? t('Visit history', 'ประวัติการตรวจใบสั่งยา') : t('Visit history', 'ประวัติการรับบริการ');
-  const labels = { all: t('All', 'ทั้งหมด'), open: t('Open', 'ยังมีงาน'), closed: t('Completed', 'เสร็จสิ้น') };
-  const dated = visits.map((visit, index) => ({ visit, status: visitStatus(visit, workflows[index].data, workflows[index].isError, t) }))
-    .filter(({ visit }) => {
-      const date = localDate(visit.opened_at);
-      return (!dateStart || date >= dateStart) && (!dateEnd || date <= dateEnd);
-    });
-  const displayed = dated.filter(({ status }) => filter === 'all' || filter === status.group);
+  const labels = { all: t('All', 'ทั้งหมด'), open: t('Open', 'ยังมีงาน'), closed: t('Completed', 'เสร็จสิ้น'), historical: t('Historical', 'ประวัติเดิม') };
+  const entries = [
+    ...visits.map((visit, index) => ({
+      id: visit.encounter_id, date: visit.opened_at, href: `/encounters/${key(visit.encounter_id)}?view=history`,
+      status: visitStatus(visit, workflows[index].data, workflows[index].isError, t),
+    })),
+    ...archives.map(archive => ({
+      id: archive.encounterId, date: archive.recordedAt, href: historyUrl(patientId, archive.encounterId),
+      status: { group: 'historical' as const, label: labels.historical },
+    })),
+  ];
+  const dated = entries.filter(entry => {
+    const date = localDate(entry.date);
+    return (!dateStart || date >= dateStart) && (!dateEnd || date <= dateEnd);
+  }).sort((first, second) => Date.parse(second.date) - Date.parse(first.date));
+  const displayed = dated.filter(({ status }) => matchesFilter(status.group, filter));
 
   function find(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const id = String(new FormData(event.currentTarget).get('patientId')).trim();
-    if (id) router.push(`/history?patient=${key(id)}`);
+    if (id) { setFilter('all'); router.push(historyUrl(id)); }
   }
 
   return <div className={`stack ${styles.page}`}>
@@ -79,9 +140,13 @@ export function History({ patientId }: { patientId: string }) {
         <button type="submit" aria-label={t('Find visits', 'ค้นหาการรับบริการ')}><Search size={16} aria-hidden/></button>
       </form>
       <div className={styles.filters} role="group" aria-label={t('Filter visits', 'กรองประวัติ')}>
-        {filters.map(group => <button type="button" key={group} aria-pressed={filter === group} disabled={!visits.length} onClick={() => setFilter(group)}>
-          {labels[group]} {group === 'all' ? dated.length : dated.filter(({ status }) => status.group === group).length}
-        </button>)}
+        {filters.map(group => {
+          const pending = (archivePending && (group === 'all' || group === 'historical')) || (statusPending && group !== 'all');
+          const count = dated.filter(({ status }) => matchesFilter(status.group, group)).length;
+          return <button type="button" key={group} aria-pressed={filter === group} disabled={!entries.length} onClick={() => setFilter(group)}>
+            {labels[group]} {pending ? '…' : count}
+          </button>;
+        })}
       </div>
       <details className={styles.dateRange}>
         <summary><CalendarDays size={16} aria-hidden/>{dateStart || dateEnd ? [dateStart, dateEnd].filter(Boolean).join(' – ') : t('Start date – End date', 'วันที่เริ่มต้น – วันที่สิ้นสุด')}</summary>
@@ -92,30 +157,33 @@ export function History({ patientId }: { patientId: string }) {
         </div>
       </details>
     </div>
+    {timeline.isError && <Failure error={timeline.error} retry={() => void timeline.refetch()}/>}
+    {graphs.isError && <Failure error={graphs.error} retry={() => void graphs.refetch()}/>}
     {patientId && patient.isError ? <Failure error={patient.error} retry={() => void patient.refetch()}/> : patientId && (patient.isPending || encounters.isPending) ? <Loading/> : encounters.isError ? <Failure error={encounters.error} retry={() => void encounters.refetch()}/> :
       <section className={styles.results} aria-label={t('Visit records', 'รายการการรับบริการ')}>
         {patient.data && patientId && <div className={styles.patient}><h2>{patient.data.display_name}</h2><p>{patient.data.patient_id}</p></div>}
         <table className={styles.table}>
           <thead><tr>
-            <th scope="col">{t('Opened', 'เวลาเปิดเคส')}</th>
+            <th scope="col">{t('Date', 'วันที่')}</th>
             <th scope="col">{t('Encounter', 'รหัสการรับบริการ')}</th>
             <th scope="col" className={styles.patientColumn}>{t('Patient', 'ผู้ป่วย')}</th>
             <th scope="col">{t('Status', 'สถานะ')}</th>
             <th scope="col" className={styles.actionColumn}><span className="sr-only">{t('Open visit', 'เปิดการรับบริการ')}</span></th>
           </tr></thead>
           <tbody>
-            {displayed.map(({ visit, status }) => <tr key={visit.encounter_id}>
-              <td><time dateTime={visit.opened_at}>{displayDate(visit.opened_at, language)}</time></td>
-              <th scope="row"><span className={styles.reference} title={visit.encounter_id}>{visit.encounter_id}</span></th>
-              <td className={styles.patientColumn}>{patient.data?.display_name || visit.patient_id}</td>
+            {displayed.map(({ id, date, status, href }) => <tr key={href}>
+              <td><time dateTime={date}>{displayDate(date, language)}</time></td>
+              <th scope="row"><span className={styles.reference} data-unassigned={id === null || undefined} title={id || undefined}>{id ?? t('No encounter ID', 'ไม่มีรหัสการรับบริการ')}</span></th>
+              <td className={styles.patientColumn}>{patient.data?.display_name || patientId}</td>
               <td><span className={styles.status} data-group={status.group}>{status.label}</span></td>
-              <td className={styles.actionColumn}><Link href={`/encounters/${key(visit.encounter_id)}?view=history`} className={styles.open} aria-label={t('Open history', 'เปิดประวัติ')}>
+              <td className={styles.actionColumn}><Link href={href} className={styles.open} aria-label={status.group === 'historical' ? t('Open archive', 'เปิดประวัติเดิม') : t('Open history', 'เปิดประวัติ')}>
                 <span>{t('Open', 'เปิด')}</span><ArrowRight size={15} aria-hidden/>
               </Link></td>
             </tr>)}
             {!displayed.length && <tr><td colSpan={5} className={styles.empty}>
               {!patientId ? t('Enter a patient ID to see recorded visits.', 'ระบุหมายเลขผู้ป่วยเพื่อดูประวัติการรับบริการ')
-                : !visits.length ? t('No managed encounters for this patient.', 'ไม่มีการรับบริการในระบบสำหรับผู้ป่วยรายนี้')
+                : archivePending && (filter === 'all' || filter === 'historical') ? t('Loading archived records…', 'กำลังโหลดประวัติเดิม…')
+                  : !entries.length ? t('No visit or archive records for this patient.', 'ไม่มีข้อมูลการรับบริการหรือประวัติเดิมสำหรับผู้ป่วยรายนี้')
                   : t('No visits match the selected filters.', 'ไม่พบประวัติที่ตรงกับตัวกรอง')}
             </td></tr>}
           </tbody>
@@ -123,7 +191,61 @@ export function History({ patientId }: { patientId: string }) {
       </section>}
     {!patientId && known.length > 0 && <div className={styles.known}>
       <h2>{t('Patients in your worklist', 'ผู้ป่วยในรายการงานของคุณ')}</h2>
-      <ul>{known.map(([id, name]) => <li key={id}><Link className="text-link" href={`/history?patient=${key(id)}`}>{name} <small>({id})</small></Link></li>)}</ul>
+      <ul>{known.map(([id, name]) => <li key={id}><Link className="text-link" href={historyUrl(id)}>{name} <small>({id})</small></Link></li>)}</ul>
     </div>}
+  </div>;
+}
+
+export function ArchiveHistory({ patientId, encounterId, graphId }: { patientId: string; encounterId: string | null; graphId?: string }) {
+  const { t, language } = useLocale();
+  const { patient, encounters, timeline, graphs } = usePatientHistory(patientId);
+  const back = patientId ? historyUrl(patientId) : '/history';
+  const sources = [patient, encounters, timeline, graphs];
+  const failed = sources.find(query => query.isError && !query.data);
+  const loading = !!patientId && sources.some(query => query.isPending);
+  const archive = encounters.data && getArchives(patientId, encounters.data, timeline.data || [], graphs.data || [])
+    .find(record => record.encounterId === encounterId);
+  const graph = graphId && archive?.graphs.find(source => source.graph_id === graphId);
+  if (patient.data?.patient_id === patientId && archive && graph) {
+    return <ArchivedCaseGraph key={graph.graph_id} graphId={graph.graph_id} patient={patient.data} encounterId={encounterId} backHref={historyUrl(patientId, encounterId)}/>;
+  }
+
+  const heading = graphId ? t('Archived Case Graph', 'กราฟเคสในประวัติเดิม') : t('Historical record', 'ข้อมูลในประวัติเดิม');
+  const evidence = archive?.items.filter(item => item.data_type !== 'ConfirmedResult').reverse() ?? [];
+  const decisions = archive?.items.filter(item => item.data_type === 'ConfirmedResult').reverse() ?? [];
+  return <div className={`stack ${styles.page}`}>
+    <Link href={back} className="back-link"><ArrowLeft size={16} aria-hidden/>{t('Back to visit history', 'กลับไปยังประวัติการรับบริการ')}</Link>
+    <header className={styles.heading}><h1>{heading}</h1>
+      {patient.data?.patient_id === patientId && <p>{patient.data.display_name} · {patientId}</p>}
+    </header>
+    {failed ? <Failure error={failed.error} retry={() => void failed.refetch()}/> : loading ? <Loading/>
+      : !archive || graphId ? <p role="alert" className="notice notice-error">{t('This archived record is unavailable for the selected patient and encounter.', 'ไม่พบข้อมูลในประวัติเดิมของผู้ป่วยและการรับบริการที่เลือก')}</p>
+        : <>
+          <div className={styles.archiveContext}><strong>{encounterId ?? t('No encounter ID', 'ไม่มีรหัสการรับบริการ')}</strong>
+            <span className={styles.status} data-group="historical">{t('Read-only', 'ดูได้อย่างเดียว')}</span></div>
+          <div className={`encounter-grid ${styles.archiveLayout}`}>
+            <section className="panel stack" aria-label={t('Archived evidence', 'หลักฐานในประวัติเดิม')}>
+              <h2>{t('Archived evidence', 'หลักฐานในประวัติเดิม')}</h2>
+              {evidence.length ? evidence.map(item => <EvidenceItem key={item.item_id} item={item}/>)
+                : <p className="muted">{t('No evidence entries are linked to this archive.', 'ไม่มีรายการหลักฐานที่เชื่อมกับประวัตินี้')}</p>}
+            </section>
+            <div className="stack">
+              <section className="panel stack" aria-label={t('Archived staff decisions', 'ผลตัดสินโดยบุคลากรในประวัติเดิม')}>
+                <h2>{t('Archived staff decisions', 'ผลตัดสินโดยบุคลากรในประวัติเดิม')}</h2>
+                {decisions.length ? decisions.map(item => <EvidenceItem key={item.item_id} item={item}/>)
+                  : <p className="muted">{t('No staff decisions are linked to this archive.', 'ไม่มีผลตัดสินโดยบุคลากรที่เชื่อมกับประวัตินี้')}</p>}
+              </section>
+              <section className="panel stack" aria-label={t('Archived Case Graphs', 'กราฟเคสในประวัติเดิม')}>
+                <h2>{t('Archived Case Graphs', 'กราฟเคสในประวัติเดิม')}</h2>
+                {archive.graphs.length ? <ul className={`clean-list ${styles.archiveGraphs}`}>
+                  {[...archive.graphs].reverse().map(source => <li key={source.graph_id}>
+                    <div><strong>{t(`Version ${source.version}`, `เวอร์ชัน ${source.version}`)}</strong><p className="muted">{source.graph_id} · <time dateTime={source.assessment_time}>{displayDate(source.assessment_time, language)}</time></p></div>
+                    <Link className="text-link" href={historyUrl(patientId, encounterId, source.graph_id)} aria-label={t(`Open Case Graph ${source.graph_id}`, `เปิดกราฟเคส ${source.graph_id}`)}>{t('Open Case Graph', 'เปิดกราฟเคส')}<ArrowRight size={16} aria-hidden/></Link>
+                  </li>)}
+                </ul> : <p className="muted">{t('No Case Graphs are linked to this archive.', 'ไม่มีกราฟเคสที่เชื่อมกับประวัตินี้')}</p>}
+              </section>
+            </div>
+          </div>
+        </>}
   </div>;
 }
