@@ -21,6 +21,7 @@ Start here when picking up work across chats or tools. The [dataset map](dataset
 
 ## Staff workflow reconciliation · 28 November 2026
 
+- [Backend implementation plan](../backend-implementation-plan.md) records the design, rollout sequence, and verification criteria for the first staff release.
 - The staff dashboard uses managed encounters, assigned work and the append-only action ledger. It records pharmacy decisions against the active order IDs and exact Snapshot. Earlier staff data appears in read-only History from the stored timeline and graphs. The existing Alembic migrations preserved the signed synthetic evidence, graphs, Snapshots and checkpoint decision tested from `5c2e8a1f7b90` through `e36ab8972c45`.
 - Clinical staff can record allergies and home-medication assessments from the visit. Saves can require the exact assessment that was open when editing. The T3 report still shows its frozen evidence, and the current workflow requires a fresh review when inputs change. A cached alert is displayed at the live graphs that used it.
 - Staff voice stays opt-in. The frontend observes session status and requests the room token on join. Local browser verification uses synthetic data and scripted model responses. A staging rehearsal with live voice and configured Providers remains open. [Dashboard](https://app.notion.com/p/41f8befbcb22817bad20e98b4a33cd24) · [API](../api/README.md#managed-encounters-and-work-items)
