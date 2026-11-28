@@ -163,6 +163,18 @@
           },
           "title": "Alerts",
           "type": "array"
+        },
+        "early_warning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EarlyWarningScore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "NEWS2 from the newest Vitals item with a NEWS2 value, from rule set synthetic-0.5 on."
         }
       },
       "required": [
@@ -528,6 +540,91 @@
         "rationale"
       ],
       "title": "DepartmentSuggestion",
+      "type": "object"
+    },
+    "EarlyWarningPart": {
+      "additionalProperties": false,
+      "properties": {
+        "parameter": {
+          "$ref": "#/$defs/News2Parameter"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The recorded value as scored, or absent if not recorded.",
+          "title": "Value"
+        },
+        "points": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Absent when the value was not recorded.",
+          "title": "Points"
+        }
+      },
+      "required": [
+        "parameter"
+      ],
+      "title": "EarlyWarningPart",
+      "type": "object"
+    },
+    "EarlyWarningScore": {
+      "additionalProperties": false,
+      "description": "NEWS2 (SpO2 scale 1) from one Vitals item. With parameters missing, `score` is a lower bound.",
+      "properties": {
+        "scale": {
+          "const": "NEWS2",
+          "default": "NEWS2",
+          "title": "Scale",
+          "type": "string"
+        },
+        "score": {
+          "maximum": 20,
+          "minimum": 0,
+          "title": "Score",
+          "type": "integer"
+        },
+        "complete": {
+          "description": "All seven parameters were recorded in the scored item.",
+          "title": "Complete",
+          "type": "boolean"
+        },
+        "vitals_item_id": {
+          "title": "Vitals Item Id",
+          "type": "string"
+        },
+        "parameters": {
+          "items": {
+            "$ref": "#/$defs/EarlyWarningPart"
+          },
+          "maxItems": 7,
+          "minItems": 7,
+          "title": "Parameters",
+          "type": "array"
+        }
+      },
+      "required": [
+        "score",
+        "complete",
+        "vitals_item_id",
+        "parameters"
+      ],
+      "title": "EarlyWarningScore",
       "type": "object"
     },
     "FestClassificationSupport": {
@@ -1464,6 +1561,19 @@
       "title": "MedicationIssues",
       "type": "object"
     },
+    "News2Parameter": {
+      "enum": [
+        "resp_rate",
+        "spo2",
+        "supplemental_oxygen",
+        "sbp",
+        "heart_rate",
+        "consciousness",
+        "temp_c"
+      ],
+      "title": "News2Parameter",
+      "type": "string"
+    },
     "ScreenedMedicationPair": {
       "additionalProperties": false,
       "properties": {
@@ -1599,7 +1709,7 @@
       "type": "object"
     },
     "TypeName": {
-      "description": "Every type that can flow along a Case Graph edge (Table 3.1).",
+      "description": "Every type that can flow along a Case Graph edge (Table 3.1), plus patient records that no node reads.\n\nEncounterDiagnosis is such a record: the doctor's own diagnosis, kept out of every graph input.",
       "enum": [
         "ClinicalText",
         "Vitals",
@@ -1611,6 +1721,7 @@
         "MedicationList",
         "HomeMedicationReview",
         "ConfirmedResult",
+        "EncounterDiagnosis",
         "Findings",
         "ImageTokens",
         "Alerts",

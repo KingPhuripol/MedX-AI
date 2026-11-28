@@ -1,20 +1,20 @@
 # How we work on MedX (for agents and people)
 
-Read this before changing anything. It describes how the team works **now** (last updated 25 Nov 2026, Sem1 week 7). If you change how we work, update this file in the same commit.
+Read this before changing anything. It describes how the team works **now** (last updated 28 Nov 2026, Sem1 week 7). If you change how we work, update this file in the same commit.
 
 ## What this repo is
 
 MedX is the KMUTT senior project: the **Case Graph** framework (a typed, per-patient graph of nodes with swappable Providers) and the **AI Clinical Front Door** demo (Voice Agent, care suggestion, Pharma Agent, Clinical Dashboard).
 
 Right now the repo holds:
-- the **shared contract** (`src/medx_contracts`, v1.7.0; v1.0.0 was frozen 12 Nov 2026 and every later version only adds to it);
+- the **shared contract** (`src/medx_contracts`, v1.12.0; v1.0.0 was frozen 12 Nov 2026 and every later version only adds to it);
 - the **backend** (`backend/`, FastAPI + Postgres + S3 storage): login, patients, data items, file upload and download, graphs, checkpoint decisions, live events (SSE), and the TMT medication catalogue and T3 screening against FEST and the DDInter export (reference data stays local under `data/pharma/`, never committed; get it with `uv run scripts/fetch_pharma_data.py`, which downloads the TMTRF20261116 bundle from the team Drive; see [docs/tmt-reconciliation.md](docs/tmt-reconciliation.md)). It also runs the Case Graph runtime in-process (`backend/src/medx_backend/runtime/`): a saved item writes a compile job in the same transaction, and the runner compiles and executes it with `medx_graph` through the Gateway (Postgres call log, leases, recovery scan). Regenerate makes experiment graphs that stay out of the live queue. Every role and scope rule is in `backend/src/medx_backend/permissions.py`; change rules there, not in the endpoints. Machine callers use service accounts made with `python -m medx_backend.admin`, never staff logins;
 - the **Case Graph runtime** (`graph/`, `medx_graph`): the Compiler, Executor and node handlers, with no I/O of its own; the backend supplies the Postgres store and the Gateway port;
 - the **Model Gateway** (`gateway/`): routes model calls to the Providers listed in a JSON file (`gateway/src/medx_gateway/providers.json`; today the team's proof-of-concept vLLM endpoints for Qwen3.5-9B and Gemma-4-12B, one external API and a specialist CXR Provider. The selected backbone Qwen3.8-27B (R19) and our LoRA will be new entries), pins Provider revisions, sends `local_only` data only to allowlisted Providers and logs every call. The Gateway tasks (S1-R70 to R72) are Nui's and Wan's;
 - the **Voice Agent worker** (`voice/`, `medx_voice`): a LiveKit Agents worker that runs the intake conversation and saves the result through the backend's internal voice endpoints;
 - `docker-compose.yml`, which runs the backend and its dependencies (and LiveKit plus the voice worker under the `voice` profile).
 
-The how and why of the runtime is in [docs/decisions/case-graph-runtime.md](docs/decisions/case-graph-runtime.md). The other parts arrive in the folders listed in [docs/decisions/stack.md](docs/decisions/stack.md) section 3: `frontend/` and `training/`.
+The staff dashboard lives in `frontend/`. The runtime design is in [docs/decisions/case-graph-runtime.md](docs/decisions/case-graph-runtime.md). The [stack decision](docs/decisions/stack.md) records the frontend and training plans.
 
 ## Where the truth lives
 
@@ -43,7 +43,7 @@ If the code and the proposal disagree, ask before picking one. Don't silently fo
 
 ## The contract
 
-- It was frozen at **v1.0.0** and is now **v1.7.0** after additions:
+- It was frozen at **v1.0.0** and is now **v1.12.0** after additions:
   - Adding an optional field, type or endpoint is a minor version (1.1.0).
   - Renaming or removing anything, or making a field required, is a major version (2.0.0) and needs the team to agree first.
 - Every change does all of these:

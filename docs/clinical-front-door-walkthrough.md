@@ -2,6 +2,18 @@
 
 This synthetic visit follows a patient who reports coughing for three days. It shows what staff enter, what the backend does with each save, and where a model is called. Screen actions describe a staff client using the API. The trace is from the merged backend at `a8bbae0` on 23 Nov 2026.
 
+## Current staff workflow
+
+Staff open a managed visit through `POST /patients/{patient_id}/encounters` and follow assigned work through `GET /work-items`. Each save names the encounter. The nurse can select a department manually from the intake, or confirm or edit a T1 department suggestion. Both paths leave a durable handoff for the doctor. At T2 the doctor can add tests, review care, complete the visit without medication, or submit an order. At T3 the pharmacist signs the current screening or returns an exact order batch to its original prescriber. Manual referral, completion, hold and sign-off use `POST /encounters/{encounter_id}/actions` with the work ID and revision.
+
+Nurses, doctors and pharmacists can record a fresh allergy assessment and a full home-medication review in an active visit. The editor compares the latest saved record on submit. A current screening remains tied to its frozen Snapshot. Fresh evidence refreshes affected pending T3 reviews. If a decision form is open when its assessment changes, staff must open the new report before submitting.
+
+History shows managed visits with their action ledger and earlier evidence grouped by its recorded encounter ID. Staff can open saved historical decisions and Case Graph Snapshots. An Alembic upgrade from `5c2e8a1f7b90` through both managed-encounter migrations preserved the synthetic clinical items, graphs, Snapshots and checkpoint decision used for the upgrade check.
+
+[Managed API](api/README.md#managed-encounters-and-work-items) · [Staff frontend](../frontend/README.md)
+
+## Historical API trace
+
 ## T1 · The nurse opens the visit and takes vitals
 
 The nurse signs in with `POST /auth/login` (`login()`), creates the patient and encounter with `POST /patients` (`create_patient()`), and opens `GET /patients/{id}/timeline` (`timeline()`). The client can subscribe to `GET /events?patient_id={id}` while the visit is open.
@@ -77,7 +89,7 @@ See [reconciliation and screening](tmt-reconciliation.md), the [catalogue and dr
 
 ## Trace model calls and events
 
-The staff request saves evidence. Inside the runtime, `ModelHandler.__call__()` calls `GatewayModelPort.run_node()`. The Model Gateway prepares a structured request, calls the configured Provider, and validates the reply against the output contract and input IDs. Vitals, labs, Red-flag and T3 reconciliation use the default registry's rules handlers. Red-flag also screens the saved chief complaint and intake conversation for symptom phrases (synthetic-0.4), so a patient who says "เจ็บหน้าอก" moves up the queue before any model finishes.
+The staff request saves evidence. Inside the runtime, `ModelHandler.__call__()` calls `GatewayModelPort.run_node()`. The Model Gateway prepares a structured request, calls the configured Provider, and validates the reply against the output contract and input IDs. Vitals, labs, Red-flag and T3 reconciliation use the default registry's rules handlers. Red-flag also screens the saved chief complaint and intake conversation for symptom phrases and scores NEWS2 from the newest Vitals item (synthetic-0.5), so a patient who says "เจ็บหน้าอก" moves up the queue before any model finishes.
 
 Fetch `GET /graphs/{graph_id}` to see the Provider and model version in `graph.nodes`, the run status and `gateway_call_ids` in `node_runs`, and the node results in `outputs`. Call IDs refer to entries in `gateway_calls`. A cached result or an executor-generated Abstention can appear without a fresh model call. The event stream carries IDs for changes to re-fetch. It has no dedicated model-call event.
 

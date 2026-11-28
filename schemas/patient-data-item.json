@@ -163,6 +163,18 @@
           },
           "title": "Alerts",
           "type": "array"
+        },
+        "early_warning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EarlyWarningScore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "NEWS2 from the newest Vitals item with a NEWS2 value, from rule set synthetic-0.5 on."
         }
       },
       "required": [
@@ -944,6 +956,18 @@
       "title": "ConfirmedResult",
       "type": "object"
     },
+    "Consciousness": {
+      "description": "ACVPU, as used by NEWS2. Anything other than alert scores 3.",
+      "enum": [
+        "alert",
+        "new_confusion",
+        "voice",
+        "pain",
+        "unresponsive"
+      ],
+      "title": "Consciousness",
+      "type": "string"
+    },
     "DDInterInteraction": {
       "additionalProperties": false,
       "properties": {
@@ -1139,6 +1163,230 @@
         "rationale"
       ],
       "title": "DepartmentSuggestion",
+      "type": "object"
+    },
+    "DiagnosisEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "description": "The diagnosis as the doctor wrote it.",
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "icd10": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Z][0-9]{2}(\\.[0-9A-Z]{1,4})?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "examples": [
+            "J06.9"
+          ],
+          "title": "Icd10"
+        },
+        "primary": {
+          "default": false,
+          "title": "Primary",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "DiagnosisEntry",
+      "type": "object"
+    },
+    "EarlyWarningPart": {
+      "additionalProperties": false,
+      "properties": {
+        "parameter": {
+          "$ref": "#/$defs/News2Parameter"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The recorded value as scored, or absent if not recorded.",
+          "title": "Value"
+        },
+        "points": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Absent when the value was not recorded.",
+          "title": "Points"
+        }
+      },
+      "required": [
+        "parameter"
+      ],
+      "title": "EarlyWarningPart",
+      "type": "object"
+    },
+    "EarlyWarningScore": {
+      "additionalProperties": false,
+      "description": "NEWS2 (SpO2 scale 1) from one Vitals item. With parameters missing, `score` is a lower bound.",
+      "properties": {
+        "scale": {
+          "const": "NEWS2",
+          "default": "NEWS2",
+          "title": "Scale",
+          "type": "string"
+        },
+        "score": {
+          "maximum": 20,
+          "minimum": 0,
+          "title": "Score",
+          "type": "integer"
+        },
+        "complete": {
+          "description": "All seven parameters were recorded in the scored item.",
+          "title": "Complete",
+          "type": "boolean"
+        },
+        "vitals_item_id": {
+          "title": "Vitals Item Id",
+          "type": "string"
+        },
+        "parameters": {
+          "items": {
+            "$ref": "#/$defs/EarlyWarningPart"
+          },
+          "maxItems": 7,
+          "minItems": 7,
+          "title": "Parameters",
+          "type": "array"
+        }
+      },
+      "required": [
+        "score",
+        "complete",
+        "vitals_item_id",
+        "parameters"
+      ],
+      "title": "EarlyWarningScore",
+      "type": "object"
+    },
+    "EncounterDiagnosis": {
+      "additionalProperties": false,
+      "description": "The doctor's diagnosis for one encounter. A newer item for the same encounter replaces it; older ones stay.\n\nA person records it. No Case Graph node reads it, and no model suggests it.",
+      "properties": {
+        "item_id": {
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "patient_id": {
+          "minLength": 1,
+          "title": "Patient Id",
+          "type": "string"
+        },
+        "encounter_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Encounter Id"
+        },
+        "data_type": {
+          "const": "EncounterDiagnosis",
+          "default": "EncounterDiagnosis",
+          "title": "Data Type",
+          "type": "string"
+        },
+        "event_time": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When it happened (e.g. blood drawn). Unknown for some sources.",
+          "title": "Event Time"
+        },
+        "available_at": {
+          "description": "When it became available to the system (e.g. lab reported). Used for time control.",
+          "format": "date-time",
+          "title": "Available At",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "data_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+        },
+        "diagnoses": {
+          "items": {
+            "$ref": "#/$defs/DiagnosisEntry"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Diagnoses",
+          "type": "array"
+        },
+        "recorded_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Staff ID of the doctor who recorded it. The backend sets it from the signed-in user.",
+          "title": "Recorded By"
+        }
+      },
+      "required": [
+        "data_type",
+        "item_id",
+        "patient_id",
+        "available_at",
+        "source",
+        "diagnoses"
+      ],
+      "title": "EncounterDiagnosis",
       "type": "object"
     },
     "FestClassificationSupport": {
@@ -2793,6 +3041,19 @@
       "title": "MedicationListKind",
       "type": "string"
     },
+    "News2Parameter": {
+      "enum": [
+        "resp_rate",
+        "spo2",
+        "supplemental_oxygen",
+        "sbp",
+        "heart_rate",
+        "consciousness",
+        "temp_c"
+      ],
+      "title": "News2Parameter",
+      "type": "string"
+    },
     "OutputReview": {
       "additionalProperties": false,
       "description": "Staff decision on ONE output shown at a checkpoint (e.g. the summary, or the department suggestion).",
@@ -3109,7 +3370,7 @@
       "type": "string"
     },
     "TypeName": {
-      "description": "Every type that can flow along a Case Graph edge (Table 3.1).",
+      "description": "Every type that can flow along a Case Graph edge (Table 3.1), plus patient records that no node reads.\n\nEncounterDiagnosis is such a record: the doctor's own diagnosis, kept out of every graph input.",
       "enum": [
         "ClinicalText",
         "Vitals",
@@ -3121,6 +3382,7 @@
         "MedicationList",
         "HomeMedicationReview",
         "ConfirmedResult",
+        "EncounterDiagnosis",
         "Findings",
         "ImageTokens",
         "Alerts",
@@ -3373,6 +3635,31 @@
           ],
           "default": null,
           "title": "Height Cm"
+        },
+        "supplemental_oxygen": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether the patient was on supplemental oxygen when SpO2 was measured. Unknown if absent.",
+          "title": "Supplemental Oxygen"
+        },
+        "consciousness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Consciousness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Level of consciousness (ACVPU)."
         }
       },
       "required": [
@@ -3393,6 +3680,7 @@
       "CXRImage": "#/$defs/CXRImage",
       "ClinicalText": "#/$defs/ClinicalText",
       "ConfirmedResult": "#/$defs/ConfirmedResult",
+      "EncounterDiagnosis": "#/$defs/EncounterDiagnosis",
       "HomeMedicationReview": "#/$defs/HomeMedicationReview",
       "LabSeries": "#/$defs/LabSeries",
       "MRIVolume": "#/$defs/MRIVolume",
@@ -3431,6 +3719,9 @@
     },
     {
       "$ref": "#/$defs/ConfirmedResult"
+    },
+    {
+      "$ref": "#/$defs/EncounterDiagnosis"
     }
   ]
 }

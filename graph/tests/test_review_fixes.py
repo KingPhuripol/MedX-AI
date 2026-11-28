@@ -133,8 +133,8 @@ def test_red_flag_alerts_do_not_wait_for_a_stalled_text_reader(store):
 
     assert asyncio.run(go()) is GraphStatus.WAITING_CONFIRMATION
     (alerts,) = store.outputs_of("g1", "red_flag")
-    assert [(a.rule_id, a.severity) for a in alerts.alerts if a.severity is not AlertSeverity.INFO] == [
-        ("vitals.spo2_lt_90", AlertSeverity.CRITICAL)]
+    assert [(a.rule_id, a.severity) for a in alerts.alerts if a.severity is not AlertSeverity.INFO
+            and not a.rule_id.startswith("news2.")] == [("vitals.spo2_lt_90", AlertSeverity.CRITICAL)]
 
 
 def test_intake_only_with_a_reader_timeout_still_opens_the_checkpoint(store):
@@ -157,7 +157,8 @@ def test_weight_only_vitals_give_a_coverage_alert_and_no_all_in_range_claim(stor
     ctx = RunContext(graph_id="g1", node_id="red_flag", kind=NodeKind.RED_FLAG, produced_at=ex.T1_TIME,
                      id_prefix="o-g1-red_flag")
     (alerts,) = asyncio.run(red_flag.run_red_flag(ctx_node, ctx, [weight])).outputs
-    assert [a.rule_id for a in alerts.alerts] == ["coverage.no_measured_vitals", "coverage.no_intake_text"]
+    assert [a.rule_id for a in alerts.alerts] == [
+        "coverage.no_measured_vitals", "coverage.news2_not_scored", "coverage.no_intake_text"]
     assert "no measured vital was evaluated" in alerts.alerts[0].message
 
     reader = demo_profile().provider(NodeKind.READER_VITALS_LABS)

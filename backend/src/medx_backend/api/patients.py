@@ -13,8 +13,11 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, File, Path, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from medx_contracts import (
+    AllergyHistory,
+    EncounterDiagnosis,
     FileRef,
     HomeMedicationReview,
+    LabSeries,
     MedicationList,
     MedicationListKind,
     NewDataItem,
@@ -203,6 +206,8 @@ async def add_item(
     request: Request,
     actor: Principal = Depends(current_principal),
     session: AsyncSession = Depends(get_session),
+    expected_latest_item_id: str | None = Query(default=None, max_length=128),
+    use_server_lab_report_time: bool = Query(default=False),
 ):
     """Staff post staff_entry items (admins also import dataset items). Which caller may post which source
     is in medx_backend.permissions. The Voice Agent's ClinicalText is not posted here: it is saved with
@@ -221,7 +226,14 @@ async def add_item(
         # One path only, so a saved intake can't be left on a failed session (api/voice.py).
         raise ApiError(422, "voice_agent items are saved with POST /internal/voice/sessions/{id}/finalize",
                        "use_voice_finalize")
+    if use_server_lab_report_time and (not isinstance(body, LabSeries) or body.source.kind != SourceKind.STAFF_ENTRY):
+        raise ApiError(422, "Server report time is available for staff-entered lab results.", "invalid_report_time")
+    if isinstance(body, EncounterDiagnosis):
+        # The server owns the author, so a retry that echoes it back hashes the same as the first post.
+        body = body.model_copy(update={"recorded_by": actor.user_id})
     request_hash = stable_hash(body)
+    if use_server_lab_report_time:
+        request_hash = stable_hash({"item": body, "use_server_lab_report_time": True})
 
     # Serialize replacement checks and re-posts with other writes to this patient.
     await store.lock_patient(session, patient_id)
@@ -233,10 +245,28 @@ async def add_item(
     target = await session.get(models.Encounter, body.encounter_id) if body.encounter_id else None
     if target is not None and target.patient_id != patient_id:
         raise ApiError(422, "This encounter belongs to a different patient.", "wrong_encounter")
+    if isinstance(body, EncounterDiagnosis) and target is None:
+        # A diagnosis belongs to one managed encounter that exists. (Retired encounters are accepted,
+        # like every other staff write there.)
+        raise not_found("encounter", str(body.encounter_id))
     if body.source.kind == SourceKind.STAFF_ENTRY and target is None:
         e = models.Encounter
         if await session.scalar(select(e.encounter_id).where(e.patient_id == patient_id).limit(1)):
             raise ApiError(409, "Name a managed encounter for this patient.", "encounter_required")
+
+    if expected_latest_item_id is not None:
+        if target is None or not isinstance(body, (AllergyHistory, HomeMedicationReview)):
+            raise ApiError(422, "The evidence check requires a managed medication assessment.", "invalid_evidence_check")
+        record = models.DataItem
+        latest_id = await session.scalar(
+            select(record.item_id).where(
+                record.patient_id == patient_id, record.encounter_id == target.encounter_id,
+                record.data_type == body.data_type,
+            ).order_by(record.available_at.desc(), record.item_id.desc()).limit(1)
+        )
+        if latest_id != (expected_latest_item_id or None):
+            raise ApiError(409, "A newer medication assessment was saved. Load it before submitting.",
+                           "stale_medication_evidence")
 
     # The patient's write lock before the time stamp, so seq order, available_at order and commit order agree.
     now = store.now()
@@ -253,6 +283,9 @@ async def add_item(
     item = body
     if body.source.kind in LIVE_SOURCES:
         update: dict[str, Any] = {"available_at": now.isoformat()}
+        if use_server_lab_report_time and isinstance(body, LabSeries):
+            update["results"] = [result.model_dump(mode="json") | {"reported_at": now.isoformat()}
+                                 for result in body.results]
         if body.source.kind is SourceKind.STAFF_ENTRY and body.encounter_id is None:
             update["encounter_id"] = patient.encounter_id
         if (
@@ -261,6 +294,8 @@ async def add_item(
             and body.list_kind is MedicationListKind.NEW_ORDER
         ):
             update["ordered_by"] = actor.user_id  # check_item allows new orders only from a doctor
+        if isinstance(body, EncounterDiagnosis):
+            update["recorded_by"] = actor.user_id  # check_item allows diagnoses only from a doctor
         # Re-validate after the server sets its fields, so every contract rule still holds.
         item = store.ITEM.validate_python(store.ITEM.dump_python(body, mode="json") | update)
     if isinstance(item, MedicationList) and item.supersedes_item_id is not None:

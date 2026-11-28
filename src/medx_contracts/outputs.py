@@ -108,12 +108,54 @@ class Alert(Contract):
     evidence: list[str] = Field(default_factory=list)
 
 
+class News2Parameter(StrEnum):
+    RESP_RATE = "resp_rate"
+    SPO2 = "spo2"
+    SUPPLEMENTAL_OXYGEN = "supplemental_oxygen"
+    SBP = "sbp"
+    HEART_RATE = "heart_rate"
+    CONSCIOUSNESS = "consciousness"
+    TEMP_C = "temp_c"
+
+
+class EarlyWarningPart(Contract):
+    parameter: News2Parameter
+    value: str | None = Field(default=None, description="The recorded value as scored, or absent if not recorded.")
+    points: int | None = Field(default=None, ge=0, le=3, description="Absent when the value was not recorded.")
+
+
+class EarlyWarningScore(Contract):
+    """NEWS2 (SpO2 scale 1) from one Vitals item. With parameters missing, `score` is a lower bound."""
+
+    scale: Literal["NEWS2"] = "NEWS2"
+    score: int = Field(ge=0, le=20)
+    complete: bool = Field(description="All seven parameters were recorded in the scored item.")
+    vitals_item_id: str
+    parameters: list[EarlyWarningPart] = Field(min_length=7, max_length=7)
+
+    @model_validator(mode="after")
+    def _check(self) -> EarlyWarningScore:
+        if [part.parameter for part in self.parameters] != list(News2Parameter):
+            raise ValueError("parameters must list each NEWS2 parameter once, in order")
+        if any((part.points is None) != (part.value is None) for part in self.parameters):
+            raise ValueError("a parameter has points exactly when it has a value")
+        if self.score != sum(part.points or 0 for part in self.parameters):
+            raise ValueError("score must be the sum of the parameter points")
+        if self.complete != all(part.points is not None for part in self.parameters):
+            raise ValueError("complete must say whether every parameter was scored")
+        return self
+
+
 class Alerts(OutputBase):
     """Red-flag Node output. An empty list means 'no rule fired', which is still recorded."""
 
     output_type: Literal[TypeName.ALERTS] = TypeName.ALERTS
     rule_set_version: str
     alerts: list[Alert] = Field(default_factory=list)
+    early_warning: EarlyWarningScore | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="NEWS2 from the newest Vitals item with a NEWS2 value, from rule set synthetic-0.5 on.",
+    )
 
 
 # ---------------------------------------------------------------- Pharma Agent

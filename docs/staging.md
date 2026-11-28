@@ -67,6 +67,8 @@ The backend runs `alembic upgrade head` before it starts, so pulling and running
 
 Put a reverse proxy with TLS (Caddy, nginx) in front of port 8000 and of LiveKit's 7880 (WebSocket upgrade on). The backend sends `Strict-Transport-Security` outside dev, so serve it over HTTPS only.
 
+For the staff site, point its public HTTPS hostname at the Next.js process. Bind the Next.js port to a private interface, and set `MEDX_BACKEND_URL` on that process to the backend's internal URL. The proxy must preserve the original `Host` and overwrite `X-Forwarded-Proto` with the client-facing scheme. Disable response buffering for the staff events stream. These settings let the site validate the browser's Origin and issue a Secure, HttpOnly login cookie.
+
 ## LiveKit and voice
 
 There are two LiveKit URLs, and they are different:

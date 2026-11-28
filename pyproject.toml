@@ -1,11 +1,11 @@
 [project]
 name = "medx-contracts"
-version = "1.7.0"
+version = "1.12.0"
 description = "Shared data types, node types and API contract for the MedX Case Graph senior project (Sem1 R52/R53)."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "pydantic>=2.9",
+    "pydantic>=2.12"  # Field(exclude_if=...) keeps old output hashes,
 ]
 
 [project.optional-dependencies]

@@ -46,6 +46,15 @@ class WorkStatus(StrEnum):
     SUPERSEDED = "superseded"
 
 
+class ReferralDepartment(StrEnum):
+    CARDIOLOGY = "cardiology"
+    INTERNAL_MEDICINE = "internal_medicine"
+    EMERGENCY = "emergency"
+    NEUROLOGY = "neurology"
+    SURGERY = "surgery"
+    ENT = "ent"
+
+
 class WorkItemView(Contract):
     model_config = ConfigDict(from_attributes=True)
 
@@ -85,6 +94,11 @@ class EncounterActionView(Contract):
     reason: str | None = None
     reviewed_order_ids: list[str] = Field(default_factory=list)
     snapshot_hash: str | None = None
+    department: str | None = None
+    handoff_source: Literal["manual", "checkpoint"] | None = None
+    handoff_basis_graph_id: str | None = Field(
+        default=None, description="T1 attempt at a manual handoff, including a graph ID reserved for compilation."
+    )
 
 
 class WorkflowReviewView(Contract):
@@ -110,9 +124,13 @@ class EncounterWorkflow(Contract):
     work_items: list[WorkItemView]
     actions: list[EncounterActionView]
     alerts: list[Alerts] = Field(default_factory=list)
+    alert_graph_ids: dict[str, list[str]] = Field(
+        default_factory=dict, description="For each alert output ID, live graphs that used the output, including cache hits."
+    )
     active_order_ids: list[str] = Field(default_factory=list)
     reviews: list[WorkflowReviewView] = Field(default_factory=list)
     available_commands: list[WorkflowCommandOption] = Field(default_factory=list)
+    current_handoff_action_id: str | None = None
 
 
 class _WorkCommand(Contract):
@@ -124,6 +142,12 @@ class _WorkCommand(Contract):
 class CompleteNoMedication(_WorkCommand):
     kind: Literal["complete_no_medication"]
     note: str | None = Field(default=None, max_length=4000)
+
+
+class ReferToDepartment(_WorkCommand):
+    kind: Literal["refer_to_department"]
+    department: ReferralDepartment
+    rationale: str | None = Field(default=None, max_length=4000)
 
 
 class HoldPrescription(_WorkCommand):
@@ -142,7 +166,7 @@ class RetryStage(_WorkCommand):
 
 
 WorkflowCommand = Annotated[
-    CompleteNoMedication | HoldPrescription | RecordPharmacyReview | RetryStage,
+    CompleteNoMedication | ReferToDepartment | HoldPrescription | RecordPharmacyReview | RetryStage,
     Field(discriminator="kind"),
 ]
 

@@ -1,5 +1,30 @@
 # Changelog
 
+## Contract 1.12.0
+
+- `Vitals` takes optional `supplemental_oxygen` and `consciousness` (ACVPU), the two NEWS2 inputs it lacked.
+- `Alerts` takes an optional `early_warning` (NEWS2, SpO2 scale 1) with a per-parameter breakdown. With parameters missing, the score is a lower bound and `complete` is false.
+- New data item `EncounterDiagnosis`: the doctor's diagnosis for an encounter (free text, optional ICD-10, exactly one primary). It is a `staff_entry` record, and `recorded_by` names the doctor. A newer one replaces it and older ones stay. No Case Graph node reads it.
+- The new optional fields are left out of the JSON when absent, so items and outputs saved before 1.12.0 keep their hashes. This needs Pydantic 2.12 or later (`Field(exclude_if=...)`), now the declared minimum.
+
+## Contract 1.11.0
+
+- `GET /work-items` takes optional `status` (repeatable), `updated_since` and `limit` filters, so the dashboard can list finished work without a patient ID. Without `status` it still returns open and blocked work.
+
+## Contract 1.10.0
+
+- `GET /staff` lists staff accounts (`User`: ID, display name, role), including inactive ones, so the dashboard can show who acted on a record instead of a user ID.
+
+## Contract 1.9.0
+
+- Nurses can refer an encounter to a department through a staff action during intake. The action records the chosen department and current T1 basis. Workflow reads expose the accepted handoff for the current basis.
+
+## Contract 1.8.0
+
+- Graph summaries expose the encounter ID and experiment status for read-only historical browsing. Workflow reads identify every live graph that used each alert output, including cache hits.
+- Staff can condition a medication assessment on the latest record for that visit. Lab entry can use the server receipt time for results without a documented report time.
+- Voice reads can return readiness and status without minting a room token.
+
 ## Contract 1.7.0
 
 - Add managed encounter creation and history, encounter workflow and worklist reads, and typed

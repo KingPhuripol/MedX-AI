@@ -22,6 +22,7 @@ from .test_runtime import (
     lab,
     make_runtime,
     post,
+    runs,
     vitals,
     waiting,
 )
@@ -80,6 +81,112 @@ def handoff(client, runtime, nurse, patient_id, encounter_id):
     assert (stale.status_code, stale.json()["code"]) == (409, "stale_checkpoint")
     response = decision(client, nurse, selected)
     assert response.status_code == 201, response.text
+
+
+def test_manual_handoff_routes_an_intake_without_any_graph(client, db_rows):
+    nurse, doctor = (login(client, name) for name in ("nurse-demo", "doctor-demo"))
+    pid, eid = new_visit(client, nurse)
+    intake_task = work(client, nurse, eid, "intake")
+    command = {"department": "cardiology", "rationale": "Documented nursing selection."}
+    assert any(option["kind"] == "refer_to_department"
+               for option in visit_workflow(client, nurse, eid)["available_commands"])
+    assert act(client, doctor, eid, intake_task, "refer_to_department", **command).status_code == 403
+    assert act(client, nurse, eid, intake_task, "refer_to_department", department="unlisted").status_code == 422
+    saved = act(client, nurse, eid, intake_task, "refer_to_department", **command)
+    assert saved.status_code == 201, saved.text
+    handoff = saved.json()
+    assert handoff["kind"] == "nurse_handoff" and handoff["handoff_source"] == "manual"
+    assert handoff["department"] == "cardiology" and handoff["reason"] == command["rationale"]
+    assert handoff["graph_id"] is None and handoff["confirmation_item_id"] is None
+    assert act(client, nurse, eid, intake_task, "refer_to_department", **command).json() == handoff
+    assert visit_workflow(client, doctor, eid)["current_handoff_action_id"] == handoff["action_id"]
+    assert work(client, doctor, eid, "doctor_consult")["status"] == "open"
+    assert prescribe(client, doctor, pid, eid, "manual-referral-order").status_code == 201
+    assert db_rows("SELECT graph_id FROM graphs WHERE patient_id = $1", pid) == []
+
+
+def test_manual_handoff_pins_the_pending_t1_and_reopens_after_new_evidence(client):
+    nurse, doctor = (login(client, name) for name in ("nurse-demo", "doctor-demo"))
+    pid, eid = new_visit(client, nurse)
+    graph_id = post(client, nurse, vitals(pid, "first-manual-vitals", spo2=97) | {"encounter_id": eid})
+    waiting_task = work(client, nurse, eid, "t1_review")
+    saved = act(client, nurse, eid, waiting_task, "refer_to_department", department="internal_medicine")
+    assert saved.status_code == 201, saved.text
+    handoff = saved.json()
+    assert handoff["handoff_basis_graph_id"] == graph_id and handoff["graph_id"] is None
+    assert work(client, doctor, eid, "doctor_consult")["status"] == "open"
+    runtime = make_runtime(client, runner=default_registry(FakeModel()))
+    client.portal.call(runtime.drain)
+    assert waiting(client, nurse, pid) == []
+    after = visit_workflow(client, doctor, eid)
+    assert after["current_handoff_action_id"] == handoff["action_id"]
+    assert after["reviews"][0]["graph_id"] == graph_id
+    new_graph = post(client, nurse, vitals(pid, "updated-manual-vitals", spo2=98) | {"encounter_id": eid})
+    assert new_graph != graph_id
+    assert visit_workflow(client, doctor, eid)["current_handoff_action_id"] is None
+    assert work(client, doctor, eid, "doctor_consult")["blocked_reason"] == "nurse_review_pending"
+    stale = act(client, nurse, eid, waiting_task, "refer_to_department", command_id="again", department="neurology")
+    assert (stale.status_code, stale.json()["code"]) == (409, "stale_work_item")
+    new_task = work(client, nurse, eid, "t1_review")
+    resent = act(client, nurse, eid, new_task, "refer_to_department", command_id="updated", department="neurology")
+    assert resent.status_code == 201, resent.text
+    assert visit_workflow(client, doctor, eid)["current_handoff_action_id"] == resent.json()["action_id"]
+
+
+def test_medication_assessment_precondition_is_scoped_and_idempotent(client, db_rows):
+    nurse, doctor, pharmacist = (login(client, role) for role in ("nurse-demo", "doctor-demo", "pharmacist-demo"))
+    pid, encounter_id = new_visit(client, nurse)
+    path = f"/patients/{pid}/items"
+    first = base(pid, "allergy-basis", "AllergyHistory", encounter_id=encounter_id,
+                 status="confirmed_none", allergens=[])
+    latest = first | {"item_id": "allergy-correction", "status": "present", "allergens": ["Synthetic allergen"]}
+    stale = first | {"item_id": "allergy-stale"}
+    assert client.post(path, headers=nurse, params={"expected_latest_item_id": ""}, json=first).status_code == 201
+    guard = {"expected_latest_item_id": first["item_id"]}
+    correction = client.post(path, headers=pharmacist, params=guard, json=latest)
+    assert correction.status_code == 201, correction.text
+    conflict = client.post(path, headers=doctor, params=guard, json=stale)
+    assert (conflict.status_code, conflict.json()["code"]) == (409, "stale_medication_evidence")
+    assert client.post(path, headers=pharmacist, params=guard, json=latest).json() == correction.json()
+    assert db_rows(
+        "SELECT item_id, author_id FROM data_items WHERE encounter_id = $1 ORDER BY item_id", encounter_id,
+    ) == [
+        {"item_id": "allergy-basis", "author_id": "nurse-demo"},
+        {"item_id": "allergy-correction", "author_id": "pharmacist-demo"},
+    ]
+
+
+def test_staff_lab_can_use_transaction_report_time(client):
+    nurse, doctor = (login(client, role) for role in ("nurse-demo", "doctor-demo"))
+    pid, encounter_id = new_visit(client, nurse)
+    body = lab(pid, "server-lab-time") | {"encounter_id": encounter_id}
+    path = f"/patients/{pid}/items"
+    response = client.post(path, headers=doctor, json=body, params={"use_server_lab_report_time": True})
+    assert response.status_code == 201, response.text
+    timeline = client.get(f"/patients/{pid}/timeline", headers=doctor).json()
+    [item] = [item for item in timeline if item["item_id"] == body["item_id"]]
+    assert item["results"][0]["reported_at"] == item["available_at"]
+    assert client.post(path, headers=doctor, json=body, params={"use_server_lab_report_time": True}).json() == response.json()
+
+
+def test_cached_critical_alert_identifies_its_current_graph(client):
+    nurse = login(client, "nurse-demo")
+    pid, encounter_id = new_visit(client, nurse)
+    runtime = make_runtime(client, runner=default_registry(FakeModel()))
+    first_id = post(client, nurse, vitals(pid, "red-flag-vitals", spo2=84) | {"encounter_id": encounter_id})
+    client.portal.call(runtime.drain)
+    note = base(pid, "followup-note", "ClinicalText", encounter_id=encounter_id, kind="clinical_note",
+                language="en", text="Fictional non-intake note added while the nurse review waits.")
+    next_id = post(client, nurse, note)
+    client.portal.call(runtime.drain)
+    next_graph = client.get(f"/graphs/{next_id}", headers=nurse).json()
+    assert runs(next_graph)["red_flag"]["status"] == "cached"
+    report = next(output for output in next_graph["outputs"] if output["output_type"] == "Alerts")
+    assert report["graph_id"] == first_id
+    assert any(alert["severity"] == "critical" for alert in report["alerts"])
+    workflow_after = visit_workflow(client, nurse, encounter_id)
+    assert set(workflow_after["alert_graph_ids"][report["output_id"]]) == {first_id, next_id}
+    assert [output["output_id"] for output in workflow_after["alerts"]].count(report["output_id"]) == 1
 
 
 def test_managed_handoff_completes_without_medication_and_preserves_an_older_visit(client, db_rows):
@@ -207,7 +314,8 @@ def test_failed_replacement_keeps_prior_review_readable_and_retry_recovers(clien
     assert visit_workflow(client, doctor, encounter_id)["available_commands"] == []
 
     failed_work = work(client, nurse, encounter_id, "t1_review")
-    [retry_option] = failed["available_commands"]
+    [retry_option] = [option for option in failed["available_commands"] if option["kind"] == "retry_stage"]
+    assert any(option["kind"] == "refer_to_department" for option in failed["available_commands"])
     assert (retry_option["kind"], retry_option["work_item_id"]) == ("retry_stage", failed_work["work_item_id"])
     retry = act(client, nurse, encounter_id, failed_work, "retry_stage")
     assert retry.status_code == 201, retry.text
@@ -422,6 +530,11 @@ def test_late_allergy_refreshes_both_actionable_visits_then_only_current(client,
     assert db_rows(
         "SELECT managed_encounter_id FROM compile_jobs WHERE trigger_item_id='after-pharmacy-review'",
     ) == [{"managed_encounter_id": newer}]
+    earlier_home_review = base(patient_id, "historical-home-review", "HomeMedicationReview",
+                               encounter_id=older, entries=[])
+    assert post(client, pharmacist, earlier_home_review) is None
+    assert not any(item["status"] in ("open", "blocked") and item["kind"] == "pharmacy_review"
+                   for item in visit_workflow(client, pharmacist, older)["work_items"])
 
 
 def test_unrelated_decision_integrity_error_rolls_back_without_edit_conflict(client, monkeypatch):
@@ -605,3 +718,129 @@ def test_repair_rebuilds_work_without_waiting_on_another_patient(client, raw_db)
     assert item["kind"] == "intake" and item["status"] == "open"
     client.portal.call(make_runtime(client).drain)
     assert visit_workflow(client, nurse, first[1]) == restored
+
+
+def test_finished_work_is_listed_by_status_time_and_limit(client):
+    nurse, doctor, pharmacist = (login(client, u) for u in ("nurse-demo", "doctor-demo", "pharmacist-demo"))
+    p, e = new_visit(client, nurse)
+    runtime = make_runtime(client)
+    handoff(client, runtime, nurse, p, e)
+    consult = work(client, doctor, e, "doctor_consult")
+    assert act(client, doctor, e, consult, "complete_no_medication").status_code == 201
+
+    def listed(headers, **params):
+        response = client.get("/work-items", headers=headers, params=params)
+        assert response.status_code == 200, response.text
+        return [(item["work_item_id"], item["status"]) for item in response.json() if item["encounter_id"] == e]
+
+    assert listed(doctor, encounter_id=e) == []  # open and blocked by default
+    assert listed(doctor, status="completed") == [(consult["work_item_id"], "completed")]
+    assert listed(doctor, status=["completed", "superseded"], updated_since=consult["created_at"]) == [
+        (consult["work_item_id"], "completed"),
+    ]
+    assert listed(doctor, status="completed", updated_since="2999-01-01T00:00:00Z") == []
+    assert all(status == "completed" for _, status in listed(nurse, status="completed"))
+    assert listed(pharmacist, status="completed") == []  # another role's finished work stays out
+    newest = client.get("/work-items", headers=doctor, params={"status": "completed", "limit": 1}).json()
+    assert [item["work_item_id"] for item in newest] == [consult["work_item_id"]]
+    assert client.get("/work-items", headers=doctor, params={"status": "done"}).status_code == 422
+    assert client.get("/work-items", headers=doctor, params={"limit": 0}).status_code == 422
+
+
+# ---------------------------------------------------------------- Encounter diagnosis
+
+
+def diagnosis(patient_id, encounter_id, item_id="dx-1", text="Acute bronchitis", **fields):
+    return base(patient_id, item_id, "EncounterDiagnosis", encounter_id=encounter_id,
+                diagnoses=[{"text": text, "primary": True}], **fields)
+
+
+def test_only_a_doctor_records_a_diagnosis(client):
+    nurse, doctor, pharmacist, admin = (
+        login(client, user) for user in ("nurse-demo", "doctor-demo", "pharmacist-demo", "admin-demo")
+    )
+    patient_id, encounter_id = new_visit(client, nurse)
+    url = f"/patients/{patient_id}/items"
+    for headers in (nurse, pharmacist, admin):
+        denied = client.post(url, json=diagnosis(patient_id, encounter_id), headers=headers)
+        assert denied.status_code == 403 and denied.json()["code"] == "forbidden"
+        assert "only a doctor can record a diagnosis" in denied.json()["detail"]
+    saved = client.post(url, json=diagnosis(patient_id, encounter_id), headers=doctor)
+    assert saved.status_code == 201 and saved.json() == {"item_id": "dx-1", "graph_id": None}
+
+
+def test_an_import_cannot_create_a_diagnosis(client):
+    nurse, admin = login(client, "nurse-demo"), login(client, "admin-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    for kind in ("synthetic", "hospital"):
+        item = diagnosis(patient_id, encounter_id, source={"kind": kind})
+        del item["data_policy"]
+        assert client.post(f"/patients/{patient_id}/items", json=item, headers=admin).status_code == 422
+
+
+def test_a_diagnosis_needs_an_encounter_of_this_patient(client):
+    nurse, doctor = login(client, "nurse-demo"), login(client, "doctor-demo")
+    patient_id, _ = new_visit(client, nurse)
+    _, other_encounter = new_visit(client, nurse)
+    url = f"/patients/{patient_id}/items"
+    unknown = client.post(url, json=diagnosis(patient_id, "no-such-visit"), headers=doctor)
+    assert unknown.status_code == 404 and unknown.json()["code"] == "not_found"
+    foreign = client.post(url, json=diagnosis(patient_id, other_encounter), headers=doctor)
+    assert foreign.status_code == 422 and foreign.json()["code"] == "wrong_encounter"
+    assert client.post(url, json=diagnosis(patient_id, None), headers=doctor).status_code == 422
+
+
+def test_diagnoses_are_on_the_timeline_start_no_compile_and_retry_safely(client, db_rows):
+    nurse, doctor = login(client, "nurse-demo"), login(client, "doctor-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    url = f"/patients/{patient_id}/items"
+    assert client.post(url, json=intake(patient_id, "dx-intake") | {"encounter_id": encounter_id},
+                       headers=nurse).status_code == 201
+    work_before = visit_workflow(client, nurse, encounter_id)["work_items"]
+    jobs_before = db_rows("SELECT id FROM compile_jobs WHERE patient_id=$1", patient_id)
+
+    first = diagnosis(patient_id, encounter_id, "dx-1")
+    assert client.post(url, json=first, headers=doctor).json()["graph_id"] is None
+    again = client.post(url, json=first, headers=doctor)  # same item_id and body: a retry
+    assert again.status_code == 201 and again.json() == {"item_id": "dx-1", "graph_id": None}
+    changed = client.post(url, json=diagnosis(patient_id, encounter_id, "dx-1", text="Pneumonia"), headers=doctor)
+    assert changed.status_code == 409 and changed.json()["code"] == "id_conflict"
+    second = diagnosis(patient_id, encounter_id, "dx-2", text="Pneumonia")
+    assert client.post(url, json=second, headers=doctor).status_code == 201
+
+    assert db_rows("SELECT id FROM compile_jobs WHERE patient_id=$1", patient_id) == jobs_before
+    assert not db_rows("SELECT id FROM compile_jobs WHERE trigger_item_id IN ('dx-1', 'dx-2')")
+    assert visit_workflow(client, nurse, encounter_id)["work_items"] == work_before
+
+    timeline = client.get(f"/patients/{patient_id}/timeline", headers=nurse).json()
+    saved = [item for item in timeline if item["data_type"] == "EncounterDiagnosis"]
+    assert [item["item_id"] for item in saved] == ["dx-1", "dx-2"]  # the last one is the current diagnosis
+    assert saved[1]["diagnoses"][0]["text"] == "Pneumonia"
+
+
+def test_a_diagnosis_can_be_recorded_on_a_retired_encounter(client, raw_db):
+    nurse, doctor = login(client, "nurse-demo"), login(client, "doctor-demo")
+    patient_id, old = new_visit(client, nurse)
+    raw_db("UPDATE encounters SET retired_at=now() WHERE encounter_id=$1", old)
+    saved = client.post(f"/patients/{patient_id}/items", json=diagnosis(patient_id, old), headers=doctor)
+    assert saved.status_code == 201, saved.text
+
+
+def test_the_server_records_who_wrote_the_diagnosis(client):
+    nurse, doctor = login(client, "nurse-demo"), login(client, "doctor-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    item = diagnosis(patient_id, encounter_id) | {"recorded_by": "someone-else"}
+    assert client.post(f"/patients/{patient_id}/items", json=item, headers=doctor).status_code == 201
+    [saved] = [i for i in client.get(f"/patients/{patient_id}/timeline", headers=nurse).json()
+               if i["data_type"] == "EncounterDiagnosis"]
+    assert saved["recorded_by"] == "doctor-demo"
+
+
+def test_a_diagnosis_retry_that_echoes_the_author_is_still_a_retry(client):
+    nurse, doctor = login(client, "nurse-demo"), login(client, "doctor-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    url = f"/patients/{patient_id}/items"
+    item = diagnosis(patient_id, encounter_id, "dx-echo")
+    assert client.post(url, json=item, headers=doctor).status_code == 201
+    again = client.post(url, json=item | {"recorded_by": "doctor-demo"}, headers=doctor)
+    assert again.status_code == 201, again.text

@@ -75,7 +75,7 @@ so changing either means a new CacheKey.
 
 | Data | Where | Version | Content |
 |---|---|---|---|
-| Red-flag rules | `nodes/red_flag.py`, `nodes/red_flag_symptoms.py` | `synthetic-0.4` | 12 vital-sign thresholds, a shock index (HR / SBP >= 1.0 in one Vitals item) and 8 symptom rules in Thai and English |
+| Red-flag rules | `nodes/red_flag.py`, `nodes/red_flag_symptoms.py` | `synthetic-0.5` | 12 vital-sign thresholds, a shock index (HR / SBP >= 1.0 in one Vitals item), a NEWS2 score and 8 symptom rules in Thai and English |
 | Vitals ranges and lab fallback ranges | `nodes/vitals.py` (`VITAL_RANGES`, `LAB_RANGES`) | Provider `logic-3+labs-synthetic-0.1` | 6 vitals; 10 common adult labs by name and unit, used only when a result has no flag and no range of its own |
 | Drug dictionary | `nodes/pharma_rules.py` | `pharma_rules synthetic-0.1`, Provider `logic-7+synthetic-0.1` | 25 synthetic drug records with names, ingredients, allergy groups, and per-dose ranges |
 | Local TMT catalogue | `data/pharma/tmt-catalogue.json` | Provider pins release and catalogue SHA-256 | Active Thai trade units, generic units, and exact TMT substance IDs |
@@ -140,6 +140,17 @@ third person ("พี่ชายผมก็เคยเจ็บหน้า�
 it. Graphs pinned to `synthetic-0.2` keep the 0.2 behaviour. On the card-first synthetic set
 (`outputs/medx-synthetic-gen-20261126/`), relative cases caught went from 34/65 to 53/65 with no
 change on other-person or negated cases; the 12 still missed are lexicon gaps.
+
+**NEWS2 (synthetic-0.5, 28 Nov 2026).** The node scores NEWS2 (RCP chart 1, SpO2 scale 1) from the
+newest Vitals item that has any NEWS2 value, ordered by event time, then available time, then item ID.
+It does not fill gaps from older items. RR, SpO2, SBP and HR round half up to whole numbers and
+temperature to one decimal. The score goes in `Alerts.early_warning` with all seven parameters. A
+total of 7 or more is CRITICAL `news2.score_ge_7`; 5-6 is WARNING `news2.score_ge_5`; otherwise any
+single parameter scoring 3 is WARNING `news2.single_parameter_3`. A missing parameter makes the score
+a lower bound (`coverage.news2_incomplete`), and no NEWS2 value gives `coverage.news2_not_scored`.
+Graphs pinned to 0.4 keep the 0.4 behaviour and output no score. A staff edit of the Alerts output
+cannot change the score: the backend keeps the one the node produced. The thresholds are the
+published ones, but the clinical advisor has not reviewed how MedX uses them.
 
 **Gap fixes (synthetic-0.4, 27 Nov 2026).** The card-first synthetic set showed the other gaps.
 0.4 fixes them:
@@ -270,7 +281,7 @@ runs as finished once the checkpoint is decided.
 - Route-specific dose range checks and pharmacist-reviewed allergy cross-reactivity rules.
 - The dictionaries need a pharmacist's and the clinical advisor's review before any use beyond
   synthetic data. Red-flag's symptom rules read the raw intake text with a synthetic lexicon
-  (synthetic-0.4); the clinical advisor still has to approve the rules (proposal D8/D16). Still
+  (synthetic-0.4, unchanged in 0.5); the clinical advisor still has to approve the rules (proposal D8/D16). Still
   missed on the synthetic set: "faint" and "pass out" (left out because "I feel faint" is not loss of
   consciousness), a relation word inside a phrase ("ลิ้นน้องชายหนูบวม"), a Thai gloss in brackets
   ("ไม่ได้ชัก (seizure)"), and doubt about colour rather than a phrase ("ไม่แน่ใจว่าเป็นเลือดหรือ

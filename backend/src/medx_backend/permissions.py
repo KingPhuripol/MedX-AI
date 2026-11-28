@@ -47,6 +47,7 @@ class Action(StrEnum):
     """Patients, timelines, graphs, Snapshots, checkpoints, confirmations and the queue."""
     CREATE_PATIENT = "create_patient"
     COMPLETE_ENCOUNTER = "complete_encounter"
+    REFER_TO_DEPARTMENT = "refer_to_department"
     HOLD_PRESCRIPTION = "hold_prescription"
     RECORD_PHARMACY_REVIEW = "record_pharmacy_review"
     RETRY_WORK_ITEM = "retry_work_item"
@@ -56,6 +57,8 @@ class Action(StrEnum):
     ADD_VOICE_ITEM = "add_item:voice_agent"
     RECORD_ALLERGY_HISTORY = "record_allergy_history"
     RECORD_HOME_MEDICATION_REVIEW = "record_home_medication_review"
+    RECORD_DIAGNOSIS = "record_diagnosis"
+    """A staff_entry EncounterDiagnosis: the doctor's diagnosis for one encounter."""
     ENTER_NEW_ORDER = "enter_new_order"
     """A staff_entry MedicationList with list_kind new_order."""
     UPLOAD_FILE = "upload_file"
@@ -65,6 +68,8 @@ class Action(StrEnum):
     USE_VOICE_SESSION = "use_voice_session"
     """Start a voice session, find it again and get its join token."""
     READ_EVENTS = "read_events"
+    READ_STAFF = "read_staff"
+    """Staff names and roles (GET /staff), to show who acted on a record."""
     READ_AUDIT = "read_audit"
     """The audit log (GET /internal/audit)."""
     READ_VOICE_USAGE = "read_voice_usage"
@@ -91,6 +96,7 @@ RULES: dict[Action, Rule] = {
     Action.READ_PATIENT: Rule(ALL_STAFF),
     Action.CREATE_PATIENT: Rule(frozenset({StaffRole.NURSE, StaffRole.DOCTOR, StaffRole.ADMIN})),
     Action.COMPLETE_ENCOUNTER: Rule(frozenset({StaffRole.DOCTOR})),
+    Action.REFER_TO_DEPARTMENT: Rule(frozenset({StaffRole.NURSE})),
     Action.HOLD_PRESCRIPTION: Rule(frozenset({StaffRole.PHARMACIST})),
     Action.RECORD_PHARMACY_REVIEW: Rule(frozenset({StaffRole.PHARMACIST})),
     Action.RETRY_WORK_ITEM: Rule(ALL_STAFF),
@@ -99,6 +105,7 @@ RULES: dict[Action, Rule] = {
     Action.ADD_VOICE_ITEM: Rule(frozenset(), Scope.ITEMS_VOICE),
     Action.RECORD_ALLERGY_HISTORY: Rule(CLINICAL),
     Action.RECORD_HOME_MEDICATION_REVIEW: Rule(CLINICAL),
+    Action.RECORD_DIAGNOSIS: Rule(frozenset({StaffRole.DOCTOR})),
     Action.ENTER_NEW_ORDER: Rule(frozenset({StaffRole.DOCTOR})),
     Action.UPLOAD_FILE: Rule(ALL_STAFF),
     # Admins run the system; clinical decisions are for clinical staff (AGENTS.md rule 4).
@@ -106,6 +113,7 @@ RULES: dict[Action, Rule] = {
     Action.REGENERATE: Rule(ALL_STAFF),
     Action.USE_VOICE_SESSION: Rule(ALL_STAFF),
     Action.READ_EVENTS: Rule(ALL_STAFF),
+    Action.READ_STAFF: Rule(ALL_STAFF),
     Action.READ_AUDIT: Rule(frozenset({StaffRole.ADMIN})),
     Action.READ_VOICE_USAGE: Rule(frozenset({StaffRole.ADMIN})),
     Action.READ_VOICE_WORK: Rule(frozenset(), Scope.VOICE_SESSIONS),
@@ -160,6 +168,8 @@ def check_item(principal: Principal, item: Any) -> None:
             check(principal, Action.RECORD_ALLERGY_HISTORY)
         if item.data_type == TypeName.HOME_MEDICATION_REVIEW:
             check(principal, Action.RECORD_HOME_MEDICATION_REVIEW)
+        if item.data_type == TypeName.ENCOUNTER_DIAGNOSIS:
+            check(principal, Action.RECORD_DIAGNOSIS, "only a doctor can record a diagnosis")
         if item.data_type == TypeName.MEDICATION_LIST and item.list_kind is MedicationListKind.NEW_ORDER:
             check(principal, Action.ENTER_NEW_ORDER, "only a doctor can enter new orders")
     elif action is Action.ADD_VOICE_ITEM:

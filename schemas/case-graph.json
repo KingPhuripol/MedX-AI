@@ -184,7 +184,7 @@
       "type": "string"
     },
     "TypeName": {
-      "description": "Every type that can flow along a Case Graph edge (Table 3.1).",
+      "description": "Every type that can flow along a Case Graph edge (Table 3.1), plus patient records that no node reads.\n\nEncounterDiagnosis is such a record: the doctor's own diagnosis, kept out of every graph input.",
       "enum": [
         "ClinicalText",
         "Vitals",
@@ -196,6 +196,7 @@
         "MedicationList",
         "HomeMedicationReview",
         "ConfirmedResult",
+        "EncounterDiagnosis",
         "Findings",
         "ImageTokens",
         "Alerts",

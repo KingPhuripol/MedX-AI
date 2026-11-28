@@ -98,6 +98,8 @@ class GraphSummary(Contract):
     status: GraphStatus
     assessment_time: Timestamp
     created_at: Timestamp
+    encounter_id: str | None = None
+    experiment: bool = False
 
 
 class GraphDetail(Contract):
@@ -229,6 +231,7 @@ class VoiceSession(Contract):
         default=None,
         description="Short-lived join token; only returned while active. The browser never holds provider API keys.",
     )
+    joinable: bool = Field(default=False, description="The active session is ready for a room join.")
     expires_at: Timestamp
     result_item_id: str | None = Field(default=None, description="The saved ClinicalText, once completed.")
     error: str | None = None
@@ -288,6 +291,7 @@ def build_app():
         EncounterWorkflow,
         WorkflowCommand,
         WorkItemView,
+        WorkStatus,
     )
 
     app = FastAPI(
@@ -321,6 +325,13 @@ def build_app():
 
     @app.get("/me", response_model=User, tags=["auth"], responses=errors)
     def me():
+        todo()
+
+    @app.get(
+        "/staff", response_model=list[User], tags=["auth"], responses=errors,
+        description="Every staff account, including inactive ones, so records can show who acted. Staff only.",
+    )
+    def list_staff():
         todo()
 
     @app.get("/medications/catalogue", response_model=TMTProductMatches, tags=["medications"],
@@ -383,6 +394,17 @@ def build_app():
     def list_work_items(
         role: StaffRole | None = Query(default=None, description="Defaults to the caller's role."),
         encounter_id: str | None = Query(default=None),
+        status: list[WorkStatus] | None = Query(
+            default=None,
+            description="Defaults to open and blocked work. Ask for completed or superseded work to list past work.",
+        ),
+        updated_since: Timestamp | None = Query(
+            default=None, description="Only work last changed at or after this time (inclusive)."
+        ),
+        limit: int | None = Query(
+            default=None, ge=1, le=500,
+            description="At most this many items. With a limit, the newest changes come first.",
+        ),
     ):
         todo()
 
@@ -412,7 +434,11 @@ def build_app():
         ),
         responses={**errors, 409: {"model": Problem}, 422: {"model": Problem}},
     )
-    def add_item(patient_id: str, body: NewDataItem):
+    def add_item(
+        patient_id: str, body: NewDataItem,
+        expected_latest_item_id: str | None = Query(default=None, max_length=128),
+        use_server_lab_report_time: bool = Query(default=False),
+    ):
         todo()
 
     @app.post(
@@ -556,11 +582,11 @@ def build_app():
         responses=errors,
         summary="Find a patient's sessions again (e.g. after a browser reload), newest first",
     )
-    def list_voice_sessions(patient_id: str = Query()):
+    def list_voice_sessions(patient_id: str = Query(), include_token: bool = Query(default=True)):
         todo()
 
     @app.get("/voice/sessions/{session_id}", response_model=VoiceSession, tags=["voice"], responses=errors)
-    def get_voice_session(session_id: str):
+    def get_voice_session(session_id: str, include_token: bool = Query(default=True)):
         todo()
 
     @app.get(

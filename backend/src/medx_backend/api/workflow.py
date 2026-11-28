@@ -9,7 +9,9 @@ from medx_contracts.workflow import (
     EncounterWorkflow,
     WorkflowCommand,
     WorkItemView,
+    WorkStatus,
 )
+from pydantic import AwareDatetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -71,9 +73,11 @@ async def act(
 @router.get("/work-items", response_model=list[WorkItemView], responses=COMMON)
 async def work_items(
     role: StaffRole | None = Query(default=None), encounter_id: str | None = Query(default=None),
+    status: list[WorkStatus] | None = Query(default=None), updated_since: AwareDatetime | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=500),
     user: models.User = Depends(_reader), session: AsyncSession = Depends(get_session),
 ):
-    return [
-        WorkItemView.model_validate(item)
-        for item in await workflow.list_work_items(session, user, role=role, encounter_id=encounter_id)
-    ]
+    items = await workflow.list_work_items(
+        session, user, role=role, encounter_id=encounter_id, statuses=status, updated_since=updated_since, limit=limit,
+    )
+    return [WorkItemView.model_validate(item) for item in items]

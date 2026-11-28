@@ -126,7 +126,7 @@ def test_demo_intake_raises_no_symptom_alert():
 def test_red_flag_cites_text_and_keeps_its_policy():
     text = cc("chest pain", data_policy=DataPolicy.LOCAL_ONLY)
     alerts = run([vitals(heart_rate=80, sbp=120), text])
-    assert [(a.rule_id, a.severity) for a in alerts.alerts] == [("symptom.chest_pain", C)]
+    assert [(a.rule_id, a.severity) for a in alerts.alerts if "news2" not in a.rule_id] == [("symptom.chest_pain", C)]
     assert alerts.data_policy is DataPolicy.LOCAL_ONLY
     assert "it-cc" in alerts.cites
     assert check_output(alerts, [vitals(heart_rate=80, sbp=120), text]) == []
@@ -136,7 +136,8 @@ def test_unlabelled_conversation_is_flagged_as_unreadable():
     plain = ClinicalText(item_id="it-plain", patient_id=ex.PATIENT, encounter_id=ex.ENCOUNTER, available_at=ex.T0,
                          source=SYN, kind=TextKind.INTAKE_CONVERSATION, text="chest pain")
     alerts = run([vitals(heart_rate=80, sbp=120), plain])
-    assert [(a.rule_id, a.severity) for a in alerts.alerts] == [("coverage.no_usable_patient_text", I)]
+    assert [(a.rule_id, a.severity) for a in alerts.alerts if "news2" not in a.rule_id] == [
+        ("coverage.no_usable_patient_text", I)]
 
 
 # ---------------------------------------------------------------- shock index
@@ -208,9 +209,9 @@ def test_graphs_pinned_to_synthetic_0_1_still_run_unchanged():
     assert isinstance(asyncio.run(red_flag.run_red_flag(node, ctx, [])), red_flag.NodeFailure)
 
 
-def test_the_demo_provider_is_pinned_to_synthetic_0_4():
+def test_the_demo_provider_is_pinned_to_synthetic_0_5():
     ref = demo_profile().provider(NodeKind.RED_FLAG)
-    assert (ref.name, ref.model_version) == (red_flag.PROVIDER_NAME, "synthetic-0.4")
+    assert (ref.name, ref.model_version) == (red_flag.PROVIDER_NAME, "synthetic-0.5")
 
 
 # ---------------------------------------------------------------- synthetic-0.3: a relative describes the patient

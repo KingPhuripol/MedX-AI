@@ -3,7 +3,7 @@
 The [Clinical Front Door walkthrough](../clinical-front-door-walkthrough.md) follows a nurse, doctor and pharmacist through a synthetic visit and identifies each API call, event and model-backed step.
 
 For people who build the Clinical Dashboard and the Voice Agent. The current contract is
-**v1.7.0**. See [home medication review and screening](../tmt-reconciliation.md)
+**v1.12.0**. See [home medication review and screening](../tmt-reconciliation.md)
 for the catalogue and medication screening endpoints.
 
 - The contract is the source of truth for types: `src/medx_contracts/api.py` and the exported [`schemas/openapi.json`](../../schemas/openapi.json). Generate frontend types from it; don't copy them from here.
@@ -71,7 +71,7 @@ curl -s $B/auth/login -H 'content-type: application/json' \
 - **Rate limit:** 5 failed logins for one username from one IP within 5 minutes get 429 `too_many_attempts` with a `Retry-After` header (seconds) until the window passes. During that time even the right password gets 429. A successful login clears the count. The count is in memory per process (`MEDX_LOGIN_MAX_FAILURES`, `MEDX_LOGIN_FAILURE_WINDOW_SECONDS`).
 - Each login and each failed login writes an audit entry.
 
-`GET /me` returns the logged-in `User`. A service token gets 403 `staff_only`.
+`GET /me` returns the logged-in `User`. `GET /staff` lists every staff `User`, inactive ones included, so a client can show who acted on a record. A service token gets 403 `staff_only` on both.
 
 ```bash
 curl -s $B/me -H "$A"     # {"user_id":"nurse-demo","display_name":"Demo Nurse","role":"nurse"}
@@ -123,6 +123,7 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 409 | `id_conflict` | An `item_id` is already used by a different item, or an edited output's stored id (`edit-` + its `output_id`) already exists |
 | 409 | `already_decided` | Someone already decided this checkpoint; the first decision wins |
 | 409 | `stale_pharmacy_review` | Orders, a staff-reviewed home list or the allergy history changed. Open the newer pharmacy report. |
+| 409 | `stale_medication_evidence` | A newer assessment exists. Load the latest allergy or home-medication record for the visit. |
 | 409 | `not_waiting` | The checkpoint's node is not waiting for a decision |
 | 409 | `active_session_exists` | The patient already has an active voice session; `detail` names it |
 | 409 | `stale_encounter` | The managed encounter has changed or its intake has been retired. Refresh the patient's managed encounters. |
@@ -152,6 +153,8 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 422 | `use_voice_finalize` | A `voice_agent` item on `POST /patients/{patient_id}/items`; the Voice Agent saves it with its session's finalize |
 | 422 | `wrong_session` | The finalize item's `source` isn't `voice_agent` with `record_id` = the session id (internal) |
 | 422 | `wrong_encounter` | The staff item names another patient's encounter, or the finalize item names an encounter different from the voice session's |
+| 422 | `invalid_evidence_check` | The latest-item check applies to allergy or home medication assessments on a managed visit |
+| 422 | `invalid_report_time` | The server report time flag applies to staff-entered lab results |
 | 422 | `empty_order_list` | A managed prescription must contain at least one medication |
 | 422 | `managed_order_requires_staff` | A managed prescription must be entered by a staff doctor. Import cannot create a managed new order. |
 | 422 | `invalid_order_target` | The requested batch is outside the active prescription set of the pharmacy review |
@@ -219,30 +222,47 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
 - `GET /patients/{patient_id}/encounters` lists managed encounters, including retired intakes. Use
   `GET /encounters/{encounter_id}/workflow` for the visit's work, action history and recorded alerts.
   Retirement marks the end of the intake slot. Prescribing or review work can still be active on that visit.
+- Staff History also reads earlier records from the patient timeline and graph list. Graph summaries expose
+  `encounter_id` and `experiment` so staff can read historical evidence and exclude experiment graphs.
+  History can include evidence with no recorded visit ID. It does not create or modify encounters.
 - The workflow read gives the current prescription batch IDs under `active_order_ids` and the latest attempt for
   each stage under `reviews`. Each attempt may include a `failure_code`. When a replacement is pending or failed,
   `last_usable_graph_id` and `last_usable_checkpoint_node_id` preserve the prior target. Inspect it through
   `GET /graphs/{graph_id}`. `stale_reason` explains the newer attempt. `available_commands` gives action options for the signed-in
   staff member with each work ID and revision. Writes recheck those options against the current workflow.
+  `alert_graph_ids` maps alert output IDs to the live graphs that used them, including cache hits.
+  A cached output retains its original graph ID.
   A failed Reader that leaves a T1 or T2 abstention reports `reader_failed` and can be retried. An abstention
   caused by missing evidence remains available for staff review.
 - `GET /work-items` returns open or blocked work. Clinical staff see their own role's unassigned work and
   work assigned to them. Admins can list across roles or filter with `role`. The optional `encounter_id`
-  scopes the list to a visit. Work history on the encounter also includes `completed` and `superseded`
-  records. Use the work revision and its graph, checkpoint or order reference for display and actions.
+  scopes the list to a visit. Pass `status=completed` (repeatable, e.g. with `status=superseded`) to list
+  past work instead, `updated_since` to keep work last changed at or after a time, and `limit` (1–500) to
+  get only the newest changes, newest first. The same role and assignment rules apply. Work history on the
+  encounter also includes `completed` and `superseded` records. Use the work revision and its graph,
+  checkpoint or order reference for display and actions.
 - `POST /encounters/{encounter_id}/actions` takes `command_id`, `work_item_id`, `expected_revision`
-  and a `kind`. The doctor uses `complete_no_medication` with an optional note. The pharmacist uses
+  and a `kind`. The nurse can use `refer_to_department` with a `department` and optional `rationale`
+  during intake, including before processing or while a T1 review is blocked. Doctor work becomes available
+  from that staff decision. The `nurse_handoff` receipt records its manual source, selected department and T1
+  basis if present. `current_handoff_action_id` points to the valid receipt. A new T1 evidence version requires
+  a new handoff. The doctor uses `complete_no_medication` with an optional note. The pharmacist uses
   `hold_prescription` with an exact `order_item_id` and reason, or `record_pharmacy_review` with a
   checkpoint decision. An authorized caller can `retry_stage` against current failed work. A committed
   command returns its saved action when replayed. Encounter-opening requests and work actions use separate
   command ID namespaces. Refresh the workflow after a stale revision conflict.
 - After the first managed encounter is created for a patient, new staff evidence requests on
   `POST /patients/{patient_id}/items` must name an explicit managed `encounter_id`.
-  Managed referrals and clinical review use the existing checkpoint decision endpoint. A nurse's confirmed or
+  Model-assisted referrals and clinical review use the checkpoint decision endpoint. A nurse's confirmed or
   edited department suggestion records the handoff. Acknowledging an abstention or rejecting the department
-  suggestion saves the review and keeps intake work with the nurse.
+  suggestion saves the review and leaves the nurse free to choose a department manually.
   To revise a held prescription, the original prescribing doctor submits a nonempty replacement with
   `supersedes_item_id` pointing to the held order. Pharmacy reviews use `record_pharmacy_review`.
+- For a guarded allergy or home-medication assessment, pass `expected_latest_item_id` on the item write.
+  An empty value expects no existing assessment of that type in the visit. The server checks under the
+  patient write lock. Replaying a committed item returns its original receipt.
+- Staff lab entries without a source report time can pass `use_server_lab_report_time=true` and a
+  schema-valid timestamp. The backend sets `results[].reported_at` and `available_at` to its receipt time.
 - `POST /encounters/{encounter_id}/voice/sessions` starts Thai Cascade voice intake for the explicit
   current managed encounter. The request defaults to `{"mode":"cascade","language":"th"}`.
 - Subscribe to `GET /events?workflow=true` for `workflow_updated`. On reconnect or after an update,
@@ -256,6 +276,7 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
 |---|---|---|---|
 | `POST /auth/login` | anyone | `LoginRequest` → `TokenResponse` | 200, 401, 422, 429 |
 | `GET /me` | any staff | → `User` | 200, 401, 403 |
+| `GET /staff` | any staff | → `list[User]`, by user ID, inactive accounts included | 200, 401, 403 |
 
 ### Patients and items
 
@@ -268,11 +289,12 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
 
 - `POST /patients` always marks the patient `synthetic: true` (no real patients until a hospital data agreement exists). It writes a patient.
 - The timeline is every item, `ConfirmedResult` included, ordered by `available_at`. `until` keeps items with `available_at` ≤ `until`. Decisions on experiment graphs (Regenerate / Ablation) are left out: they are not live patient data (the decision response returns them).
+- `EncounterDiagnosis` is the doctor's diagnosis for one encounter (`diagnoses`: text, optional `icd10`, exactly one `primary`). Only a doctor may post it (403 otherwise), always as a `staff_entry` (imports are rejected by the contract), and `encounter_id` must be an encounter of this patient: unknown gives 404 `not_found`, another patient's gives 422 `wrong_encounter`. A retired encounter still accepts it, like other staff entries. It starts no compile job and changes no stage or work item. A second item for the same encounter is accepted; both stay on the timeline and the newest is the current diagnosis. Re-posting the same `item_id` and body is idempotent (201, same result); a different body for that id is 409 `id_conflict`.
 - Who may post an item depends on `source.kind`:
 
 | Source | Who | Notes |
 |---|---|---|
-| `staff_entry` | `add_item:staff_entry`: all staff | New-order `MedicationList` needs `enter_new_order` (doctor). Clinical staff can record an `AllergyHistory` or `HomeMedicationReview`. |
+| `staff_entry` | `add_item:staff_entry`: all staff | New-order `MedicationList` needs `enter_new_order` (doctor). Clinical staff can record an `AllergyHistory` or `HomeMedicationReview`. An `EncounterDiagnosis` needs `record_diagnosis` (doctor). |
 | `voice_agent` | nobody here | 422 `use_voice_finalize`; the Voice Agent saves its `ClinicalText` with `POST /internal/voice/sessions/{session_id}/finalize` (`add_item:voice_agent`, scope `items:voice`) |
 | `human_checkpoint` | nobody | 422 `bad_source`; ConfirmedResults come only from a decision |
 | `mimic_*`, `ct_rate`, `brats`, `hospital`, `synthetic` | `add_item:import`: admin | Keep their own `available_at` |
@@ -329,7 +351,7 @@ curl -s $B/patients/p-demo-001/files -H "$A" -F 'file=@example.png;type=image/pn
 
 - `GraphDetail` has the `CaseGraph`, its status, every `NodeRun` (in graph node order) and the node outputs. Staff edits are not in it; they are in the checkpoint's ConfirmedResult.
 - The Snapshot is exactly what the graph was built from, for Replay and audit.
-- Graphs are only created by the demo seed for now. The Compiler (S1-R65) and Executor (S1-R66) will add them.
+- The Case Graph runtime creates live graphs when a saved item starts a stage (see [Patients and items](#patients-and-items)). The demo seed adds `g-demo-t1`, and Regenerate adds experiment graphs.
 
 ```bash
 curl -s $B/patients/p-demo-001/graphs -H "$A"
@@ -549,5 +571,5 @@ curl -s "$B/internal/audit?patient_id=p-demo-001&limit=5" -H "Authorization: Bea
 Places where the code and the contract disagree, or where a choice is still open. (Contract 1.1.0 lists the login 401/429, download 502 and the three decision 409 codes, and no longer says `data_policy` is checked per role. Contract 1.1.1 lists Regenerate's 201 / 422.)
 
 1. **The Voice Agent service can't upload audio.** `audio/webm` is allowed for Voice Agent recordings (`storage.py`), but `POST /patients/{patient_id}/files` is staff only, and no service scope allows uploads. A browser can upload a recording with the staff token; if the worker should store recordings itself, it needs a scope.
-2. **Reads of a joinable voice session write.** `GET /voice/sessions` and `GET /voice/sessions/{session_id}` mint a token and write a usage row once the session is joinable. Polling after that point raises `minted` counts.
+2. **Voice token reads write usage.** The default `GET /voice/sessions` and `GET /voice/sessions/{session_id}` mint when joinable. Read with `include_token=false` to see `joinable` and `status` without minting. The staff dashboard requests a token when joining.
 3. **Compile failures have no event.** A compile job that fails (CompileError) is kept with its reasons in `compile_jobs.error` and an audit entry `compile_failed`, but the contract has no event type for it, so the dashboard isn't pushed the failure. It can look the `graph_id` from `ItemCreated` up: `GET /graphs/{graph_id}` answers 404 `compile_failed` with the reasons (or `graph_pending` while it waits).
