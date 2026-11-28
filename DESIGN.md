@@ -155,6 +155,10 @@ potential rules and coverage in `MedicationIssues.fest_screening`. It also check
 TMT ingredient names against the locally indexed DDInter public CSV export. The report retains
 each source's findings and coverage. Clinical staff record the allergy history and the pharmacist
 reviews conflicts, source conditions and actual exposure at T3.
+**Revised 29 Nov 2026.** Allergies are also matched by drug class: a recorded allergy that names
+a class, or a drug in one, is compared with each order's WHO ATC codes from the local FEST
+ingredient index, so penicillin against amoxicillin (from TMT or typed as free text) is a possible
+allergy conflict. The class table covers 13 classes, and a match never blocks an order.
 See [TMT matching and medication screening](docs/tmt-reconciliation.md).
 
 ### C11. Alerts go to every checkpoint; one checkpoint and reviewer per stage
