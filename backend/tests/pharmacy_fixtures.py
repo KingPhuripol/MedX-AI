@@ -30,6 +30,10 @@ PRODUCTS = (
 )
 
 
+# A fictional product with a real ingredient and WHO ATC code, for allergy class checks (browser harness only).
+CLASS_PRODUCTS = (Product("103", "203", "303", "Fixture Amoxicillin", "amoxicillin", "J01CA04"),)
+
+
 def selected_medications() -> list[dict]:
     return [
         {"name": product.name, "code": product.tpu, "code_system": "tmt", "tmt_release": TMT_RELEASE, "route": "oral"}
@@ -37,7 +41,9 @@ def selected_medications() -> list[dict]:
     ]
 
 
-def write_references(root: Path) -> dict[str, Path]:
+def write_references(root: Path, *, allergy_classes: bool = False) -> dict[str, Path]:
+    """Write the fixture references. `allergy_classes` adds CLASS_PRODUCTS and their FEST ingredient ATCs."""
+    products = PRODUCTS + (CLASS_PRODUCTS if allergy_classes else ())
     catalogue = root / "catalogue-fixture.json"
     fest = root / "fest-fixture"
     ddinter = root / "ddinter-fixture.json"
@@ -55,7 +61,7 @@ def write_references(root: Path) -> dict[str, Path]:
             {"tpu": product.tpu, "gpu": product.gpu, "label": f"{product.name} (10 mg tablet)",
              "trade_name": product.name, "generic_name": product.ingredient, "strength": "10 mg", "form": "tablet",
              "coverage": "complete", "substances": [[product.substance_id, product.ingredient]]}
-            for product in PRODUCTS
+            for product in products
         ],
     }))
 
@@ -74,7 +80,7 @@ def write_references(root: Path) -> dict[str, Path]:
             "source_files_json": json.dumps(mapping_files), "tmt_release": TMT_RELEASE,
             "fest_sha256": FEST_SHA, "mapping_version": MAPPING_VERSION, "mapping_sha256": "b" * 64,
         }.items())
-        for product in PRODUCTS:
+        for product in products:
             db.execute("INSERT INTO product VALUES (?, 1, 'complete', 'mapped', '53', '53')", (product.tpu,))
             db.execute(
                 "INSERT INTO ingredient VALUES (?, ?, ?)", (product.tpu, product.substance_id, product.ingredient),
@@ -97,7 +103,9 @@ def write_references(root: Path) -> dict[str, Path]:
             (side, product.atc) for side, product in enumerate(PRODUCTS, start=1)
         ])
     (fest / "ingredient-routes.json.gz").write_bytes(gzip.compress(json.dumps({
-        "format_version": 2, "fest_sha256": FEST_SHA, "ingredients": {}, "blocked": {},
+        "format_version": 2, "fest_sha256": FEST_SHA, "blocked": {},
+        "ingredients": {product.ingredient: {"53": {product.atc: {"53": f"ID_FIXTURE_{product.tpu}"}}}
+                        for product in products if product in CLASS_PRODUCTS},
         "parents": {}, "aliases": {}, "explicitly_oral": {},
     }).encode()))
     ddinter.write_text(json.dumps({

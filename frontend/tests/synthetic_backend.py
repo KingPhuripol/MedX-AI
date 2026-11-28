@@ -31,7 +31,7 @@ settings = Settings(
     s3_bucket="medx-staff-browser",
     runtime_enabled=False,
     demo_password="synthetic-staff-test",
-    **write_references(Path(reference_directory.name)),
+    **write_references(Path(reference_directory.name), allergy_classes=True),
 )
 app = create_app(settings)
 base_lifespan = app.router.lifespan_context
