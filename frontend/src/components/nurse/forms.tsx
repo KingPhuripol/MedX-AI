@@ -1,7 +1,7 @@
 "use client";
 
 import { HeartPulse, MessageSquare, Pencil, Plus, Trash2 } from "lucide-react";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { createContext, useContext, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useEncounter } from "@/components/case-context";
 import { displayDate } from "@/components/common";
 import { MedicationLookup } from "@/components/medication-lookup";
@@ -13,8 +13,16 @@ import {
 import styles from "./nurse.module.css";
 
 type Status = { kind: "success" | "error"; text: string };
+const SavedNoticeContext = createContext<{ activeFormId: string | null; claim: (formId: string) => void } | null>(null);
+
+export function SavedNoticeScope({ children }: { children: ReactNode }) {
+  const [activeFormId, setActiveFormId] = useState<string | null>(null);
+  return <SavedNoticeContext.Provider value={{ activeFormId, claim: setActiveFormId }}>{children}</SavedNoticeContext.Provider>;
+}
 
 function useSave(t: Translate, handleError?: (error: unknown) => boolean) {
+  const formId = useId();
+  const scope = useContext(SavedNoticeContext);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<Status>();
   const active = useRef(false);
@@ -26,6 +34,7 @@ function useSave(t: Translate, handleError?: (error: unknown) => boolean) {
     setStatus(undefined);
     try {
       await task();
+      scope?.claim(formId);
       setStatus({ kind: "success", text: success });
     } catch (error) {
       if (!handleError?.(error)) setStatus({ kind: "error", text: errorMessage(error, t) });
@@ -35,7 +44,17 @@ function useSave(t: Translate, handleError?: (error: unknown) => boolean) {
     }
   }
 
-  return { busy, status, submit, clear: () => setStatus(undefined), fail: (text: string) => setStatus({ kind: "error", text }) };
+  const visibleStatus = status?.kind === "success" && scope && scope.activeFormId !== formId ? undefined : status;
+  const clearSuccess = () => setStatus((current) => current?.kind === "success" ? undefined : current);
+
+  return {
+    busy,
+    status: visibleStatus,
+    submit,
+    clear: () => setStatus(undefined),
+    clearSuccess,
+    fail: (text: string) => setStatus({ kind: "error", text }),
+  };
 }
 
 function Feedback({ status }: { status?: Status }) {
@@ -125,7 +144,7 @@ export function ComplaintForm({ latest, editable }: { latest?: Schema<"ClinicalT
         {t("Review the recorded transcript", "ดูบทสนทนาที่บันทึกไว้")}
       </a></p> : !showForm && <p className="muted">{t("No chief complaint recorded.", "ยังไม่ได้บันทึกอาการสำคัญ")}</p>}
       {showForm ? (
-        <form id={panel.formId} className="stack" onSubmit={submit}>
+        <form id={panel.formId} className="stack" onSubmit={submit} onChange={write.clearSuccess}>
           <label className="field">
             <span>{t("Patient’s own words", "คำบอกเล่าของผู้ป่วย")}</span>
             <textarea value={text} onChange={(event) => setText(event.target.value)} rows={4} required
@@ -202,6 +221,16 @@ export function VitalSignsCards({ vitals }: { vitals?: Schema<"Vitals"> }) {
   const alerts = (workflow.alerts ?? []).flatMap(output => output.alerts ?? [])
     .filter(alert => alert.evidence?.includes(vitals.item_id) && !alert.rule_id.startsWith("news2."));
   const news2 = latestEarlyWarning(workflow, vitals.item_id);
+  const news2Points = new Map((news2?.parameters ?? []).flatMap(part => part.points != null ? [[part.parameter, part.points] as const] : []));
+  const flagText = (severity: "critical" | "warning", points?: number) => {
+    const base = severity === "critical" ? t("Critical flag", "สัญญาณวิกฤต") : t("Warning flag", "สัญญาณเฝ้าระวัง");
+    return points != null && points > 0 ? `${base} · NEWS2 +${points}` : base;
+  };
+  const oxygenPoints = news2Points.get("supplemental_oxygen");
+  const oxygenSeverity: "critical" | "warning" | undefined = oxygenPoints === 3 ? "critical" : oxygenPoints && oxygenPoints > 0 ? "warning" : undefined;
+  const consciousnessPoints = news2Points.get("consciousness");
+  const consciousnessSeverity: "critical" | "warning" | undefined = vitals.consciousness && vitals.consciousness !== "alert" ? "critical"
+    : consciousnessPoints === 3 ? "critical" : consciousnessPoints && consciousnessPoints > 0 ? "warning" : undefined;
 
   return <div className="stack compact">
     <div className={styles.recordedMeta}>
@@ -212,23 +241,26 @@ export function VitalSignsCards({ vitals }: { vitals?: Schema<"Vitals"> }) {
       {VITALS.filter(({ key }) => coreVitals.has(key) || vitals[key] != null).map(({ key, en, th, unit }) => {
         const prefix = vitalAlertRule[key];
         const matches = prefix ? alerts.filter(alert => alert.rule_id.startsWith(prefix)) : [];
-        const severity = matches.some(alert => alert.severity === "critical") ? "critical"
-          : matches.some(alert => alert.severity === "warning") ? "warning" : undefined;
+        const points = news2Points.get(key as Schema<"News2Parameter">);
+        const severity: "critical" | "warning" | undefined = matches.some(alert => alert.severity === "critical") || points === 3 ? "critical"
+          : matches.some(alert => alert.severity === "warning") || (points != null && points > 0) ? "warning" : undefined;
         const value = vitals[key];
         return <div key={key} data-severity={severity}>
           <dt>{t(en, th)}</dt>
           <dd>{value == null ? <span className={styles.missingVital}>{t("Not recorded", "ยังไม่ได้บันทึก")}</span>
             : <>{value}<small>{unit}</small></>}</dd>
-          {severity && <small className={styles.vitalFlag}>{severity === "critical" ? t("Critical flag", "สัญญาณวิกฤต") : t("Warning flag", "สัญญาณเฝ้าระวัง")}</small>}
+          {severity && <small className={styles.vitalFlag}>{flagText(severity, points)}</small>}
         </div>;
       })}
-      {vitals.supplemental_oxygen != null && <div>
+      {vitals.supplemental_oxygen != null && <div data-severity={oxygenSeverity}>
         <dt>{t("Air or oxygen", "อากาศหรือออกซิเจน")}</dt>
         <dd className={styles.vitalWord}>{vitals.supplemental_oxygen ? t("On oxygen", "ได้รับออกซิเจน") : t("Room air", "อากาศปกติ")}</dd>
+        {oxygenSeverity && <small className={styles.vitalFlag}>{flagText(oxygenSeverity, oxygenPoints)}</small>}
       </div>}
-      {vitals.consciousness && <div data-severity={vitals.consciousness !== "alert" ? "critical" : undefined}>
+      {vitals.consciousness && <div data-severity={consciousnessSeverity}>
         <dt>{t("Consciousness", "ระดับความรู้สึกตัว")}</dt>
         <dd className={styles.vitalWord}>{t(...consciousnessLabels[vitals.consciousness])}</dd>
+        {consciousnessSeverity && <small className={styles.vitalFlag}>{flagText(consciousnessSeverity, consciousnessPoints)}</small>}
       </div>}
     </dl>
     {news2 && <News2Score score={news2} t={t} />}
@@ -298,7 +330,7 @@ export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; ed
       </div>
       {(latest || !showForm) && <VitalSignsCards vitals={latest} />}
       {showForm ? (
-        <form id={panel.formId} className="stack" onSubmit={submit}>
+        <form id={panel.formId} className="stack" onSubmit={submit} onChange={write.clearSuccess}>
           <div className={styles.vitalsGrid}>
             {VITALS.map(({ key, en, th, unit, min, max }) => (
               <label className="field" key={key}>
@@ -353,8 +385,10 @@ function useMedicationDraft<T extends keyof MedicationEvidence>(type: T, latest:
   const conflict = !write.busy && (rejected || (observed !== base.id && observed !== base.previous));
 
   function start() {
-    reset(latest);
-    setBase({ id: observed });
+    if (observed === base.id || observed !== base.previous || !base.id) {
+      reset(latest);
+      setBase({ id: observed });
+    }
     setRejected(false);
     write.clear();
   }
@@ -444,7 +478,7 @@ export function AllergiesForm({ editable, insideEditor }: MedicationFormProps) {
         </li>)}
       </ul>}
       {showForm ? (
-        <form id={panel.formId} className="stack" onSubmit={submit}>
+        <form id={panel.formId} className="stack" onSubmit={submit} onChange={write.clearSuccess}>
           <label className="field">
             <span>{t("Allergy assessment", "ผลการสอบถามประวัติแพ้ยา")}</span>
             <select value={assessment} onChange={(event) => setAssessment(event.target.value as Schema<"AllergyStatus">)}>
@@ -497,6 +531,7 @@ export function HomeMedsForm({ editable, insideEditor }: MedicationFormProps) {
   });
 
   function update(id: number, change: (row: HomeRow) => HomeRow) {
+    write.clearSuccess();
     setRows((old) => old.map((row) => row.id === id ? change(row) : row));
   }
 
@@ -546,7 +581,7 @@ export function HomeMedsForm({ editable, insideEditor }: MedicationFormProps) {
       </ul> : <p>{t("No home medications reported in the saved review.", "ไม่พบรายการยาที่ใช้อยู่ในการทบทวนที่บันทึกไว้")}</p>)
         : !showForm && <p className="muted">{t("No home medication review recorded.", "ยังไม่ได้บันทึกการทบทวนยาที่ใช้อยู่")}</p>}
       {showForm ? (
-        <form id={panel.formId} className="stack" onSubmit={submit}>
+        <form id={panel.formId} className="stack" onSubmit={submit} onChange={write.clearSuccess}>
           <label className="field">
             <span>{t("Home medication review", "การทบทวนยาที่ใช้อยู่")}</span>
             <select value={listed ? "listed" : "none"} onChange={(event) => setListed(event.target.value === "listed")}>
@@ -601,12 +636,13 @@ export function HomeMedsForm({ editable, insideEditor }: MedicationFormProps) {
                       {t("A medication order is documented for this visit", "มีแผนสั่งยารายการนี้สำหรับการมารับบริการครั้งนี้")}
                     </label>
                   ) : null}
-                  {rows.length > 1 ? <div><button className="btn btn-secondary" type="button" onClick={() => setRows((old) => old.filter((row) => row.id !== id))}>
+                  {rows.length > 1 ? <div><button className="btn btn-secondary" type="button" onClick={() => { write.clearSuccess(); setRows((old) => old.filter((row) => row.id !== id)); }}>
                     <Trash2 size={15} aria-hidden="true" /> {t("Remove medication", "ลบรายการยา")}
                   </button></div> : null}
                 </div>
               ))}
               <div><button className="btn btn-secondary" type="button" disabled={rows.length >= 100} onClick={() => {
+                write.clearSuccess();
                 const id = rowSequence.current++;
                 setRows((old) => [...old, newRow(id)]);
               }}><Plus size={16} aria-hidden="true" /> {t("Add medication", "เพิ่มรายการยา")}</button></div>
@@ -629,9 +665,11 @@ export function MedicationEvidenceEditor() {
   const { t } = useEncounter();
   return <details className={`panel ${styles.medicationEditor}`}>
     <summary>{t("Update live medication evidence", "อัปเดตข้อมูลการใช้ยาปัจจุบัน")}</summary>
-    <div className={styles.sharedEditors}>
-      <AllergiesForm editable insideEditor />
-      <HomeMedsForm editable insideEditor />
-    </div>
+    <SavedNoticeScope>
+      <div className={styles.sharedEditors}>
+        <AllergiesForm editable insideEditor />
+        <HomeMedsForm editable insideEditor />
+      </div>
+    </SavedNoticeScope>
   </details>;
 }

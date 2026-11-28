@@ -7,7 +7,7 @@ import { ReviewForm } from "@/components/review-form";
 import { useStaffName } from "@/components/staff-names";
 import { ApiError, errorMessage, type Schema } from "@/lib/api";
 import { DEPARTMENT_OPTIONS, departmentLabel } from "@/lib/department";
-import { AllergiesForm, ComplaintForm, HomeMedsForm, IntakeDetails, VitalsForm } from "./nurse/forms";
+import { AllergiesForm, ComplaintForm, HomeMedsForm, IntakeDetails, SavedNoticeScope, VitalsForm } from "./nurse/forms";
 import styles from "./nurse/nurse.module.css";
 import { VoiceIntake } from "./nurse/voice-intake";
 
@@ -228,23 +228,25 @@ function NurseWorkspace() {
     || reviewed || workflow.actions.some((action) => action.kind === "nurse_handoff");
 
   return (
-    <div className={styles.workspace}>
-      {showReferral && <ReferralReview reviewed={reviewed} />}
-      <VitalsForm latest={vitals} editable={editable} />
-      <div className={styles.intakeGrid}>
-        <div className={styles.complaint}>
-          <ComplaintForm latest={complaint?.data_type === "ClinicalText" ? complaint : undefined} editable={editable} />
-        </div>
-        <div className={styles.voice}>
-          <VoiceIntake editable={editable && currentIntake} saved={voice} />
-        </div>
-        <div className={`${styles.intakeMain} ${styles.medicalHistory}`}>
-          <IntakeDetails transcript={voice.at(-1)} />
-          <AllergiesForm editable={editable} />
-          <HomeMedsForm editable={editable} />
+    <SavedNoticeScope>
+      <div className={styles.workspace}>
+        {showReferral && <ReferralReview reviewed={reviewed} />}
+        <VitalsForm latest={vitals} editable={editable} />
+        <div className={styles.intakeGrid}>
+          <div className={styles.complaint}>
+            <ComplaintForm latest={complaint?.data_type === "ClinicalText" ? complaint : undefined} editable={editable} />
+          </div>
+          <div className={styles.voice}>
+            <VoiceIntake editable={editable && currentIntake} saved={voice} />
+          </div>
+          <div className={`${styles.intakeMain} ${styles.medicalHistory}`}>
+            <IntakeDetails transcript={voice.at(-1)} />
+            <AllergiesForm editable={editable} />
+            <HomeMedsForm editable={editable} />
+          </div>
         </div>
       </div>
-    </div>
+    </SavedNoticeScope>
   );
 }
 

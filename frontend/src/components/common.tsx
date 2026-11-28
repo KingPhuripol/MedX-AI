@@ -2,7 +2,7 @@
 
 import { AlertCircle, LoaderCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { ApiError, errorMessage, type Translate } from '@/lib/api';
+import { ApiError, errorMessage, type Schema, type Translate } from '@/lib/api';
 import { useLocale } from './providers';
 
 export function Brand() {
@@ -83,6 +83,18 @@ export function BlockedLabel(reason: string | null | undefined, t: Translate) {
     active_hold: ['Prescription on hold', 'รอแก้ไขใบสั่งยา'], prescriber_unavailable: ['Prescriber unavailable', 'ไม่พบแพทย์ผู้สั่งยา'],
   };
   return reason && labels[reason] ? t(...labels[reason]) : t('Blocked', 'ยังดำเนินการไม่ได้');
+}
+
+export function LabFlagLabel(flag: Schema<'LabFlag'>, t: Translate) {
+  const labels: Record<Schema<'LabFlag'>, [string, string]> = {
+    normal: ['Normal', 'ปกติ'], low: ['Low', 'ต่ำ'], high: ['High', 'สูง'],
+    critical: ['Critical', 'วิกฤต'], abnormal: ['Abnormal', 'ผิดปกติ'],
+  };
+  return t(...labels[flag]);
+}
+
+export function labFlagTone(flag: Schema<'LabFlag'>) {
+  return flag === 'critical' ? 'badge-danger' : flag === 'normal' ? '' : 'badge-warm';
 }
 
 export function displayDate(date: string, language: string) {

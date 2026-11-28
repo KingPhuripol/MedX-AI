@@ -131,7 +131,13 @@ export function PharmacyPanel() {
   for (const output of [...(graph.data?.outputs ?? []), ...(checkpoint?.outputs ?? [])]) {
     if (output.output_type === 'Alerts') alertReports.set(output.output_id, output);
   }
-  const redFlags = [...alertReports.values()].flatMap((report) => report.alerts ?? []);
+  const seenAlerts = new Set<string>();
+  const redFlags = [...alertReports.values()].flatMap((report) => report.alerts ?? []).filter((alert) => {
+    const key = JSON.stringify([alert.rule_id, alert.severity, alert.message, [...(alert.evidence ?? [])].sort()]);
+    if (seenAlerts.has(key)) return false;
+    seenAlerts.add(key);
+    return true;
+  });
   const successReceipts = records.filter((action) => action.kind === 'pharmacy_review_recorded');
   if (lastReceipt?.kind === 'pharmacy_review_recorded' && lastReceipt.encounter_id === encounterId
     && !successReceipts.some((action) => action.action_id === lastReceipt.action_id)) successReceipts.push(lastReceipt);

@@ -63,6 +63,6 @@ export function News2Score({ score, t, compact }: { score: Score; t: Translate; 
         <span className={styles.points}>{part.points ?? '–'}</span>
       </li>)}
     </ul>}
-    <small className="muted">{t('Synthetic thresholds (SpO₂ scale 1). Staff decide the response.', 'เกณฑ์สังเคราะห์ (SpO₂ scale 1) บุคลากรเป็นผู้ตัดสินการตอบสนอง')}</small>
+    {!compact && <small className="muted">{t('Synthetic thresholds (SpO₂ scale 1). Staff decide the response.', 'เกณฑ์สังเคราะห์ (SpO₂ scale 1) บุคลากรเป็นผู้ตัดสินการตอบสนอง')}</small>}
   </div>;
 }
