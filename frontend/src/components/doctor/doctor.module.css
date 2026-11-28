@@ -104,44 +104,14 @@
   white-space: normal;
 }
 
-.vitalGrid {
-  display: grid;
-  gap: .65rem;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin: 0;
-}
-
-.vitalGrid > div {
-  background: var(--canvas);
-  border: 1px solid var(--primary-subtle);
-  border-radius: .5rem;
-  min-width: 0;
-  padding: .55rem .75rem;
-}
-
-.vitalGrid dt,
 .patientFacts dt {
   color: #4a4e5c;
   font-size: .825rem;
 }
 
-.vitalGrid dd,
 .patientFacts dd {
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-.vitalGrid dd {
-  font-variant-numeric: tabular-nums;
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.vitalGrid dd small {
-  color: #4a4e5c;
-  font-size: .75rem;
-  font-weight: 400;
-  margin-inline-start: .35rem;
 }
 
 .patientFacts {
@@ -475,9 +445,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .vitalGrid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 400px) {

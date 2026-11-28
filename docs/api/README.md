@@ -239,16 +239,20 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
   scopes the list to a visit. Work history on the encounter also includes `completed` and `superseded`
   records. Use the work revision and its graph, checkpoint or order reference for display and actions.
 - `POST /encounters/{encounter_id}/actions` takes `command_id`, `work_item_id`, `expected_revision`
-  and a `kind`. The doctor uses `complete_no_medication` with an optional note. The pharmacist uses
+  and a `kind`. The nurse can use `refer_to_department` with a `department` and optional `rationale`
+  during intake, including before processing or while a T1 review is blocked. Doctor work becomes available
+  from that staff decision. The `nurse_handoff` receipt records its manual source, selected department and T1
+  basis if present. `current_handoff_action_id` points to the valid receipt. A new T1 evidence version requires
+  a new handoff. The doctor uses `complete_no_medication` with an optional note. The pharmacist uses
   `hold_prescription` with an exact `order_item_id` and reason, or `record_pharmacy_review` with a
   checkpoint decision. An authorized caller can `retry_stage` against current failed work. A committed
   command returns its saved action when replayed. Encounter-opening requests and work actions use separate
   command ID namespaces. Refresh the workflow after a stale revision conflict.
 - After the first managed encounter is created for a patient, new staff evidence requests on
   `POST /patients/{patient_id}/items` must name an explicit managed `encounter_id`.
-  Managed referrals and clinical review use the existing checkpoint decision endpoint. A nurse's confirmed or
+  Model-assisted referrals and clinical review use the checkpoint decision endpoint. A nurse's confirmed or
   edited department suggestion records the handoff. Acknowledging an abstention or rejecting the department
-  suggestion saves the review and keeps intake work with the nurse.
+  suggestion saves the review and leaves the nurse free to choose a department manually.
   To revise a held prescription, the original prescribing doctor submits a nonempty replacement with
   `supersedes_item_id` pointing to the held order. Pharmacy reviews use `record_pharmacy_review`.
 - For a guarded allergy or home-medication assessment, pass `expected_latest_item_id` on the item write.

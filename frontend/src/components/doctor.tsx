@@ -9,7 +9,7 @@ import { useEncounter } from "@/components/case-context";
 import { BlockedLabel } from "@/components/common";
 import { ClinicalEntry } from "@/components/doctor/clinical-entry";
 import { MedicationLines, PrescriptionForm, RevisionComparison } from "@/components/doctor/prescriptions";
-import { MedicationEvidenceEditor } from "@/components/nurse/forms";
+import { MedicationEvidenceEditor, VitalSignsCards } from "@/components/nurse/forms";
 import { ReviewForm } from "@/components/review-form";
 import { ApiError, errorMessage, type Schema, type Translate } from "@/lib/api";
 import { departmentLabel } from "@/lib/department";
@@ -34,30 +34,11 @@ export function VisitVitals() {
   const { timeline, workflow, t } = useEncounter();
   const items = timeline.filter((item) => item.encounter_id === workflow.encounter.encounter_id);
   const vitals = items.findLast((item) => item.data_type === "Vitals");
-  const pressure = vitals?.sbp != null || vitals?.dbp != null ? `${vitals.sbp ?? "—"}/${vitals.dbp ?? "—"}` : undefined;
-  const measurements = [
-    { label: t("Blood pressure", "ความดันโลหิต"), value: pressure, unit: "mmHg" },
-    { label: t("Heart rate", "อัตราการเต้นหัวใจ"), value: vitals?.heart_rate, unit: "bpm" },
-    { label: t("Respiratory rate", "อัตราการหายใจ"), value: vitals?.resp_rate, unit: t("/min", "/นาที") },
-    { label: t("Temperature", "อุณหภูมิ"), value: vitals?.temp_c, unit: "°C" },
-    { label: t("Oxygen saturation", "ความอิ่มตัวออกซิเจน"), value: vitals?.spo2, unit: "%" },
-    { label: t("Pain score", "คะแนนความปวด"), value: vitals?.pain_score, unit: "/10" },
-    { label: t("Weight", "น้ำหนัก"), value: vitals?.weight_kg, unit: "kg" },
-    { label: t("Height", "ส่วนสูง"), value: vitals?.height_cm, unit: "cm" },
-  ];
-  const recordedAt = vitals?.event_time ?? vitals?.available_at;
-
   return <section className={`panel stack ${styles.vitals}`} aria-labelledby={headingId}>
     <div className={styles.clinicalHeading}>
       <h2 id={headingId}><HeartPulse size={18} aria-hidden />{t("Vital signs", "สัญญาณชีพ")}</h2>
-      {recordedAt && <time className="muted" dateTime={recordedAt}>{timeLabel(recordedAt, t)}</time>}
     </div>
-    {vitals ? <dl className={styles.vitalGrid}>
-      {measurements.map(({ label, value, unit }) => <div key={label}>
-        <dt>{label}</dt>
-        <dd>{value ?? <span className="muted">{t("Unrecorded", "ไม่มีค่า")}</span>}{value != null && <small>{unit}</small>}</dd>
-      </div>)}
-    </dl> : <p className="muted">{t("No vital signs recorded for this visit.", "ยังไม่มีสัญญาณชีพที่บันทึกในการตรวจครั้งนี้")}</p>}
+    <VitalSignsCards vitals={vitals} />
   </section>;
 }
 
@@ -93,7 +74,12 @@ function PatientSummary() {
   const encounterId = workflow.encounter.encounter_id;
   const casePath = `/encounters/${encodeURIComponent(encounterId)}`;
   const items = timeline.filter((item) => item.encounter_id === encounterId);
-  const handoff = workflow.actions.filter((action) => action.kind === "nurse_handoff").at(-1);
+  const currentHandoffId = workflow.current_handoff_action_id;
+  const currentHandoff = workflow.actions.find((action) => action.kind === "nurse_handoff" && action.action_id === currentHandoffId);
+  const handoff = currentHandoff ?? workflow.actions.findLast((action) => action.kind === "nurse_handoff");
+  const earlierHandoff = handoff && (currentHandoffId === undefined
+    ? workflow.reviews?.some((review) => review.stage === "t1" && review.graph_id !== handoff.graph_id)
+    : handoff.action_id !== currentHandoffId);
   const evidence = items.filter((item) => item.data_type === "ClinicalText" || item.data_type === "LabSeries" || item.data_type === "CXRImage");
   const statements = items.filter((item): item is Schema<"ClinicalText"> => item.data_type === "ClinicalText" && (item.kind === "chief_complaint" || item.kind === "intake_conversation"));
   const latestStatement = statements.at(-1);
@@ -102,6 +88,8 @@ function PatientSummary() {
     const output = item.final_output;
     return output?.output_type === "DepartmentSuggestion" ? [output] : [];
   })[0] : null;
+  const department = handoff?.department ?? referral?.department;
+  const rationale = handoff?.reason ?? referral?.rationale;
 
   return (
     <div className={styles.column}>
@@ -109,8 +97,10 @@ function PatientSummary() {
         <div className={styles.clinicalHeading}><h2 id="doctor-patient-summary"><FileHeart size={18} aria-hidden />{t("Patient summary", "สรุปข้อมูลผู้ป่วย")}</h2></div>
         {handoff ? (
           <div className={styles.handoff}>
-            <div><span className="badge">{t("Nurse handoff recorded", "พยาบาลส่งต่อแล้ว")}</span><p className="muted">{handoff.actor_id} · {timeLabel(handoff.created_at, t)}</p></div>
-            {referral && <div><strong>{departmentLabel(referral.department, t)}</strong><p>{referral.rationale}</p></div>}
+            <div><span className="badge">{earlierHandoff ? t("Previous nurse handoff", "การส่งต่อโดยพยาบาลก่อนหน้า")
+              : t("Nurse handoff recorded", "พยาบาลส่งต่อแล้ว")}</span><p className="muted">{handoff.actor_id} · {timeLabel(handoff.created_at, t)}</p></div>
+            {(department || rationale) && <div>{department && <strong>{departmentLabel(department, t)}</strong>}{rationale && <p>{rationale}</p>}</div>}
+            {handoff.handoff_source === "manual" && <p className="muted">{t("Department selected by the nurse", "แผนกที่พยาบาลเลือก")}</p>}
           </div>
         ) : <p className="muted">{t("The nurse must record a handoff before prescribing or closing the visit.", "พยาบาลต้องบันทึกการส่งต่อก่อนสั่งยาหรือปิดการตรวจ")}</p>}
         {latestStatement && <dl className={styles.patientFacts}>
@@ -299,7 +289,8 @@ function Prescriptions({ onBeginDraft }: { onBeginDraft: () => void }) {
   const canRevise = (itemId: string | null | undefined) => workflow.work_items.some((task) => task.kind === "order_revision"
     && task.order_item_id === itemId && task.status === "open" && task.assignee_id === user.user_id);
   const latestT1 = workflow.reviews?.find((review) => review.stage === "t1");
-  const currentHandoff = !!latestT1 && workflow.actions.some((action) => action.kind === "nurse_handoff" && action.graph_id === latestT1.graph_id);
+  const currentHandoff = workflow.current_handoff_action_id !== undefined ? !!workflow.current_handoff_action_id
+    : !!latestT1 && workflow.actions.some((action) => action.kind === "nurse_handoff" && action.graph_id === latestT1.graph_id);
   const requiredReview = workflow.work_items.some((task) => (task.kind === "t1_review" || task.kind === "t2_review") && (task.status === "open" || task.status === "blocked"));
   const disposition = workflow.actions.some((action) => action.kind === "completed_no_medication" || action.kind === "pharmacy_review_recorded");
   const canPrescribe = user.role === "doctor" && currentHandoff && !requiredReview && !disposition;

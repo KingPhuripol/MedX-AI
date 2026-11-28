@@ -1,5 +1,9 @@
 # Changelog
 
+## Contract 1.9.0
+
+- Nurses can refer an encounter to a department through a staff action during intake. The action records the chosen department and current T1 basis. Workflow reads expose the accepted handoff for the current basis.
+
 ## Contract 1.8.0
 
 - Graph summaries expose the encounter ID and experiment status for read-only historical browsing. Workflow reads identify every live graph that used each alert output, including cache hits.

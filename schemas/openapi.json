@@ -3,7 +3,7 @@
   "info": {
     "title": "MedX Backend API",
     "description": "Draft contract (Sem1 R53) between the Clinical Dashboard, Voice Agent and Backend. All times are ISO 8601 with timezone. Data items use the shared types from medx_contracts.",
-    "version": "1.8.0"
+    "version": "1.9.0"
   },
   "paths": {
     "/auth/login": {
@@ -811,6 +811,9 @@
                     "$ref": "#/components/schemas/CompleteNoMedication"
                   },
                   {
+                    "$ref": "#/components/schemas/ReferToDepartment"
+                  },
+                  {
                     "$ref": "#/components/schemas/HoldPrescription"
                   },
                   {
@@ -824,6 +827,7 @@
                   "propertyName": "kind",
                   "mapping": {
                     "complete_no_medication": "#/components/schemas/CompleteNoMedication",
+                    "refer_to_department": "#/components/schemas/ReferToDepartment",
                     "hold_prescription": "#/components/schemas/HoldPrescription",
                     "record_pharmacy_review": "#/components/schemas/RecordPharmacyReview",
                     "retry_stage": "#/components/schemas/RetryStage"
@@ -4090,6 +4094,44 @@
               }
             ],
             "title": "Snapshot Hash"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "handoff_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "manual",
+                  "checkpoint"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handoff Source"
+          },
+          "handoff_basis_graph_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handoff Basis Graph Id",
+            "description": "T1 attempt at a manual handoff, including a graph ID reserved for compilation."
           }
         },
         "additionalProperties": false,
@@ -4256,6 +4298,17 @@
             },
             "type": "array",
             "title": "Available Commands"
+          },
+          "current_handoff_action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Handoff Action Id"
           }
         },
         "additionalProperties": false,
@@ -6668,6 +6721,69 @@
           "decision"
         ],
         "title": "RecordPharmacyReview"
+      },
+      "ReferToDepartment": {
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Command Id"
+          },
+          "work_item_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Work Item Id"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "refer_to_department",
+            "title": "Kind"
+          },
+          "department": {
+            "$ref": "#/components/schemas/ReferralDepartment"
+          },
+          "rationale": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rationale"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "command_id",
+          "work_item_id",
+          "expected_revision",
+          "kind",
+          "department"
+        ],
+        "title": "ReferToDepartment"
+      },
+      "ReferralDepartment": {
+        "type": "string",
+        "enum": [
+          "cardiology",
+          "internal_medicine",
+          "emergency",
+          "neurology",
+          "surgery",
+          "ent"
+        ],
+        "title": "ReferralDepartment"
       },
       "RegenerateRequest": {
         "properties": {

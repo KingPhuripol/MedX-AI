@@ -72,7 +72,8 @@ test('historical history preserves signed evidence and frozen graphs with their 
   await expect(page.getByText(complaint, { exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: 'Back to visit history' }).click();
   const group = page.getByRole('row', { name: new RegExp(legacyId, 'u') });
-  await group.getByRole('link', { name: 'Open archive' }).click();
+  // The row's link covers the status column as well as the encounter label.
+  await group.getByRole('cell', { name: 'Historical', exact: true }).click({ force: true });
   await expect(page.getByRole('region', { name: 'Archived evidence' }).getByText(later)).toBeVisible();
   const decisions = page.getByRole('region', { name: 'Archived staff decisions' });
   await expect(decisions.getByText(comment)).toBeVisible();

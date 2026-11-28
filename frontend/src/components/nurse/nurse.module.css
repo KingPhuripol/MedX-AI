@@ -37,6 +37,10 @@
   scroll-margin-block-start: 4rem;
 }
 
+.editHeading { flex-wrap: wrap; }
+.editHeading h2 { margin-inline-end: auto; }
+.editHeading button { min-height: 44px; }
+
 .vitalsGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -69,14 +73,66 @@
   font-weight: 600;
 }
 
+.recordedMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem .75rem;
+  font-size: .875rem;
+}
+
+.recordedMeta time { color: var(--muted); }
+
+.vitalBoard { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.vitalBoard > div { min-width: 0; }
+.vitalBoard dd { font-size: 1.2rem; overflow-wrap: anywhere; }
+.vitalBoard dd small { margin-inline-start: .3rem; font-weight: 400; }
+.missingVital { color: var(--muted); font-size: .875rem; font-weight: 500; }
+.vitalFlag { display: block; font-weight: 600; }
+.vitalBoard [data-severity="critical"] { border-color: #ecc6c2; background: var(--danger-bg); color: #9e2b23; }
+.vitalBoard [data-severity="warning"] { border-color: #e8d6af; background: var(--warm); color: var(--warm-ink); }
+
 .formActions {
   display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
   justify-content: flex-end;
 }
+
+.statement {
+  display: grid;
+  gap: .3rem;
+  padding: .65rem .8rem;
+  border-radius: .5rem;
+  background: var(--canvas);
+}
+
+.statement strong { font-size: .85rem; }
 
 .referral {
   border-color: var(--primary-subtle);
 }
+
+.suggestedReview > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  min-height: 44px;
+  padding: .6rem .8rem;
+  border-radius: .55rem;
+  background: var(--primary-light);
+  cursor: pointer;
+  list-style: none;
+}
+
+.suggestedReview > summary::-webkit-details-marker { display: none; }
+.suggestedDepartment { display: grid; }
+.reviewToggle { display: inline-flex; gap: .45rem; align-items: center; color: var(--primary-dark); font-weight: 600; }
+.suggestedReview[open] > summary { margin-bottom: .75rem; }
+.suggestedReview[open] .reviewToggle svg { transform: rotate(180deg); }
 
 .referral :global(.review-form) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -161,6 +217,25 @@
   border-radius: .5rem;
 }
 
+.medicationSummary { display: grid; gap: .4rem; list-style: none; padding: 0; }
+.medicationSummary li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .25rem .5rem;
+  padding: .5rem .65rem;
+  border-radius: .5rem;
+  background: var(--canvas);
+  overflow-wrap: anywhere;
+}
+.medicationSummary p { font-size: .85rem; }
+
+.evidence:global(.badge) {
+  justify-self: start;
+  padding-block: .35rem;
+}
+
 .allergyEvidence {
   display: flex;
   flex-wrap: wrap;
@@ -211,6 +286,9 @@
   }
 
   .vitalsGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .vitalBoard {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

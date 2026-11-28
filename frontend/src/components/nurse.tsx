@@ -1,24 +1,125 @@
 "use client";
 
-import { ClipboardCheck, Hospital, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, ClipboardCheck, Hospital, RefreshCw } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
 import { useEncounter } from "@/components/case-context";
 import { ReviewForm } from "@/components/review-form";
-import { errorMessage, type Schema } from "@/lib/api";
-import { departmentLabel } from "@/lib/department";
+import { ApiError, errorMessage, type Schema } from "@/lib/api";
+import { DEPARTMENT_OPTIONS, departmentLabel } from "@/lib/department";
 import { AllergiesForm, ComplaintForm, HomeMedsForm, IntakeDetails, VitalsForm } from "./nurse/forms";
 import styles from "./nurse/nurse.module.css";
 import { VoiceIntake } from "./nurse/voice-intake";
 
+function ManualReferral({ option, hasSuggestion, reviewHeading, onRecorded }: {
+  option?: Schema<"WorkflowCommandOption">;
+  hasSuggestion: boolean;
+  reviewHeading: { current: HTMLHeadingElement | null };
+  onRecorded: (action: Schema<"EncounterActionView">) => void;
+}) {
+  const { runCommand, t } = useEncounter();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const submitting = useRef(false);
+  const recorded = useRef(false);
+  const [target, setTarget] = useState<Schema<"WorkflowCommandOption">>();
+  const [department, setDepartment] = useState<(typeof DEPARTMENT_OPTIONS)[number] | "">("");
+  const [rationale, setRationale] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [rejected, setRejected] = useState(false);
+  const [error, setError] = useState("");
+  const currentTarget = !!target && !rejected && option?.work_item_id === target.work_item_id
+    && option.expected_revision === target.expected_revision;
+
+  function open() {
+    if (!option || !dialog.current) return;
+    recorded.current = false;
+    setTarget(option);
+    setDepartment("");
+    setRationale("");
+    setRejected(false);
+    setError("");
+    dialog.current.showModal();
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!department || !target || !currentTarget || submitting.current) return;
+    submitting.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      const action = await runCommand("refer_to_department", {
+        work_item_id: target.work_item_id, expected_revision: target.expected_revision,
+        department, rationale: rationale.trim() || null,
+      });
+      recorded.current = true;
+      onRecorded(action);
+      dialog.current?.close();
+      setTarget(undefined);
+      setDepartment("");
+      setRationale("");
+    } catch (problem) {
+      if (problem instanceof ApiError && problem.status === 409) setRejected(true);
+      else setError(errorMessage(problem, t));
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+    }
+  }
+
+  return <>
+    {option && <button ref={opener} className={`btn ${hasSuggestion ? "btn-secondary" : "btn-primary"}`} type="button" onClick={open} aria-haspopup="dialog">
+      {t("Choose a department", "เลือกแผนก")}
+    </button>}
+    <dialog ref={dialog} aria-labelledby="manual-referral-title" className="panel"
+      style={{ margin: "auto", width: "min(32rem, calc(100% - 2rem))", maxHeight: "calc(100dvh - 2rem)", overflow: "auto" }}
+      onClose={() => (recorded.current ? reviewHeading.current : opener.current ?? reviewHeading.current)?.focus({ preventScroll: true })}
+      onCancel={(event) => { if (submitting.current) event.preventDefault(); }}>
+      <form className="stack" onSubmit={submit}>
+        <h3 id="manual-referral-title">{t("Choose a department", "เลือกแผนก")}</h3>
+        <label className="field">
+          <span>{t("Department", "แผนก")}</span>
+          <select value={department} disabled={saving} required autoFocus
+            onChange={(event) => setDepartment(event.target.value as typeof department)}>
+            <option value="">{t("Select a department", "เลือกแผนกที่จะส่งต่อ")}</option>
+            {DEPARTMENT_OPTIONS.map((value) => <option key={value} value={value}>{departmentLabel(value, t)}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span>{t("Reason for referral (optional)", "เหตุผลในการส่งต่อ (ไม่บังคับ)")}</span>
+          <textarea value={rationale} rows={3} maxLength={4000} disabled={saving} onChange={(event) => setRationale(event.target.value)} />
+        </label>
+        {target && !currentTarget && <p className="notice notice-error" role="alert">{t(
+          "The intake changed. Close and reopen the department choice after reviewing the latest case.",
+          "ข้อมูลการคัดกรองเปลี่ยนแปลง ตรวจสอบเคสล่าสุดแล้วปิดและเปิดการเลือกแผนกใหม่",
+        )}</p>}
+        {error && <p className="notice notice-error" role="alert">{error}</p>}
+        <div className={`inline ${styles.formActions}`}>
+          <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => dialog.current?.close()}>{t("Cancel", "ยกเลิก")}</button>
+          <button type="submit" className="btn btn-primary" disabled={!department || !currentTarget || saving}>
+            {saving ? t("Recording…", "กำลังบันทึก…") : t("Refer to department", "บันทึกการส่งต่อแผนก")}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  </>;
+}
+
 function ReferralReview({ reviewed }: { reviewed: boolean }) {
   const { workflow, timeline, checkpoints, t, decide, runCommand } = useEncounter();
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
   const [retrying, setRetrying] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string }>();
+  const [manualReceipt, setManualReceipt] = useState<Schema<"EncounterActionView">>();
   const actions = workflow.actions ?? [];
-  const handoff = actions.findLast((action) => action.kind === "nurse_handoff");
+  const currentId = workflow.current_handoff_action_id;
+  const current = actions.find((action) => action.kind === "nurse_handoff" && action.action_id === currentId);
+  const unsyncedReceipt = manualReceipt && !actions.some((action) => action.action_id === manualReceipt.action_id) ? manualReceipt : undefined;
+  const handoff = current ?? unsyncedReceipt ?? actions.findLast((action) => action.kind === "nurse_handoff");
   const priorDecision = timeline.find((item) => item.item_id === handoff?.confirmation_item_id);
   const confirmation = priorDecision?.data_type === "ConfirmedResult" ? priorDecision : undefined;
-  const department = confirmation?.reviews.find((review) => review.final_output?.output_type === "DepartmentSuggestion")?.final_output;
+  const output = confirmation?.reviews.find((review) => review.final_output?.output_type === "DepartmentSuggestion")?.final_output;
+  const department = handoff?.department ?? (output?.output_type === "DepartmentSuggestion" ? output.department : undefined);
   const task = workflow.work_items.find((item) => item.kind === "t1_review" && (item.status === "open" || item.status === "blocked"));
   const checkpoint = task?.status === "open" && task.graph_id && task.checkpoint_node_id
     ? checkpoints.find((entry) => entry.graph_id === task.graph_id && entry.node_id === task.checkpoint_node_id &&
@@ -27,8 +128,11 @@ function ReferralReview({ reviewed }: { reviewed: boolean }) {
   const referralCheckpoint = checkpoint && suggestion
     ? { ...checkpoint, outputs: [suggestion, ...checkpoint.outputs.filter((output) => output.output_id !== suggestion.output_id)] }
     : checkpoint;
-  const isPriorHandoff = handoff && workflow.reviews?.some((review) => review.stage === "t1" && review.graph_id !== handoff.graph_id);
+  const isPriorHandoff = handoff && (currentId === undefined
+    ? workflow.reviews?.some((review) => review.stage === "t1" && review.graph_id !== handoff.graph_id)
+    : handoff.action_id !== currentId && handoff !== unsyncedReceipt);
   const retry = workflow.available_commands?.find((command) => command.kind === "retry_stage" && command.work_item_id === task?.work_item_id);
+  const referral = workflow.available_commands?.find((command) => command.kind === "refer_to_department");
 
   async function submitRetry() {
     setMessage(undefined);
@@ -55,27 +159,37 @@ function ReferralReview({ reviewed }: { reviewed: boolean }) {
 
   return (
     <section className={`panel stack ${styles.referral} ${suggestion ? styles.referralHasSuggestion : ""}`} aria-labelledby="referral-title">
-      <div className={styles.heading}><Hospital size={20} aria-hidden="true" /><h2 id="referral-title" tabIndex={-1}>{t("Department referral", "ส่งต่อแผนก")}</h2></div>
+      <div className="panel-header">
+        <div className="inline"><Hospital size={20} aria-hidden="true" />
+          <h2 ref={reviewHeading} id="referral-title" tabIndex={-1}>{t("Department referral", "ส่งต่อแผนก")}</h2>
+        </div>
+        <ManualReferral option={referral} hasSuggestion={!!suggestion} reviewHeading={reviewHeading} onRecorded={setManualReceipt} />
+      </div>
       {handoff ? (
         <div className={`${styles.receipt} stack`} aria-label={t("Recorded handoff", "รายการส่งต่อที่บันทึกไว้")}>
           <div className="inline"><ClipboardCheck size={19} aria-hidden="true" /><strong>{isPriorHandoff
             ? t("Previous handoff on this visit", "การส่งต่อก่อนหน้าของการมารับบริการครั้งนี้")
             : t("Handoff recorded", "บันทึกการส่งต่อแล้ว")}</strong></div>
-          {department?.output_type === "DepartmentSuggestion" ? <p><strong>{t("Department", "แผนก")}</strong> {departmentLabel(department.department, t)}</p> : null}
-          {confirmation?.comment ? <p className={styles.evidence}>{confirmation.comment}</p> : null}
+          {department && <p><strong>{t("Department", "แผนก")}</strong> {departmentLabel(department, t)}</p>}
+          {handoff.handoff_source === "manual" && <p>{t("Selected by the nurse", "พยาบาลเลือกแผนก")}</p>}
+          {(handoff.reason || confirmation?.comment) && <p className={styles.evidence}>{handoff.reason || confirmation?.comment}</p>}
           <p className="muted">{handoff.actor_id} · <time dateTime={handoff.created_at}>
             {new Intl.DateTimeFormat(t("en-GB", "th-TH"), { dateStyle: "medium", timeStyle: "short" }).format(new Date(handoff.created_at))}
           </time></p>
         </div>
       ) : null}
       {checkpoint && referralCheckpoint ? (
-        <>
-          {!suggestion && (
-            <p className="notice">{t("There is no department suggestion for this review. Saving it leaves intake with the nurse.", "การทบทวนครั้งนี้ยังไม่มีคำแนะนำแผนก เมื่อบันทึกแล้วเคสจะยังอยู่ในการคัดกรองของพยาบาล")}</p>
-          )}
+        <details key={checkpoint.checkpoint_id} className={styles.suggestedReview}>
+          <summary>
+            {suggestion && <span className={styles.suggestedDepartment}>
+              <small className="muted">{t("Department suggestion", "คำแนะนำแผนก")}</small>
+              <strong>{departmentLabel(suggestion.department, t)}</strong>
+            </span>}
+            <span className={styles.reviewToggle}>{t("Review intake results", "ทบทวนผลคัดกรอง")} <ChevronDown size={16} aria-hidden /></span>
+          </summary>
           <ReviewForm checkpoint={referralCheckpoint} onSubmit={async (body) => { await decide(checkpoint, body); }}
             submitLabel={t("Record intake decision", "บันทึกผลการคัดกรอง")} />
-        </>
+        </details>
       ) : task?.status === "blocked" ? (
         <div className="stack">
           <p className="notice" role="status">{blockedDescription(task.blocked_reason)}</p>
@@ -107,7 +221,8 @@ function NurseWorkspace() {
   const currentReview = workflow.reviews?.find((review) => review.stage === "t1");
   const reviewed = !!currentReview && visitItems.some((item) => item.data_type === "ConfirmedResult"
     && item.graph_id === currentReview.graph_id && item.checkpoint_node_id === currentReview.checkpoint_node_id);
-  const showReferral = workflow.work_items.some((item) => item.kind === "t1_review" && ["open", "blocked"].includes(item.status))
+  const showReferral = workflow.available_commands?.some((command) => command.kind === "refer_to_department")
+    || workflow.work_items.some((item) => item.kind === "t1_review" && ["open", "blocked"].includes(item.status))
     || reviewed || workflow.actions.some((action) => action.kind === "nurse_handoff");
 
   return (

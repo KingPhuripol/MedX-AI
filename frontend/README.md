@@ -2,6 +2,8 @@
 
 The staff app uses Next.js and the generated MedX OpenAPI types. Sign-in, work, clinical evidence, visit history, and the Case Graph use the same-origin API proxy. The server keeps the bearer token in an HTTP-only cookie. The interface supports Thai and English, and clinical source text retains its recorded language. History includes managed visits and read-only earlier records with their saved graph and Snapshot. Clinical staff can add an allergy assessment or a full home-medication review. They use the latest assessment as a save precondition. Pharmacy continues to sign the current screened order and frozen Snapshot.
 
+Open a case from anywhere in its queue row. Saved intake information has a read view and an explicit Edit action. Nurses can choose a department during intake, even before a T1 suggestion is available. The handoff shows the department and nurse on the doctor’s case page.
+
 ## Development
 
 Run PostgreSQL, SeaweedFS, and the MedX backend using the repository setup. Apply the backend migrations and start the Case Graph runtime. Then run the frontend with Node.js 22 or later.

@@ -1,7 +1,7 @@
 'use client';
 
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, CalendarDays, Search } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarDays, ChevronRight, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
@@ -168,18 +168,22 @@ export function History({ patientId }: { patientId: string }) {
             <th scope="col">{t('Encounter', 'รหัสการรับบริการ')}</th>
             <th scope="col" className={styles.patientColumn}>{t('Patient', 'ผู้ป่วย')}</th>
             <th scope="col">{t('Status', 'สถานะ')}</th>
-            <th scope="col" className={styles.actionColumn}><span className="sr-only">{t('Open visit', 'เปิดการรับบริการ')}</span></th>
+            <th className={styles.indicator} aria-hidden/>
           </tr></thead>
           <tbody>
-            {displayed.map(({ id, date, status, href }) => <tr key={href}>
-              <td><time dateTime={date}>{displayDate(date, language)}</time></td>
-              <th scope="row"><span className={styles.reference} data-unassigned={id === null || undefined} title={id || undefined}>{id ?? t('No encounter ID', 'ไม่มีรหัสการรับบริการ')}</span></th>
-              <td className={styles.patientColumn}>{patient.data?.display_name || patientId}</td>
-              <td><span className={styles.status} data-group={status.group}>{status.label}</span></td>
-              <td className={styles.actionColumn}><Link href={href} className={styles.open} aria-label={status.group === 'historical' ? t('Open archive', 'เปิดประวัติเดิม') : t('Open history', 'เปิดประวัติ')}>
-                <span>{t('Open', 'เปิด')}</span><ArrowRight size={15} aria-hidden/>
-              </Link></td>
-            </tr>)}
+            {displayed.map(({ id, date, status, href }) => {
+              const reference = id ?? t('No encounter ID', 'ไม่มีรหัสการรับบริการ');
+              const action = status.group === 'historical' ? t('Open archive', 'เปิดประวัติเดิม') : t('Open history', 'เปิดประวัติ');
+              return <tr className={styles.visitRow} key={href}>
+                <td><time dateTime={date}>{displayDate(date, language)}</time></td>
+                <th scope="row"><Link href={href} className={styles.caseLink} aria-label={`${action} · ${reference}`}>
+                  <span className={styles.reference} data-unassigned={id === null || undefined} title={id || undefined}>{reference}</span>
+                </Link></th>
+                <td className={styles.patientColumn}>{patient.data?.display_name || patientId}</td>
+                <td><span className={styles.status} data-group={status.group}>{status.label}</span></td>
+                <td className={styles.indicator} aria-hidden><ChevronRight size={16}/></td>
+              </tr>;
+            })}
             {!displayed.length && <tr><td colSpan={5} className={styles.empty}>
               {!patientId ? t('Enter a patient ID to see recorded visits.', 'ระบุหมายเลขผู้ป่วยเพื่อดูประวัติการรับบริการ')
                 : archivePending && (filter === 'all' || filter === 'historical') ? t('Loading archived records…', 'กำลังโหลดประวัติเดิม…')

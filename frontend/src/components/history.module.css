@@ -150,8 +150,28 @@
 .table th:first-child { width: 19%; }
 .table th:nth-child(2) { width: 22%; }
 .table th:nth-child(3) { width: 20%; }
-.table .actionColumn { width: 88px; text-align: end; }
+.table .indicator { width: 50px; color: var(--primary-dark); text-align: end; }
 .table time { color: var(--muted); }
+
+.visitRow { position: relative; }
+.visitRow:hover { background: #f6f9fd; }
+.visitRow:hover .reference { text-decoration: underline; }
+
+.caseLink { display: block; }
+
+.caseLink::after {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  cursor: pointer;
+  content: '';
+}
+
+.caseLink:focus-visible { outline: none; }
+.caseLink:focus-visible::after {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
 
 .reference {
   display: block;
@@ -180,18 +200,6 @@
 .status[data-group='closed'] { background: #e1f3ea; color: #245e43; }
 .status[data-group='historical'] { background: #e9eaf0; color: #3f4655; }
 
-.open {
-  display: inline-flex;
-  align-items: center;
-  justify-content: end;
-  gap: 4px;
-  min-block-size: 36px;
-  color: var(--primary-dark);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.open:hover { text-decoration: underline; }
 .table .empty { padding-block: 22px; color: var(--muted); }
 .known h2 { font-size: .95rem; }
 .known ul { display: grid; gap: 4px; margin-block-start: 6px; padding-inline-start: 0; list-style: none; }
@@ -226,7 +234,7 @@
   .table .patientColumn { display: none; }
   .table th:first-child { width: 27%; }
   .table th:nth-child(2) { width: 25%; }
-  .table .actionColumn { width: 66px; }
+  .table .indicator { width: 28px; }
   .patient { padding-inline: 8px; }
   .archiveLayout { grid-template-columns: 1fr; }
 }

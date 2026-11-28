@@ -4,7 +4,7 @@ This synthetic visit follows a patient who reports coughing for three days. It s
 
 ## Current staff workflow
 
-Staff open a managed visit through `POST /patients/{patient_id}/encounters` and follow assigned work through `GET /work-items`. Each save names the encounter. At T1 the nurse records a handoff by confirming or editing the department suggestion. At T2 the doctor can add tests, review care, complete the visit without medication, or submit an order. At T3 the pharmacist signs the current screening or returns an exact order batch to its original prescriber. Managed completion, hold and sign-off are all commands on `POST /encounters/{encounter_id}/actions`, with the work ID and revision.
+Staff open a managed visit through `POST /patients/{patient_id}/encounters` and follow assigned work through `GET /work-items`. Each save names the encounter. The nurse can select a department manually from the intake, or confirm or edit a T1 department suggestion. Both paths leave a durable handoff for the doctor. At T2 the doctor can add tests, review care, complete the visit without medication, or submit an order. At T3 the pharmacist signs the current screening or returns an exact order batch to its original prescriber. Manual referral, completion, hold and sign-off use `POST /encounters/{encounter_id}/actions` with the work ID and revision.
 
 Nurses, doctors and pharmacists can record a fresh allergy assessment and a full home-medication review in an active visit. The editor compares the latest saved record on submit. A current screening remains tied to its frozen Snapshot. Fresh evidence refreshes affected pending T3 reviews. If a decision form is open when its assessment changes, staff must open the new report before submitting.
 

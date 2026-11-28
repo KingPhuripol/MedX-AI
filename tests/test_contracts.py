@@ -870,7 +870,7 @@ def test_contract_1_1_0_additions():
     from medx_contracts.api import build_app
     from medx_contracts.common import CONTRACT_VERSION
 
-    assert CONTRACT_VERSION == "1.8.0"
+    assert CONTRACT_VERSION == "1.9.0"
     spec = build_app().openapi()
     assert spec["info"]["version"] == CONTRACT_VERSION
     download = spec["paths"]["/patients/{patient_id}/files/{sha256}"]["get"]
@@ -946,7 +946,9 @@ def test_contract_1_6_0_red_flag_accepts_clinical_text():
 def test_managed_workflow_command_and_voice_contract():
     from pydantic import TypeAdapter, ValidationError
 
-    from medx_contracts.workflow import EncounterVoiceRequest, EncounterWorkflow, HoldPrescription, WorkflowCommand
+    from medx_contracts.workflow import (
+        EncounterVoiceRequest, EncounterWorkflow, HoldPrescription, ReferToDepartment, WorkflowCommand,
+    )
 
     commands = TypeAdapter(WorkflowCommand)
     body = {
@@ -958,8 +960,13 @@ def test_managed_workflow_command_and_voice_contract():
         "reason": "Needs prescriber review",
     }
     assert isinstance(commands.validate_python(body), HoldPrescription)
+    referral = {
+        "kind": "refer_to_department", "command_id": "cmd-2", "work_item_id": "work-2",
+        "expected_revision": 1, "department": "cardiology",
+    }
+    assert isinstance(commands.validate_python(referral), ReferToDepartment)
     assert set(commands.json_schema()["discriminator"]["mapping"]) == {
-        "complete_no_medication", "hold_prescription", "record_pharmacy_review", "retry_stage",
+        "complete_no_medication", "refer_to_department", "hold_prescription", "record_pharmacy_review", "retry_stage",
     }
     with pytest.raises(ValidationError):
         commands.validate_python({**body, "reason": " "})

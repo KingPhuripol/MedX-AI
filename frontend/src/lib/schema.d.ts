@@ -1098,6 +1098,15 @@ export interface components {
             reviewed_order_ids?: string[];
             /** Snapshot Hash */
             snapshot_hash?: string | null;
+            /** Department */
+            department?: string | null;
+            /** Handoff Source */
+            handoff_source?: ("manual" | "checkpoint") | null;
+            /**
+             * Handoff Basis Graph Id
+             * @description T1 attempt at a manual handoff, including a graph ID reserved for compilation.
+             */
+            handoff_basis_graph_id?: string | null;
         };
         /** EncounterCreate */
         EncounterCreate: {
@@ -1161,6 +1170,8 @@ export interface components {
             reviews?: components["schemas"]["WorkflowReviewView"][];
             /** Available Commands */
             available_commands?: components["schemas"]["WorkflowCommandOption"][];
+            /** Current Handoff Action Id */
+            current_handoff_action_id?: string | null;
         };
         /** FestClassificationSupport */
         FestClassificationSupport: {
@@ -2024,6 +2035,28 @@ export interface components {
             kind: "record_pharmacy_review";
             decision: components["schemas"]["DecisionRequest"];
         };
+        /** ReferToDepartment */
+        ReferToDepartment: {
+            /** Command Id */
+            command_id: string;
+            /** Work Item Id */
+            work_item_id: string;
+            /** Expected Revision */
+            expected_revision: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "refer_to_department";
+            department: components["schemas"]["ReferralDepartment"];
+            /** Rationale */
+            rationale?: string | null;
+        };
+        /**
+         * ReferralDepartment
+         * @enum {string}
+         */
+        ReferralDepartment: "cardiology" | "internal_medicine" | "emergency" | "neurology" | "surgery" | "ent";
         /**
          * RegenerateRequest
          * @description Build a new graph version from an existing one.
@@ -3123,7 +3156,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CompleteNoMedication"] | components["schemas"]["HoldPrescription"] | components["schemas"]["RecordPharmacyReview"] | components["schemas"]["RetryStage"];
+                "application/json": components["schemas"]["CompleteNoMedication"] | components["schemas"]["ReferToDepartment"] | components["schemas"]["HoldPrescription"] | components["schemas"]["RecordPharmacyReview"] | components["schemas"]["RetryStage"];
             };
         };
         responses: {

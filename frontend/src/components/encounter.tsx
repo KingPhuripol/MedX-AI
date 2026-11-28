@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, Network, RotateCcw } from 'lucide-react';
 import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { api, ApiError, errorMessage, key, type Schema, type Timeline, type Translate } from '@/lib/api';
+import { departmentLabel } from '@/lib/department';
 import { EncounterProvider, type EncounterContext } from './case-context';
 import { BlockedLabel, displayDate, Failure, Loading, RoleLabel, WorkLabel } from './common';
 import { DoctorPanel, MedicationContext, VisitVitals } from './doctor';
@@ -252,7 +253,10 @@ function EncounterHistory({ workflow, timeline, id, pid, t, language }: { workfl
     <section className="panel stack visit-audit"><h2>{t('Recorded actions', 'รายการที่บันทึก')}</h2>
       {[...workflow.actions].reverse().map(action => <article className="evidence-card" key={action.action_id}>
         <div className="panel-header"><h3>{actionLabels[action.kind] ? t(...actionLabels[action.kind]) : action.kind}</h3><time dateTime={action.created_at}>{displayDate(action.created_at, language)}</time></div>
-        <p className="muted">{action.actor_id}</p>{action.reason && <p>{action.reason}</p>}{action.order_item_id && <p>{t('Order', 'ใบสั่งยา')} {action.order_item_id}{action.replacement_item_id && ` → ${action.replacement_item_id}`}</p>}
+        <p className="muted">{action.actor_id}</p>
+        {action.department && <p>{t('Department', 'แผนก')} · {departmentLabel(action.department, t)}
+          {action.handoff_source === 'manual' && ` · ${t('Nurse-selected', 'พยาบาลเลือก')}`}</p>}
+        {action.reason && <p>{action.reason}</p>}{action.order_item_id && <p>{t('Order', 'ใบสั่งยา')} {action.order_item_id}{action.replacement_item_id && ` → ${action.replacement_item_id}`}</p>}
         {!!action.reviewed_order_ids?.length && <p>{t('Reviewed orders', 'ใบสั่งยาที่ทบทวน')} {action.reviewed_order_ids.join(', ')}</p>}
         {action.graph_id && <Link className="text-link" href={`/encounters/${key(id)}/graph/${key(action.graph_id)}`}>{t('Review evidence', 'หลักฐานการทบทวน')}</Link>}
       </article>)}

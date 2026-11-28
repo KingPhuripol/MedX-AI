@@ -85,12 +85,14 @@ test('a new medication name clears the previous identity and a concurrent draft 
 
     await other.goto(path);
     const concurrent = other.getByRole('region', { name: 'Home medications', exact: true });
+    await concurrent.getByRole('button', { name: 'Edit home medication review' }).click();
     const concurrentDose = concurrent.getByRole('spinbutton', { name: 'Dose', exact: true });
     await expect(concurrentDose).toHaveValue('12.5');
     await concurrentDose.fill('25');
     const olderTimeline = await timeline(other, visit);
     await other.route('**/timeline', (route) => route.fulfill({ json: olderTimeline }));
 
+    await home.getByRole('button', { name: 'Edit home medication review' }).click();
     await name.fill('Synthetic new medication');
     await expect(home.getByText(/^TMT /)).toHaveCount(0);
     await expect(home.getByRole('spinbutton', { name: 'Dose', exact: true })).toHaveValue('');
@@ -130,6 +132,7 @@ test('pharmacy editing keeps frozen screening evidence distinct and carries forw
     await addItem(nurse, previous, { data_type: 'Vitals', heart_rate: 84, sbp: 114 });
     const visit = await startVisit(nurse, previous);
     await nurse.goto(`/encounters/${previous.encounterId}`);
+    await nurse.getByRole('button', { name: 'Edit vital signs' }).click();
     await nurse.getByRole('spinbutton', { name: /Heart rate/ }).fill('85');
     await nurse.getByRole('button', { name: 'Save vital signs' }).click();
     await expect(nurse.getByText('Vital signs saved.', { exact: true })).toBeVisible();

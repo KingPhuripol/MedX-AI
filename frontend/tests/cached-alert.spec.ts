@@ -43,7 +43,10 @@ test('the worklist and case keep a critical alert reused by the current graph', 
   await page.getByRole('button', { name: 'English', exact: true }).click();
   const row = page.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
   await expect(row.getByText('Critical alert', { exact: true })).toBeVisible();
-  await row.getByRole('link', { name: 'Open visit', exact: true }).click();
+  const link = row.getByRole('link', { name: `${name} ${visit.encounter_id}`, exact: true });
+  await link.focus();
+  await expect(link).toBeFocused();
+  await page.keyboard.press('Enter');
   const alerts = page.locator('.case-alerts');
   await expect(alerts.getByRole('heading', { name: 'Clinical alerts' })).toBeVisible();
   await expect(alerts.getByRole('link', { name: /Assessment graph/ })).toHaveAttribute('href',

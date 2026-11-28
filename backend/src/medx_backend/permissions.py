@@ -47,6 +47,7 @@ class Action(StrEnum):
     """Patients, timelines, graphs, Snapshots, checkpoints, confirmations and the queue."""
     CREATE_PATIENT = "create_patient"
     COMPLETE_ENCOUNTER = "complete_encounter"
+    REFER_TO_DEPARTMENT = "refer_to_department"
     HOLD_PRESCRIPTION = "hold_prescription"
     RECORD_PHARMACY_REVIEW = "record_pharmacy_review"
     RETRY_WORK_ITEM = "retry_work_item"
@@ -91,6 +92,7 @@ RULES: dict[Action, Rule] = {
     Action.READ_PATIENT: Rule(ALL_STAFF),
     Action.CREATE_PATIENT: Rule(frozenset({StaffRole.NURSE, StaffRole.DOCTOR, StaffRole.ADMIN})),
     Action.COMPLETE_ENCOUNTER: Rule(frozenset({StaffRole.DOCTOR})),
+    Action.REFER_TO_DEPARTMENT: Rule(frozenset({StaffRole.NURSE})),
     Action.HOLD_PRESCRIPTION: Rule(frozenset({StaffRole.PHARMACIST})),
     Action.RECORD_PHARMACY_REVIEW: Rule(frozenset({StaffRole.PHARMACIST})),
     Action.RETRY_WORK_ITEM: Rule(ALL_STAFF),

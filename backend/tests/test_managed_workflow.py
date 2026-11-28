@@ -83,6 +83,56 @@ def handoff(client, runtime, nurse, patient_id, encounter_id):
     assert response.status_code == 201, response.text
 
 
+def test_manual_handoff_routes_an_intake_without_any_graph(client, db_rows):
+    nurse, doctor = (login(client, name) for name in ("nurse-demo", "doctor-demo"))
+    pid, eid = new_visit(client, nurse)
+    intake_task = work(client, nurse, eid, "intake")
+    command = {"department": "cardiology", "rationale": "Documented nursing selection."}
+    assert any(option["kind"] == "refer_to_department"
+               for option in visit_workflow(client, nurse, eid)["available_commands"])
+    assert act(client, doctor, eid, intake_task, "refer_to_department", **command).status_code == 403
+    assert act(client, nurse, eid, intake_task, "refer_to_department", department="unlisted").status_code == 422
+    saved = act(client, nurse, eid, intake_task, "refer_to_department", **command)
+    assert saved.status_code == 201, saved.text
+    handoff = saved.json()
+    assert handoff["kind"] == "nurse_handoff" and handoff["handoff_source"] == "manual"
+    assert handoff["department"] == "cardiology" and handoff["reason"] == command["rationale"]
+    assert handoff["graph_id"] is None and handoff["confirmation_item_id"] is None
+    assert act(client, nurse, eid, intake_task, "refer_to_department", **command).json() == handoff
+    assert visit_workflow(client, doctor, eid)["current_handoff_action_id"] == handoff["action_id"]
+    assert work(client, doctor, eid, "doctor_consult")["status"] == "open"
+    assert prescribe(client, doctor, pid, eid, "manual-referral-order").status_code == 201
+    assert db_rows("SELECT graph_id FROM graphs WHERE patient_id = $1", pid) == []
+
+
+def test_manual_handoff_pins_the_pending_t1_and_reopens_after_new_evidence(client):
+    nurse, doctor = (login(client, name) for name in ("nurse-demo", "doctor-demo"))
+    pid, eid = new_visit(client, nurse)
+    graph_id = post(client, nurse, vitals(pid, "first-manual-vitals", spo2=97) | {"encounter_id": eid})
+    waiting_task = work(client, nurse, eid, "t1_review")
+    saved = act(client, nurse, eid, waiting_task, "refer_to_department", department="internal_medicine")
+    assert saved.status_code == 201, saved.text
+    handoff = saved.json()
+    assert handoff["handoff_basis_graph_id"] == graph_id and handoff["graph_id"] is None
+    assert work(client, doctor, eid, "doctor_consult")["status"] == "open"
+    runtime = make_runtime(client, runner=default_registry(FakeModel()))
+    client.portal.call(runtime.drain)
+    assert waiting(client, nurse, pid) == []
+    after = visit_workflow(client, doctor, eid)
+    assert after["current_handoff_action_id"] == handoff["action_id"]
+    assert after["reviews"][0]["graph_id"] == graph_id
+    new_graph = post(client, nurse, vitals(pid, "updated-manual-vitals", spo2=98) | {"encounter_id": eid})
+    assert new_graph != graph_id
+    assert visit_workflow(client, doctor, eid)["current_handoff_action_id"] is None
+    assert work(client, doctor, eid, "doctor_consult")["blocked_reason"] == "nurse_review_pending"
+    stale = act(client, nurse, eid, waiting_task, "refer_to_department", command_id="again", department="neurology")
+    assert (stale.status_code, stale.json()["code"]) == (409, "stale_work_item")
+    new_task = work(client, nurse, eid, "t1_review")
+    resent = act(client, nurse, eid, new_task, "refer_to_department", command_id="updated", department="neurology")
+    assert resent.status_code == 201, resent.text
+    assert visit_workflow(client, doctor, eid)["current_handoff_action_id"] == resent.json()["action_id"]
+
+
 def test_medication_assessment_precondition_is_scoped_and_idempotent(client, db_rows):
     nurse, doctor, pharmacist = (login(client, role) for role in ("nurse-demo", "doctor-demo", "pharmacist-demo"))
     pid, encounter_id = new_visit(client, nurse)
@@ -264,7 +314,8 @@ def test_failed_replacement_keeps_prior_review_readable_and_retry_recovers(clien
     assert visit_workflow(client, doctor, encounter_id)["available_commands"] == []
 
     failed_work = work(client, nurse, encounter_id, "t1_review")
-    [retry_option] = failed["available_commands"]
+    [retry_option] = [option for option in failed["available_commands"] if option["kind"] == "retry_stage"]
+    assert any(option["kind"] == "refer_to_department" for option in failed["available_commands"])
     assert (retry_option["kind"], retry_option["work_item_id"]) == ("retry_stage", failed_work["work_item_id"])
     retry = act(client, nurse, encounter_id, failed_work, "retry_stage")
     assert retry.status_code == 201, retry.text

@@ -1,8 +1,9 @@
 "use client";
 
-import { HeartPulse, MessageSquare, Plus, Trash2 } from "lucide-react";
+import { HeartPulse, MessageSquare, Pencil, Plus, Trash2 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { useEncounter } from "@/components/case-context";
+import { displayDate } from "@/components/common";
 import { MedicationLookup } from "@/components/medication-lookup";
 import { api, ApiError, errorMessage, key, type Schema, type Timeline, type Translate } from "@/lib/api";
 import {
@@ -44,14 +45,56 @@ function Feedback({ status }: { status?: Status }) {
   ) : null;
 }
 
+function useFormPanel(initiallyOpen: boolean, alwaysOpen = false) {
+  const [open, setOpen] = useState(initiallyOpen);
+  const formId = useId();
+  const triggerId = useId();
+
+  return {
+    open: alwaysOpen || open,
+    formId,
+    triggerId,
+    show() {
+      setOpen(true);
+      requestAnimationFrame(() => document.getElementById(formId)?.querySelector<HTMLElement>("input, textarea, select")?.focus());
+    },
+    hide() {
+      if (alwaysOpen) return;
+      setOpen(false);
+      requestAnimationFrame(() => document.getElementById(triggerId)?.focus());
+    },
+  };
+}
+
+function DraftChanged({ t }: { t: Translate }) {
+  return <p className="notice notice-error" role="alert">{t(
+    "A newer record is available. Cancel this edit and open the latest record before saving.",
+    "มีข้อมูลใหม่กว่า ยกเลิกการแก้ไขและเปิดข้อมูลล่าสุดก่อนบันทึก",
+  )}</p>;
+}
+
 export function ComplaintForm({ latest, editable }: { latest?: Schema<"ClinicalText">; editable: boolean }) {
   const { t, saveItem } = useEncounter();
+  const manual = latest?.kind === "chief_complaint" ? latest : undefined;
+  const panel = useFormPanel(!latest);
   const [text, setText] = useState("");
   const [language, setLanguage] = useState(t("en", "th"));
+  const [baseId, setBaseId] = useState(latest?.item_id);
   const write = useSave(t);
+  const changed = !write.busy && baseId !== latest?.item_id;
+  const showForm = editable && panel.open;
+
+  function edit() {
+    setBaseId(latest?.item_id);
+    setText(manual?.text ?? "");
+    setLanguage(manual?.language ?? t("en", "th"));
+    write.clear();
+    panel.show();
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (changed) return;
     const statement = text.trim();
     if (!statement) {
       write.fail(t("Enter the patient's chief complaint.", "ระบุอาการสำคัญของผู้ป่วย"));
@@ -59,21 +102,29 @@ export function ComplaintForm({ latest, editable }: { latest?: Schema<"ClinicalT
     }
     void write.submit(async () => {
       await saveItem({ data_type: "ClinicalText", kind: "chief_complaint", language, text: statement });
-      setText("");
+      panel.hide();
     }, t("Chief complaint saved.", "บันทึกอาการสำคัญแล้ว"));
   }
 
   return (
     <section className="panel stack" aria-labelledby="complaint-title">
-      <div className={styles.heading}><MessageSquare size={19} aria-hidden="true" /><h2 id="complaint-title" tabIndex={-1}>{t("Chief complaint", "อาการสำคัญ")}</h2></div>
-      {latest ? (
-        <div className="stack">
-          <strong>{latest.extracted?.chief_complaint ? t("Extracted chief complaint", "อาการสำคัญที่สรุปจากบทสนทนา") : t("Latest saved statement", "คำบอกเล่าที่บันทึกล่าสุด")}</strong>
-          <p className={styles.evidence} lang={latest.language}>{latest.extracted?.chief_complaint || latest.text}</p>
-        </div>
-      ) : !editable && <p className="muted">{t("No chief complaint recorded.", "ยังไม่ได้บันทึกอาการสำคัญ")}</p>}
-      {editable ? (
-        <form className="stack" onSubmit={submit}>
+      <div className={`${styles.heading} ${styles.editHeading}`}>
+        <MessageSquare size={19} aria-hidden="true" /><h2 id="complaint-title" tabIndex={-1}>{t("Chief complaint", "อาการสำคัญ")}</h2>
+        {editable && !showForm && <button id={panel.triggerId} type="button" className="btn btn-secondary" onClick={edit}>
+          <Pencil size={15} aria-hidden="true" />{manual ? t("Edit chief complaint", "แก้ไขอาการสำคัญ") : t("Record patient’s own words", "บันทึกคำบอกเล่าของผู้ป่วย")}
+        </button>}
+      </div>
+      {manual ? <div className={styles.statement}>
+        <strong>{t("Patient’s own words", "คำบอกเล่าของผู้ป่วย")}</strong>
+        <p className={styles.evidence} lang={manual.language}>{manual.text}</p>
+      </div> : latest?.extracted?.chief_complaint ? <div className={styles.statement}>
+        <strong>{t("Extracted chief complaint", "อาการสำคัญที่สรุปจากบทสนทนา")}</strong>
+        <p className={styles.evidence} lang={latest.language}>{latest.extracted.chief_complaint}</p>
+      </div> : latest?.kind === "intake_conversation" ? <p><a className="text-link" href="#voice-transcript-title">
+        {t("Review the recorded transcript", "ดูบทสนทนาที่บันทึกไว้")}
+      </a></p> : !showForm && <p className="muted">{t("No chief complaint recorded.", "ยังไม่ได้บันทึกอาการสำคัญ")}</p>}
+      {showForm ? (
+        <form id={panel.formId} className="stack" onSubmit={submit}>
           <label className="field">
             <span>{t("Patient’s own words", "คำบอกเล่าของผู้ป่วย")}</span>
             <textarea value={text} onChange={(event) => setText(event.target.value)} rows={4} required
@@ -83,12 +134,18 @@ export function ComplaintForm({ latest, editable }: { latest?: Schema<"ClinicalT
             <span>{t("Statement language", "ภาษาของคำบอกเล่า")}</span>
             <select value={language} onChange={(event) => setLanguage(event.target.value)}>
               <option value="th">ไทย</option><option value="en">English</option>
+              {manual?.language && !["th", "en"].includes(manual.language) && <option value={manual.language}>{manual.language}</option>}
             </select>
           </label>
-          <Feedback status={write.status} />
-          <div className={styles.formActions}><button className="btn btn-primary" disabled={write.busy} type="submit">{write.busy ? t("Saving…", "กำลังบันทึก…") : t("Save chief complaint", "บันทึกอาการสำคัญ")}</button></div>
+          {changed && <DraftChanged t={t} />}
+          <Feedback status={write.status?.kind === "error" ? write.status : undefined} />
+          <div className={styles.formActions}>
+            {latest && <button className="btn btn-secondary" disabled={write.busy} type="button" onClick={() => { write.clear(); panel.hide(); }}>{t("Cancel", "ยกเลิก")}</button>}
+            <button className="btn btn-primary" disabled={write.busy || changed} type="submit">{write.busy ? t("Saving…", "กำลังบันทึก…") : t("Save chief complaint", "บันทึกอาการสำคัญ")}</button>
+          </div>
         </form>
       ) : null}
+      {!showForm && <Feedback status={write.status} />}
     </section>
   );
 }
@@ -116,26 +173,76 @@ export function IntakeDetails({ transcript }: { transcript?: Schema<"ClinicalTex
 }
 
 const VITALS = [
+  { key: "spo2", en: "Oxygen saturation (SpO₂)", th: "ความอิ่มตัวของออกซิเจน (SpO₂)", unit: "%", min: 0, max: 100 },
   { key: "sbp", en: "Systolic BP", th: "ความดันตัวบน", unit: "mmHg", min: 0, max: 400 },
   { key: "dbp", en: "Diastolic BP", th: "ความดันตัวล่าง", unit: "mmHg", min: 0, max: 300 },
   { key: "heart_rate", en: "Heart rate", th: "อัตราการเต้นหัวใจ", unit: "bpm", min: 0, max: 400 },
   { key: "resp_rate", en: "Respiratory rate", th: "อัตราการหายใจ", unit: "/min", min: 0, max: 100 },
   { key: "temp_c", en: "Temperature", th: "อุณหภูมิ", unit: "°C", min: 20, max: 46 },
-  { key: "spo2", en: "Oxygen saturation", th: "ความอิ่มตัวของออกซิเจน", unit: "%", min: 0, max: 100 },
   { key: "pain_score", en: "Pain score", th: "คะแนนความปวด", unit: "/10", min: 0, max: 10 },
   { key: "weight_kg", en: "Weight", th: "น้ำหนัก", unit: "kg", min: 0.01, max: 500 },
   { key: "height_cm", en: "Height", th: "ส่วนสูง", unit: "cm", min: 0.01, max: 260 },
 ] as const;
 
 type Vital = (typeof VITALS)[number]["key"];
+const vitalAlertRule: Partial<Record<Vital, string>> = {
+  spo2: "vitals.spo2_", sbp: "vitals.sbp_", heart_rate: "vitals.hr_", resp_rate: "vitals.rr_", temp_c: "vitals.temp_",
+};
+const coreVitals = new Set<Vital>(["spo2", "sbp", "dbp", "heart_rate", "resp_rate", "temp_c"]);
+
+export function VitalSignsCards({ vitals }: { vitals?: Schema<"Vitals"> }) {
+  const { t, workflow } = useEncounter();
+  if (!vitals) return <p className="muted">{t("No vital signs recorded.", "ยังไม่ได้บันทึกสัญญาณชีพ")}</p>;
+  const alerts = (workflow.alerts ?? []).flatMap(output => output.alerts ?? [])
+    .filter(alert => alert.evidence?.includes(vitals.item_id));
+
+  return <div className="stack compact">
+    <div className={styles.recordedMeta}>
+      <strong>{t("Latest saved measurements", "ค่าวัดที่บันทึกล่าสุด")}</strong>
+      <time dateTime={vitals.available_at}>{displayDate(vitals.available_at, t("en", "th"))}</time>
+    </div>
+    <dl className={`${styles.measurements} ${styles.vitalBoard}`}>
+      {VITALS.filter(({ key }) => coreVitals.has(key) || vitals[key] != null).map(({ key, en, th, unit }) => {
+        const prefix = vitalAlertRule[key];
+        const matches = prefix ? alerts.filter(alert => alert.rule_id.startsWith(prefix)) : [];
+        const severity = matches.some(alert => alert.severity === "critical") ? "critical"
+          : matches.some(alert => alert.severity === "warning") ? "warning" : undefined;
+        const value = vitals[key];
+        return <div key={key} data-severity={severity}>
+          <dt>{t(en, th)}</dt>
+          <dd>{value == null ? <span className={styles.missingVital}>{t("Not recorded", "ยังไม่ได้บันทึก")}</span>
+            : <>{value}<small>{unit}</small></>}</dd>
+          {severity && <small className={styles.vitalFlag}>{severity === "critical" ? t("Critical flag", "สัญญาณวิกฤต") : t("Warning flag", "สัญญาณเฝ้าระวัง")}</small>}
+        </div>;
+      })}
+    </dl>
+  </div>;
+}
 
 export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; editable: boolean }) {
   const { t, saveItem } = useEncounter();
+  const panel = useFormPanel(!latest);
   const [draft, setDraft] = useState<Partial<Record<Vital, string>>>({});
+  const [baseId, setBaseId] = useState(latest?.item_id);
   const write = useSave(t);
+  const changed = !write.busy && baseId !== latest?.item_id;
+  const showForm = editable && panel.open;
+
+  function edit() {
+    setBaseId(latest?.item_id);
+    const values: Partial<Record<Vital, string>> = {};
+    for (const { key } of VITALS) {
+      const recorded = latest?.[key];
+      if (recorded != null) values[key] = String(recorded);
+    }
+    setDraft(values);
+    write.clear();
+    panel.show();
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (changed) return;
     const values: Partial<Record<Vital, number>> = {};
     for (const field of VITALS) {
       const raw = draft[field.key];
@@ -153,23 +260,21 @@ export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; ed
     }
     void write.submit(async () => {
       await saveItem({ data_type: "Vitals", ...values });
-      setDraft({});
+      panel.hide();
     }, t("Vital signs saved.", "บันทึกสัญญาณชีพแล้ว"));
   }
 
   return (
     <section className="panel stack" aria-labelledby="vitals-title">
-      <div className={styles.heading}><HeartPulse size={19} aria-hidden="true" /><h2 id="vitals-title" tabIndex={-1}>{t("Vital signs", "สัญญาณชีพ")}</h2></div>
-      {latest ? (
-        <div className="stack">
-          <strong>{t("Latest saved measurements", "ค่าวัดที่บันทึกล่าสุด")}</strong>
-          <dl className={styles.measurements}>
-            {VITALS.map(({ key, en, th, unit }) => latest[key] == null ? null : <div key={key}><dt>{t(en, th)}</dt><dd>{latest[key]} {unit}</dd></div>)}
-          </dl>
-        </div>
-      ) : !editable && <p className="muted">{t("No vital signs recorded.", "ยังไม่ได้บันทึกสัญญาณชีพ")}</p>}
-      {editable ? (
-        <form className="stack" onSubmit={submit}>
+      <div className={`${styles.heading} ${styles.editHeading}`}>
+        <HeartPulse size={19} aria-hidden="true" /><h2 id="vitals-title" tabIndex={-1}>{t("Vital signs", "สัญญาณชีพ")}</h2>
+        {editable && !showForm && <button id={panel.triggerId} type="button" className="btn btn-secondary" onClick={edit}>
+          <Pencil size={15} aria-hidden="true" />{t("Edit vital signs", "แก้ไขสัญญาณชีพ")}
+        </button>}
+      </div>
+      {(latest || !showForm) && <VitalSignsCards vitals={latest} />}
+      {showForm ? (
+        <form id={panel.formId} className="stack" onSubmit={submit}>
           <div className={styles.vitalsGrid}>
             {VITALS.map(({ key, en, th, unit, min, max }) => (
               <label className="field" key={key}>
@@ -179,10 +284,15 @@ export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; ed
               </label>
             ))}
           </div>
-          <Feedback status={write.status} />
-          <div className={styles.formActions}><button className="btn btn-primary" disabled={write.busy} type="submit">{write.busy ? t("Saving…", "กำลังบันทึก…") : t("Save vital signs", "บันทึกสัญญาณชีพ")}</button></div>
+          {changed && <DraftChanged t={t} />}
+          <Feedback status={write.status?.kind === "error" ? write.status : undefined} />
+          <div className={styles.formActions}>
+            {latest && <button className="btn btn-secondary" disabled={write.busy} type="button" onClick={() => { write.clear(); panel.hide(); }}>{t("Cancel", "ยกเลิก")}</button>}
+            <button className="btn btn-primary" disabled={write.busy || changed} type="submit">{write.busy ? t("Saving…", "กำลังบันทึก…") : t("Save vital signs", "บันทึกสัญญาณชีพ")}</button>
+          </div>
         </form>
       ) : null}
+      {!showForm && <Feedback status={write.status} />}
     </section>
   );
 }
@@ -201,11 +311,19 @@ function useMedicationDraft<T extends keyof MedicationEvidence>(type: T, latest:
   });
   const conflict = !write.busy && (rejected || (observed !== base.id && observed !== base.previous));
 
-  function save(values: { data_type: T; [key: string]: unknown }, success: string) {
+  function start() {
+    reset(latest);
+    setBase({ id: observed });
+    setRejected(false);
+    write.clear();
+  }
+
+  function save(values: { data_type: T; [key: string]: unknown }, success: string, saved: () => void) {
     if (conflict || reloading) return;
     void write.submit(async () => {
       const result = await saveItem(values, { expectedLatestItemId: base.id });
       setBase({ id: result.item_id, previous: observed });
+      saved();
     }, success);
   }
 
@@ -227,7 +345,7 @@ function useMedicationDraft<T extends keyof MedicationEvidence>(type: T, latest:
     }
   }
 
-  return { ...write, conflict, reloading, reload, save, disabled: write.busy || conflict || reloading };
+  return { ...write, conflict, reloading, reload, save, start, disabled: write.busy || conflict || reloading };
 }
 
 function MedicationConflict({ reloading, reload }: { reloading: boolean; reload: () => void }) {
@@ -240,11 +358,15 @@ function MedicationConflict({ reloading, reload }: { reloading: boolean; reload:
   </div>;
 }
 
-export function AllergiesForm({ editable }: { editable: boolean }) {
+type MedicationFormProps = { editable: boolean; insideEditor?: boolean };
+
+export function AllergiesForm({ editable, insideEditor }: MedicationFormProps) {
   const titleId = useId();
   const { t, timeline, workflow } = useEncounter();
   const encounterId = workflow.encounter.encounter_id;
   const latest = latestVisitMedicationEvidence(timeline, encounterId, "AllergyHistory");
+  const panel = useFormPanel(!latest, insideEditor);
+  const showForm = editable && panel.open;
   const longitudinal = allergyEvidence(timeline);
   const extraAssessments = [...longitudinal.latest, ...longitudinal.carried].filter((record) => record.item_id !== latest?.item_id);
   const [assessment, setAssessment] = useState<Schema<"AllergyStatus">>(latest?.status ?? "unknown");
@@ -262,21 +384,26 @@ export function AllergiesForm({ editable }: { editable: boolean }) {
       return;
     }
     write.save({ data_type: "AllergyHistory", status: assessment, allergens },
-      t("Allergy history saved.", "บันทึกประวัติแพ้ยาแล้ว"));
+      t("Allergy history saved.", "บันทึกประวัติแพ้ยาแล้ว"), panel.hide);
   }
 
   return (
     <section className="panel stack" aria-labelledby={titleId}>
-      <div className={styles.heading}><h2 id={titleId}>{t("Medication allergies", "ประวัติแพ้ยา")}</h2></div>
-      {latest ? <p className={styles.evidence}>{allergyEvidenceLabel(latest, encounterId, t)}</p>
-        : !editable && <p className="muted">{t("No allergy assessment recorded.", "ยังไม่ได้บันทึกการประเมินประวัติแพ้ยา")}</p>}
+      <div className={`${styles.heading} ${styles.editHeading}`}>
+        <h2 id={titleId}>{t("Medication allergies", "ประวัติแพ้ยา")}</h2>
+        {editable && !showForm && <button id={panel.triggerId} type="button" className="btn btn-secondary" onClick={() => { write.start(); panel.show(); }}>
+          <Pencil size={15} aria-hidden="true" />{t("Edit allergy history", "แก้ไขประวัติแพ้ยา")}
+        </button>}
+      </div>
+      {latest ? <p className={`${styles.evidence} badge${latest.status === "present" ? " badge-danger" : ""}`}>{allergyEvidenceLabel(latest, encounterId, t)}</p>
+        : !showForm && <p className="muted">{t("No allergy assessment recorded.", "ยังไม่ได้บันทึกการประเมินประวัติแพ้ยา")}</p>}
       {!!extraAssessments.length && <ul className={styles.allergyEvidence} aria-label={t("Other relevant allergy assessments", "การประเมินประวัติแพ้ยาอื่นที่เกี่ยวข้อง")}>
         {extraAssessments.map((record) => <li key={record.item_id} className={record.status === "present" ? "badge badge-danger" : "badge"}>
           {allergyEvidenceLabel(record, encounterId, t)}
         </li>)}
       </ul>}
-      {editable ? (
-        <form className="stack" onSubmit={submit}>
+      {showForm ? (
+        <form id={panel.formId} className="stack" onSubmit={submit}>
           <label className="field">
             <span>{t("Allergy assessment", "ผลการสอบถามประวัติแพ้ยา")}</span>
             <select value={assessment} onChange={(event) => setAssessment(event.target.value as Schema<"AllergyStatus">)}>
@@ -290,9 +417,13 @@ export function AllergiesForm({ editable }: { editable: boolean }) {
           ) : null}
           {write.conflict && <MedicationConflict reloading={write.reloading} reload={() => void write.reload()} />}
           <Feedback status={write.conflict && write.status?.kind === "success" ? undefined : write.status} />
-          <div><button className="btn btn-secondary" disabled={write.disabled} type="submit">{write.busy ? t("Saving…", "กำลังบันทึก…") : t("Save allergy history", "บันทึกประวัติแพ้ยา")}</button></div>
+          <div className={styles.formActions}>
+            {latest && !insideEditor && <button className="btn btn-secondary" disabled={write.busy || write.reloading} type="button" onClick={() => { write.clear(); panel.hide(); }}>{t("Cancel", "ยกเลิก")}</button>}
+            <button className="btn btn-primary" disabled={write.disabled} type="submit">{write.busy ? t("Saving…", "กำลังบันทึก…") : t("Save allergy history", "บันทึกประวัติแพ้ยา")}</button>
+          </div>
         </form>
       ) : null}
+      {!showForm && <Feedback status={write.status} />}
     </section>
   );
 }
@@ -308,10 +439,12 @@ function loadRows(record?: Schema<"HomeMedicationReview">, startId = 0): HomeRow
   })) : [newRow(startId)];
 }
 
-export function HomeMedsForm({ editable }: { editable: boolean }) {
+export function HomeMedsForm({ editable, insideEditor }: MedicationFormProps) {
   const titleId = useId();
   const { t, timeline, workflow } = useEncounter();
   const latest = latestVisitMedicationEvidence(timeline, workflow.encounter.encounter_id, "HomeMedicationReview");
+  const panel = useFormPanel(!latest, insideEditor);
+  const showForm = editable && panel.open;
   const rowSequence = useRef(Math.max(latest?.entries.length ?? 0, 1));
   const [listed, setListed] = useState(!latest || latest.entries.length > 0);
   const [rows, setRows] = useState<HomeRow[]>(() => loadRows(latest));
@@ -349,18 +482,30 @@ export function HomeMedsForm({ editable }: { editable: boolean }) {
       expected_order: use === "taking" && expected,
     })) : [];
     write.save({ data_type: "HomeMedicationReview", entries },
-      t("Home medication review saved.", "บันทึกการทบทวนยาที่ใช้อยู่แล้ว"));
+      t("Home medication review saved.", "บันทึกการทบทวนยาที่ใช้อยู่แล้ว"), panel.hide);
   }
 
   return (
     <section className="panel stack" aria-labelledby={titleId}>
-      <div className={styles.heading}><h2 id={titleId}>{t("Home medications", "ยาที่ใช้ก่อนมารับบริการ")}</h2></div>
-      {latest ? (latest.entries.length ? <ul>
-        {latest.entries.map(({ medication, current_use }, index) => <li key={`${medication.name}-${index}`}>{medication.name} ({homeMedicationUseLabel(t, current_use)})</li>)}
+      <div className={`${styles.heading} ${styles.editHeading}`}>
+        <h2 id={titleId}>{t("Home medications", "ยาที่ใช้ก่อนมารับบริการ")}</h2>
+        {editable && !showForm && <button id={panel.triggerId} type="button" className="btn btn-secondary" onClick={() => { write.start(); panel.show(); }}>
+          <Pencil size={15} aria-hidden="true" />{t("Edit home medication review", "แก้ไขรายการยาที่ใช้อยู่")}
+        </button>}
+      </div>
+      {latest ? (latest.entries.length ? <ul className={styles.medicationSummary}>
+        {latest.entries.map(({ medication, current_use }, index) => {
+          const dose = [medication.dose_value, medication.dose_unit].filter(value => value != null && value !== "").join(" ");
+          const details = [dose, medication.route, medication.frequency].filter(Boolean).join(" · ");
+          return <li key={`${medication.name}-${index}`}>
+            <div><strong>{medication.name}</strong>{details && <p className="muted">{details}</p>}</div>
+            <span className="badge">{homeMedicationUseLabel(t, current_use)}</span>
+          </li>;
+        })}
       </ul> : <p>{t("No home medications reported in the saved review.", "ไม่พบรายการยาที่ใช้อยู่ในการทบทวนที่บันทึกไว้")}</p>)
-        : !editable && <p className="muted">{t("No home medication review recorded.", "ยังไม่ได้บันทึกการทบทวนยาที่ใช้อยู่")}</p>}
-      {editable ? (
-        <form className="stack" onSubmit={submit}>
+        : !showForm && <p className="muted">{t("No home medication review recorded.", "ยังไม่ได้บันทึกการทบทวนยาที่ใช้อยู่")}</p>}
+      {showForm ? (
+        <form id={panel.formId} className="stack" onSubmit={submit}>
           <label className="field">
             <span>{t("Home medication review", "การทบทวนยาที่ใช้อยู่")}</span>
             <select value={listed ? "listed" : "none"} onChange={(event) => setListed(event.target.value === "listed")}>
@@ -428,9 +573,13 @@ export function HomeMedsForm({ editable }: { editable: boolean }) {
           ) : null}
           {write.conflict && <MedicationConflict reloading={write.reloading} reload={() => void write.reload()} />}
           <Feedback status={write.conflict && write.status?.kind === "success" ? undefined : write.status} />
-          <div><button className="btn btn-secondary" disabled={write.disabled} type="submit">{write.busy ? t("Saving…", "กำลังบันทึก…") : t("Save home medication review", "บันทึกการทบทวนยาที่ใช้อยู่")}</button></div>
+          <div className={styles.formActions}>
+            {latest && !insideEditor && <button className="btn btn-secondary" disabled={write.busy || write.reloading} type="button" onClick={() => { write.clear(); panel.hide(); }}>{t("Cancel", "ยกเลิก")}</button>}
+            <button className="btn btn-primary" disabled={write.disabled} type="submit">{write.busy ? t("Saving…", "กำลังบันทึก…") : t("Save home medication review", "บันทึกการทบทวนยาที่ใช้อยู่")}</button>
+          </div>
         </form>
       ) : null}
+      {!showForm && <Feedback status={write.status} />}
     </section>
   );
 }
@@ -440,8 +589,8 @@ export function MedicationEvidenceEditor() {
   return <details className={`panel ${styles.medicationEditor}`}>
     <summary>{t("Update live medication evidence", "อัปเดตข้อมูลการใช้ยาปัจจุบัน")}</summary>
     <div className={styles.sharedEditors}>
-      <AllergiesForm editable />
-      <HomeMedsForm editable />
+      <AllergiesForm editable insideEditor />
+      <HomeMedsForm editable insideEditor />
     </div>
   </details>;
 }

@@ -1,5 +1,6 @@
 """Managed encounter commands and reads. The route owns the commit."""
 
+from typing import Literal
 from uuid import uuid4
 
 from medx_contracts import StaffRole, TypeName
@@ -12,6 +13,7 @@ from medx_contracts.workflow import (
     EncounterWorkflow,
     HoldPrescription,
     RecordPharmacyReview,
+    ReferToDepartment,
     RetryStage,
     WorkflowCommand,
     WorkflowCommandOption,
@@ -128,7 +130,9 @@ async def open_encounter(
 
 async def record_action(
     session: AsyncSession, encounter: models.Encounter, actor_id: str, kind: str, *,
-    reviewed_order_ids: list[str] | None = None, snapshot_hash: str | None = None, **references,
+    reviewed_order_ids: list[str] | None = None, snapshot_hash: str | None = None,
+    department: str | None = None, handoff_source: Literal["manual", "checkpoint"] | None = None,
+    handoff_basis_graph_id: str | None = None, **references,
 ) -> EncounterActionView:
     action = models.EncounterAction(
         action_id=f"a-{uuid4().hex}", encounter_id=encounter.encounter_id, kind=kind, actor_id=actor_id,
@@ -136,6 +140,7 @@ async def record_action(
     )
     view = EncounterActionView.model_validate(action).model_copy(update={
         "reviewed_order_ids": reviewed_order_ids or [], "snapshot_hash": snapshot_hash,
+        "department": department, "handoff_source": handoff_source, "handoff_basis_graph_id": handoff_basis_graph_id,
     })
     if "receipt" not in references:
         action.receipt = view.model_dump(mode="json")
@@ -171,6 +176,7 @@ async def workflow_view(session: AsyncSession, encounter_id: str, user: models.U
         alerts[row.output_id] = row
         alert_graph_ids.setdefault(row.output_id, set()).add(graph_id)
     latest = await state.attempts(session, encounter_id)
+    handoff = state.current_handoff(history, latest.get(Stage.T1))
     orders = await state.active_orders(session, encounter)
     holds = state.outstanding_holds(history)
     reviews = []
@@ -195,9 +201,11 @@ async def workflow_view(session: AsyncSession, encounter_id: str, user: models.U
         alerts=[store.load_output(row) for row in alerts.values()],
         alert_graph_ids={output_id: sorted(ids) for output_id, ids in alert_graph_ids.items()},
         active_order_ids=sorted(orders), reviews=reviews,
+        current_handoff_action_id=handoff.action_id if handoff else None,
         available_commands=_available_commands(
             user, work, latest, orders, holds,
             can_retire=not await _active_voice(session, encounter.patient_id, encounter_id, lock=False),
+            can_refer=handoff is None and not _closed(history),
         ),
     )
 
@@ -253,24 +261,29 @@ async def check_order(
         if order is None or actor.user_id != order.payload.get("ordered_by"):
             raise ApiError(403, "Only the ordering doctor may revise this held prescription.", "not_prescribing_doctor")
         return hold
-    if any(a.kind in ("completed_no_medication", "pharmacy_review_recorded") for a in history):
+    if _closed(history):
         raise ApiError(409, "This encounter already has a completed disposition.", "encounter_closed")
     if item.supersedes_item_id is not None:
         raise ApiError(409, "This prescription has no open hold to resolve.", "invalid_transition")
     latest = await state.attempts(session, encounter.encounter_id)
     if state.current_handoff(history, latest.get(Stage.T1)) is None:
         raise ApiError(409, "The nurse's current handoff is still required.", "pending_review_exists")
-    if any(stage in latest and not latest[stage].has_decision for stage in (Stage.T1, Stage.T2)):
+    if Stage.T2 in latest and not latest[Stage.T2].has_decision:
         raise ApiError(409, "Complete the current clinical review before prescribing.", "pending_review_exists")
     return None
 
 
 _COMMANDS = {
     "complete_no_medication": Action.COMPLETE_ENCOUNTER,
+    "refer_to_department": Action.REFER_TO_DEPARTMENT,
     "hold_prescription": Action.HOLD_PRESCRIPTION,
     "record_pharmacy_review": Action.RECORD_PHARMACY_REVIEW,
     "retry_stage": Action.RETRY_WORK_ITEM,
 }
+
+
+def _closed(history: list[models.EncounterAction]) -> bool:
+    return any(action.kind in ("completed_no_medication", "pharmacy_review_recorded") for action in history)
 
 
 def _owns_work(user: models.User, work: models.WorkItem) -> bool:
@@ -281,7 +294,7 @@ def _owns_work(user: models.User, work: models.WorkItem) -> bool:
 
 def _available_commands(
     user: models.User, work: list[models.WorkItem], latest: dict[Stage, state.Attempt],
-    orders: dict[str, models.DataItem], holds: dict[str, models.EncounterAction], *, can_retire: bool,
+    orders: dict[str, models.DataItem], holds: dict[str, models.EncounterAction], *, can_retire: bool, can_refer: bool,
 ) -> list[WorkflowCommandOption]:
     options = []
     for item in work:
@@ -292,12 +305,13 @@ def _available_commands(
         attempt = latest.get(stage)
         if stage is not None and (attempt is None or attempt.job.id != item.compile_job_id or attempt.has_decision):
             continue
+        if can_refer and item.kind in (WorkKind.INTAKE, WorkKind.T1_REVIEW):
+            suggested["refer_to_department"] = []
         if attempt is not None and attempt.blocked_reason in state.RETRY_REASONS:
             if attempt.blocked_reason == item.blocked_reason:
                 suggested["retry_stage"] = []
         elif item.kind == WorkKind.DOCTOR_CONSULT and item.status == WorkStatus.OPEN and not orders and can_retire:
-            if all(latest[stage].has_decision for stage in (Stage.T1, Stage.T2) if stage in latest):
-                suggested["complete_no_medication"] = []
+            suggested["complete_no_medication"] = []
         elif item.kind == WorkKind.PHARMACY_REVIEW and attempt is not None and attempt.blocked_reason is None:
             eligible = sorted(set(orders) - holds.keys())
             if eligible and (item.status == WorkStatus.OPEN or item.blocked_reason == "active_hold"):
@@ -388,6 +402,21 @@ async def apply_command(
         await _retire(session, encounter)
         action_kind = "completed_no_medication"
         references["reason"] = command.note
+    elif isinstance(command, ReferToDepartment):
+        history = await state.actions(session, encounter)
+        t1 = (await state.attempts(session, encounter_id)).get(Stage.T1)
+        if (work.kind not in (WorkKind.INTAKE, WorkKind.T1_REVIEW) or _closed(history)
+                or state.current_handoff(history, t1) is not None):
+            raise ApiError(409, "Open the current nurse intake before choosing a department.", "invalid_transition")
+        action_kind = "nurse_handoff"
+        references.update(
+            graph_id=t1.graph.graph_id if t1 and t1.graph else None,
+            checkpoint_node_id=None,
+            department=command.department.value,
+            handoff_source="manual",
+            handoff_basis_graph_id=t1.job.graph_id if t1 else None,
+            reason=(command.rationale or "").strip() or None,
+        )
     elif isinstance(command, HoldPrescription):
         _, reviewed = await _pharmacy_basis(session, encounter, work, allow_held=True)
         if command.order_item_id not in reviewed:

@@ -1,6 +1,6 @@
 # Contract ↔ backend ↔ tasks ↔ roles
 
-What maps to what in the MedX backend, as of 28 Nov 2026 (contract v1.8.0; `backend/tests/test_docs.py` keeps Tables 1 and 2 complete). How to call each endpoint is in [README.md](README.md).
+What maps to what in the MedX backend, as of 28 Nov 2026 (contract v1.9.0; `backend/tests/test_docs.py` keeps Tables 1 and 2 complete). How to call each endpoint is in [README.md](README.md).
 
 Paths: backend code is under `backend/src/medx_backend/`, backend tests under `backend/tests/`, the contract under `src/medx_contracts/`. Task IDs are in the Notion "Tasks" database. `backend/tests/test_docs.py` fails if a contract or internal endpoint is missing from Table 1 or 2.
 
@@ -66,6 +66,7 @@ From `permissions.py:RULES` and `KIND_SCOPES`. ✓ = allowed. Services can only 
 | `read_patient` (patients, timeline, graphs, Snapshots, checkpoints, confirmations, queue, file download, medication catalogue and screening) | ✓ | ✓ | ✓ | ✓ | | |
 | `create_patient` | ✓ | ✓ | | ✓ | | |
 | `complete_encounter` | | ✓ | | | | |
+| `refer_to_department` | ✓ | | | | | |
 | `hold_prescription` | | | ✓ | | | |
 | `record_pharmacy_review` | | | ✓ | | | |
 | `retry_work_item` (ownership and assignment checks apply to clinical staff) | ✓ | ✓ | ✓ | ✓ | | |

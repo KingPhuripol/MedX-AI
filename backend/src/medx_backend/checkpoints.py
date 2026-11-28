@@ -396,12 +396,13 @@ async def decide(session: AsyncSession, cid: str, body: DecisionRequest, user: m
             session, confirmation.patient_id, confirmation.encounter_id,
         )
     if encounter is not None:
-        if confirmation.actor_role == StaffRole.NURSE and any(
-            output.output_type == TypeName.DEPARTMENT_SUGGESTION for output in confirmation.accepted()
-        ):
+        department = next((output.department for output in confirmation.accepted()
+                           if output.output_type == TypeName.DEPARTMENT_SUGGESTION), None)
+        if confirmation.actor_role == StaffRole.NURSE and department is not None:
             await workflow.record_action(
                 session, encounter, user.user_id, "nurse_handoff", graph_id=graph_id,
                 checkpoint_node_id=node_id, confirmation_item_id=confirmation.item_id,
+                department=department, handoff_source="checkpoint",
             )
         await workflow.reconcile_encounter(session, encounter.encounter_id, emit=False)
     await decision_events(session, confirmation)

@@ -1,7 +1,7 @@
 'use client';
 
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Plus, RefreshCw, Search } from 'lucide-react';
+import { ArrowRight, ChevronRight, Plus, RefreshCw, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -224,33 +224,36 @@ export function Worklist() {
           <div className={styles.emptyCopy}><h3>{t('No matching work', 'ไม่พบงานที่ตรงกับการค้นหา')}</h3><p>{t('Change the search or filters to see other encounters.', 'ปรับคำค้นหรือตัวกรองเพื่อดูการรับบริการอื่น')}</p></div>
           <button type="button" className="btn btn-secondary" onClick={clearFilters}>{t('Reset search and filters', 'ล้างการค้นหาและตัวกรอง')}</button>
         </div> : <div className={styles.rows}>
-          {displayed.map(({ id, tasks, workflow, patient, ready: isReady, critical }) => {
+          {displayed.map(({ id, tasks, workflow, patient, critical }) => {
             const updated = tasks.reduce((latest, task) => latest > task.updated_at ? latest : task.updated_at, '');
             const timestamp = workflow?.encounter.opened_at || updated;
             const elapsed = formatElapsed(timestamp, now, elapsedFormatter);
-            const reviewPrescription = user.role === 'pharmacist' && tasks.some(task => task.kind === 'pharmacy_review' && task.status === 'open');
-            const openLabel = reviewPrescription ? t('Review prescription', 'ตรวจใบสั่งยา') : t('Open visit', 'เปิดเคส');
-            return <article className={`queue-row ${styles.row}`} key={id} data-critical={critical || undefined}>
-              <div className={styles.rowDetails}>
-                <div className={styles.rowTitle}>
-                  <span className={styles.reference} title={id}>{id}</span>
-                  <h3>{patient?.display_name || workflow?.encounter.patient_id || t('Patient name loading', 'กำลังโหลดชื่อผู้ป่วย')}</h3>
-                  <div className={styles.status}>
-                    {critical && <span className={styles.pill} data-tone="critical">{t('Critical alert', 'สัญญาณเตือนวิกฤต')}</span>}
-                    {tasks.map(task => <span className={styles.pill} data-tone={task.status} key={task.work_item_id}>{WorkLabel(task.kind, t)}{task.status === 'blocked' && <> · {BlockedLabel(task.blocked_reason, t)}</>}</span>)}
+            const nameId = `queue-name-${id}`;
+            const referenceId = `queue-id-${id}`;
+            const statusId = `queue-status-${id}`;
+            return <article className="queue-row" key={id}>
+              <Link className={styles.row} href={`/encounters/${key(id)}`} aria-labelledby={`${nameId} ${referenceId}`} aria-describedby={statusId} data-critical={critical || undefined}>
+                <div className={styles.rowDetails}>
+                  <div className={styles.rowTitle}>
+                    <span className={styles.reference} id={referenceId} title={id}>{id}</span>
+                    <h3 id={nameId}>{patient?.display_name || workflow?.encounter.patient_id || t('Patient name loading', 'กำลังโหลดชื่อผู้ป่วย')}</h3>
+                    <div className={styles.status} id={statusId}>
+                      {critical && <span className={styles.pill} data-tone="critical">{t('Critical alert', 'สัญญาณเตือนวิกฤต')}</span>}
+                      {tasks.map(task => <span className={styles.pill} data-tone={task.status} key={task.work_item_id}>{WorkLabel(task.kind, t)}{task.status === 'blocked' && <> · {BlockedLabel(task.blocked_reason, t)}</>}</span>)}
+                    </div>
                   </div>
+                  {workflow && <div className={styles.meta}>
+                    <span>{workflow.encounter.retired_at ? t('Previous intake', 'การรับผู้ป่วยครั้งก่อน') : t('Opened', 'เปิดเคสเมื่อ')}</span>
+                    <time dateTime={workflow.encounter.opened_at}>{displayDate(workflow.encounter.opened_at, language)}</time>
+                  </div>}
                 </div>
-                {workflow && <div className={styles.meta}>
-                  <span>{workflow.encounter.retired_at ? t('Previous intake', 'การรับผู้ป่วยครั้งก่อน') : t('Opened', 'เปิดเคสเมื่อ')}</span>
-                  <time dateTime={workflow.encounter.opened_at}>{displayDate(workflow.encounter.opened_at, language)}</time>
-                </div>}
-              </div>
-              <div className={styles.rowEnd}>
-                {elapsed && <time className={styles.elapsed} dateTime={timestamp} title={displayDate(timestamp, language)}>
-                  {workflow ? t(`Opened ${elapsed}`, `เปิดเคส ${elapsed}`) : t(`Updated ${elapsed}`, `อัปเดต ${elapsed}`)}
-                </time>}
-                <Link className={`btn ${isReady ? 'btn-primary' : 'btn-secondary'} ${styles.open}`} href={`/encounters/${key(id)}`}>{openLabel}</Link>
-              </div>
+                <div className={styles.rowEnd}>
+                  {elapsed && <time className={styles.elapsed} dateTime={timestamp} title={displayDate(timestamp, language)}>
+                    {workflow ? t(`Opened ${elapsed}`, `เปิดเคส ${elapsed}`) : t(`Updated ${elapsed}`, `อัปเดต ${elapsed}`)}
+                  </time>}
+                  <ChevronRight className={styles.indicator} size={18} aria-hidden/>
+                </div>
+              </Link>
             </article>;
           })}
         </div>}

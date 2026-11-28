@@ -137,6 +137,8 @@ The Executor sets `data_policy` from the inputs. It never uses `cites`, because 
 
 **Decision.** `DepartmentSuggestion.department` is a string until the department mapping table exists (proposal D9). At that point it becomes an enum, which is a breaking change, so it should be done before Sem2 evaluation.
 
+The staff referral action has its own list of supported destinations from the nurse design. A staff choice creates a `nurse_handoff` receipt with the T1 basis if one exists. The doctor worklist carries the same encounter and the recorded department. Model suggestion and checkpoint payloads retain the original department field.
+
 ### C9. CT-RATE and BraTS default to `local_only`
 
 **Decision.**

@@ -110,9 +110,16 @@ def outstanding_holds(history: list[models.EncounterAction]) -> dict[str, models
 def current_handoff(
     history: list[models.EncounterAction], t1: Attempt | None,
 ) -> models.EncounterAction | None:
-    if t1 is None or not t1.has_decision:
-        return None
-    return next((a for a in history if a.kind == "nurse_handoff" and a.graph_id == t1.job.graph_id), None)
+    basis = t1.job.graph_id if t1 is not None else None
+    for action in reversed(history):
+        if action.kind != "nurse_handoff":
+            continue
+        if action.receipt.get("handoff_source") == "manual":
+            if action.receipt.get("handoff_basis_graph_id") == basis:
+                return action
+        elif t1 is not None and t1.has_decision and action.graph_id == basis:
+            return action
+    return None
 
 
 def actionable_review(encounter_id, graph_id, node_id):
@@ -216,7 +223,7 @@ async def _desired(session: AsyncSession, encounter: models.Encounter) -> list[W
     ):
         desired.append(Work(WorkKind.INTAKE, StaffRole.NURSE))
     for stage, attempt in latest.items():
-        if attempt.has_decision:
+        if attempt.has_decision or (stage == Stage.T1 and accepted_handoff is not None):
             continue
         review = _review(stage, attempt)
         if stage == Stage.T3 and holds and review.blocked_reason is None:
@@ -229,10 +236,11 @@ async def _desired(session: AsyncSession, encounter: models.Encounter) -> list[W
         elif Stage.T2 in latest and not latest[Stage.T2].has_decision:
             reason = "doctor_review_pending"
         t2 = latest.get(Stage.T2)
+        basis = accepted_handoff if accepted_handoff else handoff
         desired.append(Work(
             WorkKind.DOCTOR_CONSULT, StaffRole.DOCTOR, reason,
-            graph_id=t2.job.graph_id if t2 and t2.has_decision else handoff.graph_id,
-            checkpoint_node_id=CHECKPOINT_ID[Stage.T2] if t2 and t2.has_decision else handoff.checkpoint_node_id,
+            graph_id=t2.job.graph_id if t2 and t2.has_decision else basis.graph_id,
+            checkpoint_node_id=CHECKPOINT_ID[Stage.T2] if t2 and t2.has_decision else basis.checkpoint_node_id,
         ))
     for order_id, hold in holds.items():
         order = orders.get(order_id)
