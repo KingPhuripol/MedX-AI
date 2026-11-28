@@ -41,7 +41,7 @@ export function OutputDetails({ output }: { output: ReviewOutput }) {
       {!!output.missing_data?.length && <p className="muted">{valueText(output.missing_data)}</p>}</>;
     case 'Abstention': return <div className="notice"><p>{output.reason}</p><p>{valueText(output.missing_data)}</p></div>;
     case 'Alerts': return <>
-      {output.early_warning && <News2Score score={output.early_warning} t={t} compact={news2Band(output.early_warning) === 'low'}/>}
+      {output.early_warning && <News2Score score={output.early_warning} t={t} compact={output.early_warning.complete && news2Band(output.early_warning) === 'low'}/>}
       {output.alerts?.length ? <ul className="clean-list">{output.alerts.map((alert, i) => <li key={`${alert.rule_id}-${i}`}>
         <span className={`badge ${alert.severity === 'critical' ? 'badge-danger' : alert.severity === 'info' ? '' : 'badge-warm'}`}>{alert.severity}</span> {alert.message}
       </li>)}</ul> : <p className="muted">{t('No alert was emitted by this rules run.', 'การประมวลผลกฎครั้งนี้ไม่มีสัญญาณเตือน')}</p>}

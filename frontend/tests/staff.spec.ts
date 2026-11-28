@@ -274,6 +274,9 @@ test('prescription hold, original prescriber revision and current pharmacy revie
     await expect(pharmacy.getByRole('button', { name: 'Review screening results' })).toBeVisible();
     await expect(pharmacy.getByRole('status').filter({ hasText: 'Pharmacist reviewing' })).toBeVisible();
     await expect(pharmacy.getByText('Synthetic acute upper respiratory infection', { exact: true })).toBeVisible();
+    const assessment = pharmacy.getByRole('region', { name: 'System assessment' });
+    await expect(assessment.getByText('Allergy history not documented', { exact: true })).toBeVisible();
+    await expect(assessment.getByText('FEST · Take precautions', { exact: true }).first()).toBeVisible();
     await expect(pharmacy.getByText('The diagnosis changed after this prescription was written.')).toHaveCount(0);
     const steps = pharmacy.getByRole('list', { name: 'Prescription progress' });
     await expect(steps.getByText('Check the prescription', { exact: true })).toBeVisible();

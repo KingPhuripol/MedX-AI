@@ -40,7 +40,7 @@ for (const width of [1440, 390]) {
     const oxygen = vitals.getByRole('spinbutton', { name: /Oxygen saturation/ });
     const sbp = vitals.getByRole('spinbutton', { name: /Systolic BP/ });
     const dbp = vitals.getByRole('spinbutton', { name: /Diastolic BP/ });
-    const editVitals = vitals.getByRole('button', { name: 'Edit vital signs' });
+    const editVitals = vitals.getByRole('button', { name: 'Record new vital signs' });
     const saveVitals = vitals.getByRole('button', { name: 'Save vital signs' });
     const cards = vitals.locator('dl > div');
     const oxygenCard = cards.filter({ hasText: 'Oxygen saturation' });
@@ -62,6 +62,7 @@ for (const width of [1440, 390]) {
     // SpO2 87 (3) + oxygen (2) + new confusion (3); SBP 117 (0); three parameters missing, so a lower bound.
     await expect(vitals.getByText('≥ 8', { exact: true })).toBeVisible();
     await expect(vitals.getByText('3 of 7 not recorded, so this is a lower bound')).toBeVisible();
+    await expect(vitals.getByText('At least high risk', { exact: true })).toBeVisible();
     await editVitals.click();
     await expect(oxygen).toBeFocused();
     await expect(oxygen).toHaveValue('87');

@@ -22,6 +22,14 @@ const nodeLabels = (t: Translate): Record<Schema<'NodeKind'>, string> => ({
   human_checkpoint: t('Staff checkpoint', 'จุดทบทวนโดยบุคลากร'),
 });
 
+/** Vitals and labs share one reader kind; name each by its node. */
+function nodeTitle(node: { kind: Schema<'NodeKind'>; node_id: string }, labels: Record<Schema<'NodeKind'>, string>, t: Translate) {
+  if (node.kind !== 'reader_vitals_labs') return labels[node.kind];
+  if (node.node_id.includes('lab')) return t('Lab results', 'อ่านผลตรวจทางห้องปฏิบัติการ');
+  if (node.node_id.includes('vital')) return t('Vital signs', 'อ่านสัญญาณชีพ');
+  return labels[node.kind];
+}
+
 const runLabels = (t: Translate): Record<Schema<'NodeStatus'> | Schema<'GraphStatus'>, string> => ({
   pending: t('Pending', 'รอประมวลผล'), running: t('Running', 'กำลังประมวลผล'),
   done: t('Completed', 'เสร็จแล้ว'), completed: t('Completed', 'เสร็จแล้ว'),
@@ -111,7 +119,7 @@ function GraphView({ scope, graphId }: { scope: GraphScope; graphId: string }) {
             const run = source.node_runs.find(candidate => candidate.node_id === node.node_id);
             const outputs = source.outputs.filter(output => run?.output_ids?.includes(output.output_id));
             const inputs = (source.graph.edges || []).filter(edge => edge.target === node.node_id);
-            return <li key={node.node_id} className="evidence-card"><div className="panel-header"><h3>{labels[node.kind]}</h3><span className={`badge ${run?.status === 'failed' ? 'badge-danger' : ''}`}>{statuses[run?.status ?? 'pending']}</span></div>
+            return <li key={node.node_id} className="evidence-card"><div className="panel-header"><h3>{nodeTitle(node, labels, t)}</h3><span className={`badge ${run?.status === 'failed' ? 'badge-danger' : ''}`}>{statuses[run?.status ?? 'pending']}</span></div>
               <p className="muted">{node.node_id} · {node.provider.name}{node.provider.model_version && ` · ${node.provider.model_version}`}</p>
               {run?.error && <p className="notice notice-error">{run.error}</p>}
               {!!inputs.length && <p className="muted">{t('From', 'จาก')} {inputs.map(edge => edge.source).join(', ')}</p>}
@@ -151,7 +159,7 @@ function Connections({ detail }: { detail: Schema<'GraphDetail'> }) {
         const status = detail.node_runs.find(run => run.node_id === node.node_id)?.status;
         return <article className="evidence-card" key={node.node_id}>
           <button type="button" className="graph-node" aria-pressed={node.node_id === selectedId} onClick={() => setSelectedId(node.node_id)}>
-            <strong>{labels[node.kind]}</strong><small className="muted">{node.node_id}</small>
+            <strong>{nodeTitle(node, labels, t)}</strong><small className="muted">{node.node_id}</small>
           </button>
           {status && <span className={`badge ${status === 'failed' ? 'badge-danger' : ''}`}>{statuses[status]}</span>}
           {!!targets.length && <ul className="clean-list graph-edges">{targets.map(edge => <li key={`${edge.source}-${edge.target}-${edge.type}`}><ArrowRight size={14} aria-hidden/><span>{edge.target} <small>· {edge.type}</small></span></li>)}</ul>}

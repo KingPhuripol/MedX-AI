@@ -1,5 +1,6 @@
 import { CircleAlert, CircleCheck } from 'lucide-react';
 import type { Schema, Timeline, Translate } from '@/lib/api';
+import { festRelevance } from '@/lib/fest';
 import {
   allergyAssessmentTime, allergyEvidence, allergyEvidenceLabel, allergyStatusLabel,
   compareEvidenceTimes, homeMedicationUseLabel, latestVisitMedicationEvidence,
@@ -84,7 +85,7 @@ function Coverage({ report, t }: { report: Report; t: Translate }) {
         <div className="rx-row"><strong>{pair.row_ids.map((id) => byRow.get(id) ?? id).join(' + ')}</strong>
           <span className="badge rx-attention">{coverageLabel(pair.status, t)}</span></div>
         {pair.interactions.map((interaction, index) => <p key={`${interaction.rule_id}-${index}`}>
-          <strong>FEST · {interaction.relevance}</strong>{interaction.consequence && ` · ${interaction.consequence}`}
+          <strong title={interaction.relevance}>FEST · {festRelevance(interaction.relevance, t)}</strong>{interaction.consequence && ` · ${interaction.consequence}`}
         </p>)}
         {pair.ddinter?.interactions.map((interaction, index) => <p key={index}>
           <strong>DDInter · {interaction.severity}</strong> · {interaction.drug_names.join(' + ')}
@@ -109,7 +110,7 @@ function Coverage({ report, t }: { report: Report; t: Translate }) {
                 {pair.reasons.map((reason, i) => <p className="muted" key={i}>{reason}</p>)}
                 {pair.interactions.map((interaction, i) => (
                   <div className="rx-source-result" key={`${interaction.rule_id}-${i}`}>
-                    <strong>FEST · {interaction.relevance}</strong>
+                    <strong title={interaction.relevance}>FEST · {festRelevance(interaction.relevance, t)}</strong>
                     {[interaction.consequence, interaction.condition, interaction.mechanism].filter(Boolean).map((text, j) => <p key={j}>{text}</p>)}
                     {interaction.references.map((reference, i) => {
                       const href = referenceHref(reference.url);
@@ -143,14 +144,22 @@ function Coverage({ report, t }: { report: Report; t: Translate }) {
 /** A short summary of the screening, as in the design: one line per check, with a tick or a flag. */
 export function ScreeningSummary({ result, t }: { result: Schema<'MedicationIssues'>; t: Translate }) {
   const issues = result.issues ?? [];
-  const allergy = issues.filter((issue) => issue.issue_type === 'allergy_conflict' || issue.rule_id === 'pharma.tmt.allergy_not_checked').length;
+  // Every allergy rule (conflicts and incomplete checks such as undocumented history) belongs on the allergy line.
+  const isAllergy = (issue: Schema<'MedicationIssue'>) => issue.issue_type === 'allergy_conflict'
+    || issue.rule_id.startsWith('pharma.allergy') || issue.rule_id === 'pharma.tmt.allergy_not_checked';
+  const conflicts = issues.filter((issue) => issue.issue_type === 'allergy_conflict').length;
+  const allergyChecks = issues.filter((issue) => isAllergy(issue) && issue.issue_type !== 'allergy_conflict');
+  const allergy = conflicts + allergyChecks.length;
+  const undocumented = allergyChecks.some((issue) => issue.rule_id === 'pharma.allergy_history_undocumented');
   const other = issues.length - allergy;
   const report = result.fest_screening;
   const potential = report?.pairs.filter((pair) => pair.status === 'potential').length ?? 0;
   const incomplete = report?.pairs.filter((pair) => pair.status === 'partial' || pair.status === 'unassessed').length ?? 0;
   const lines: { ok: boolean; text: string }[] = [
-    { ok: !allergy, text: allergy ? t(`${allergy} allergy finding${allergy > 1 ? 's' : ''} to check`, `พบประเด็นการแพ้ยา ${allergy} รายการ`)
-      : t('No allergy conflict found', 'ไม่พบความเสี่ยงจากประวัติแพ้ยา') },
+    { ok: !allergy, text: conflicts ? t(`${conflicts} possible allergy conflict${conflicts > 1 ? 's' : ''}`, `อาจแพ้ยา ${conflicts} รายการ`)
+      : undocumented ? t('Allergy history not documented', 'ยังไม่ได้บันทึกประวัติแพ้ยา')
+        : allergy ? t(`Allergy check incomplete (${allergy})`, `ตรวจประวัติแพ้ยาไม่ครบ (${allergy})`)
+          : t('No allergy conflict found', 'ไม่พบความเสี่ยงจากประวัติแพ้ยา') },
     { ok: !!report && !report.unavailable_reason && !potential && !incomplete, text: !report || report.unavailable_reason
       ? t('Interaction check not available', 'ตรวจอันตรกิริยาระหว่างยาไม่ได้')
       : potential ? t(`${potential} possible interaction${potential > 1 ? 's' : ''}`, `อาจมีอันตรกิริยาระหว่างยา ${potential} คู่`)
