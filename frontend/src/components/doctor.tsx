@@ -7,6 +7,7 @@ import type { FormEvent, ReactNode } from "react";
 
 import { useEncounter } from "@/components/case-context";
 import { BlockedLabel } from "@/components/common";
+import { DiagnosisPanel } from "@/components/diagnosis";
 import { ClinicalEntry } from "@/components/doctor/clinical-entry";
 import { MedicationLines, PrescriptionForm, RevisionComparison } from "@/components/doctor/prescriptions";
 import { MedicationEvidenceEditor, VitalSignsCards } from "@/components/nurse/forms";
@@ -204,6 +205,7 @@ function Consultation() {
     <div className="stack">
       {(!terminal || t2Work) && <nav className={styles.sectionNav} aria-label={t("Consultation sections", "ส่วนต่าง ๆ ของการตรวจรักษา")}>
         {t2Work && <a href="#doctor-care-review">{t("Care review", "ทบทวนการดูแลรักษา")}</a>}
+        <a href="#doctor-diagnosis">{t("Diagnosis", "การวินิจฉัย")}</a>
         {!terminal && <a href="#doctor-clinical-entry">{t("Record clinical evidence", "บันทึกข้อมูลทางคลินิก")}</a>}
         {closeOption && <a href="#doctor-close">{t("Visit completion", "สรุปการตรวจรักษา")}</a>}
       </nav>}
@@ -242,6 +244,8 @@ function Consultation() {
           {priorGraph && <CaseLink href={`${casePath}/graph/${encodeURIComponent(priorGraph)}`}>{t("View earlier review", "ดูการทบทวนก่อนหน้า")}</CaseLink>}
         </div>}
       </section>
+
+      <DiagnosisPanel editable={isActiveClinicalVisit(workflow)} />
 
       {!terminal && !closeReceipt && <ClinicalEntry />}
 

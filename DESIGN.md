@@ -178,7 +178,7 @@ Python objects are not frozen; the Backend storage layer enforces append-only. T
 ## Not decided here
 
 These belong to other parts of the project and do not change the contract shape:
-- Red-flag rule content (proposal D8, D16). The demo runs `synthetic-0.4` (vitals, shock index, Thai/English symptom phrases on the raw intake, a relative's turn read as describing the patient, and the gap fixes from the card-first synthetic set), still unreviewed.
+- Red-flag rule content (proposal D8, D16). The demo runs `synthetic-0.5` (vitals, shock index, a NEWS2 score from the newest Vitals item, Thai/English symptom phrases on the raw intake, a relative's turn read as describing the patient, and the gap fixes from the card-first synthetic set), still unreviewed.
 - MIMIC-CXR availability time (proposal D5).
 - How CT appears in the demo (proposal D17).
 - Auth design (R61). It is in the backend (`backend/src/medx_backend/permissions.py`): staff log in with a JWT, machine callers use service tokens. The contract only fixes `/auth/login` and `/me`.

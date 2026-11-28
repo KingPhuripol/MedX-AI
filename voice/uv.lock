@@ -2577,7 +2577,7 @@ wheels = [
 
 [[package]]
 name = "medx-contracts"
-version = "1.10.0"
+version = "1.12.0"
 source = { editable = "../" }
 dependencies = [
     { name = "pydantic" },
@@ -2586,7 +2586,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.115" },
-    { name = "pydantic", specifier = ">=2.9" },
+    { name = "pydantic", specifier = ">=2.12" },
     { name = "python-multipart", marker = "extra == 'api'", specifier = ">=0.0.9" },
 ]
 provides-extras = ["api"]

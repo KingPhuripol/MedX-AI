@@ -420,3 +420,29 @@ def test_clinical_staff_records_allergy_snapshot(client):
     saved = next(i for i in client.get(f"/patients/{PATIENT}/timeline", headers=nurse).json()
                  if i["item_id"] == item["item_id"])
     assert saved["allergens"] == ["amoxicillin"] and recent(saved["available_at"])
+
+
+def test_a_staff_edit_keeps_the_computed_news2_score():
+    from datetime import UTC, datetime
+
+    from medx_contracts import Alerts
+    from medx_contracts.api import ReviewRequest
+
+    from medx_backend.checkpoints import _final_output
+
+    names = ["resp_rate", "spo2", "supplemental_oxygen", "sbp", "heart_rate", "consciousness", "temp_c"]
+    score = {"score": 3, "complete": False, "vitals_item_id": "v-real",
+             "parameters": [{"parameter": n, "value": "25" if n == "resp_rate" else None,
+                             "points": 3 if n == "resp_rate" else None} for n in names]}
+    forged = dict(score, vitals_item_id="v-missing")
+    base = {"graph_id": "g", "node_id": "red_flag", "produced_at": "2026-11-28T00:00:00Z",
+            "data_policy": "external_allowed", "rule_set_version": "synthetic-0.5"}
+    now = datetime(2026, 11, 28, tzinfo=UTC)
+    for original_score, edited_score in ((score, forged), (None, forged), (score, None)):
+        original = Alerts(output_id="o-a", **base, **({"early_warning": original_score} if original_score else {}))
+        edited = {"output_id": "o-a2", "output_type": "Alerts", **base, "alerts": []}
+        if edited_score:
+            edited["early_warning"] = edited_score
+        review = ReviewRequest(output_id="o-a", decision="edit", edited_output=edited)
+        final = _final_output(original, review, now, set())
+        assert final.early_warning == original.early_warning

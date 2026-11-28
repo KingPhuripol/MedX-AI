@@ -745,3 +745,102 @@ def test_finished_work_is_listed_by_status_time_and_limit(client):
     assert [item["work_item_id"] for item in newest] == [consult["work_item_id"]]
     assert client.get("/work-items", headers=doctor, params={"status": "done"}).status_code == 422
     assert client.get("/work-items", headers=doctor, params={"limit": 0}).status_code == 422
+
+
+# ---------------------------------------------------------------- Encounter diagnosis
+
+
+def diagnosis(patient_id, encounter_id, item_id="dx-1", text="Acute bronchitis", **fields):
+    return base(patient_id, item_id, "EncounterDiagnosis", encounter_id=encounter_id,
+                diagnoses=[{"text": text, "primary": True}], **fields)
+
+
+def test_only_a_doctor_records_a_diagnosis(client):
+    nurse, doctor, pharmacist, admin = (
+        login(client, user) for user in ("nurse-demo", "doctor-demo", "pharmacist-demo", "admin-demo")
+    )
+    patient_id, encounter_id = new_visit(client, nurse)
+    url = f"/patients/{patient_id}/items"
+    for headers in (nurse, pharmacist, admin):
+        denied = client.post(url, json=diagnosis(patient_id, encounter_id), headers=headers)
+        assert denied.status_code == 403 and denied.json()["code"] == "forbidden"
+        assert "only a doctor can record a diagnosis" in denied.json()["detail"]
+    saved = client.post(url, json=diagnosis(patient_id, encounter_id), headers=doctor)
+    assert saved.status_code == 201 and saved.json() == {"item_id": "dx-1", "graph_id": None}
+
+
+def test_an_import_cannot_create_a_diagnosis(client):
+    nurse, admin = login(client, "nurse-demo"), login(client, "admin-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    for kind in ("synthetic", "hospital"):
+        item = diagnosis(patient_id, encounter_id, source={"kind": kind})
+        del item["data_policy"]
+        assert client.post(f"/patients/{patient_id}/items", json=item, headers=admin).status_code == 422
+
+
+def test_a_diagnosis_needs_an_encounter_of_this_patient(client):
+    nurse, doctor = login(client, "nurse-demo"), login(client, "doctor-demo")
+    patient_id, _ = new_visit(client, nurse)
+    _, other_encounter = new_visit(client, nurse)
+    url = f"/patients/{patient_id}/items"
+    unknown = client.post(url, json=diagnosis(patient_id, "no-such-visit"), headers=doctor)
+    assert unknown.status_code == 404 and unknown.json()["code"] == "not_found"
+    foreign = client.post(url, json=diagnosis(patient_id, other_encounter), headers=doctor)
+    assert foreign.status_code == 422 and foreign.json()["code"] == "wrong_encounter"
+    assert client.post(url, json=diagnosis(patient_id, None), headers=doctor).status_code == 422
+
+
+def test_diagnoses_are_on_the_timeline_start_no_compile_and_retry_safely(client, db_rows):
+    nurse, doctor = login(client, "nurse-demo"), login(client, "doctor-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    url = f"/patients/{patient_id}/items"
+    assert client.post(url, json=intake(patient_id, "dx-intake") | {"encounter_id": encounter_id},
+                       headers=nurse).status_code == 201
+    work_before = visit_workflow(client, nurse, encounter_id)["work_items"]
+    jobs_before = db_rows("SELECT id FROM compile_jobs WHERE patient_id=$1", patient_id)
+
+    first = diagnosis(patient_id, encounter_id, "dx-1")
+    assert client.post(url, json=first, headers=doctor).json()["graph_id"] is None
+    again = client.post(url, json=first, headers=doctor)  # same item_id and body: a retry
+    assert again.status_code == 201 and again.json() == {"item_id": "dx-1", "graph_id": None}
+    changed = client.post(url, json=diagnosis(patient_id, encounter_id, "dx-1", text="Pneumonia"), headers=doctor)
+    assert changed.status_code == 409 and changed.json()["code"] == "id_conflict"
+    second = diagnosis(patient_id, encounter_id, "dx-2", text="Pneumonia")
+    assert client.post(url, json=second, headers=doctor).status_code == 201
+
+    assert db_rows("SELECT id FROM compile_jobs WHERE patient_id=$1", patient_id) == jobs_before
+    assert not db_rows("SELECT id FROM compile_jobs WHERE trigger_item_id IN ('dx-1', 'dx-2')")
+    assert visit_workflow(client, nurse, encounter_id)["work_items"] == work_before
+
+    timeline = client.get(f"/patients/{patient_id}/timeline", headers=nurse).json()
+    saved = [item for item in timeline if item["data_type"] == "EncounterDiagnosis"]
+    assert [item["item_id"] for item in saved] == ["dx-1", "dx-2"]  # the last one is the current diagnosis
+    assert saved[1]["diagnoses"][0]["text"] == "Pneumonia"
+
+
+def test_a_diagnosis_can_be_recorded_on_a_retired_encounter(client, raw_db):
+    nurse, doctor = login(client, "nurse-demo"), login(client, "doctor-demo")
+    patient_id, old = new_visit(client, nurse)
+    raw_db("UPDATE encounters SET retired_at=now() WHERE encounter_id=$1", old)
+    saved = client.post(f"/patients/{patient_id}/items", json=diagnosis(patient_id, old), headers=doctor)
+    assert saved.status_code == 201, saved.text
+
+
+def test_the_server_records_who_wrote_the_diagnosis(client):
+    nurse, doctor = login(client, "nurse-demo"), login(client, "doctor-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    item = diagnosis(patient_id, encounter_id) | {"recorded_by": "someone-else"}
+    assert client.post(f"/patients/{patient_id}/items", json=item, headers=doctor).status_code == 201
+    [saved] = [i for i in client.get(f"/patients/{patient_id}/timeline", headers=nurse).json()
+               if i["data_type"] == "EncounterDiagnosis"]
+    assert saved["recorded_by"] == "doctor-demo"
+
+
+def test_a_diagnosis_retry_that_echoes_the_author_is_still_a_retry(client):
+    nurse, doctor = login(client, "nurse-demo"), login(client, "doctor-demo")
+    patient_id, encounter_id = new_visit(client, nurse)
+    url = f"/patients/{patient_id}/items"
+    item = diagnosis(patient_id, encounter_id, "dx-echo")
+    assert client.post(url, json=item, headers=doctor).status_code == 201
+    again = client.post(url, json=item | {"recorded_by": "doctor-demo"}, headers=doctor)
+    assert again.status_code == 201, again.text

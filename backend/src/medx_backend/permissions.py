@@ -57,6 +57,8 @@ class Action(StrEnum):
     ADD_VOICE_ITEM = "add_item:voice_agent"
     RECORD_ALLERGY_HISTORY = "record_allergy_history"
     RECORD_HOME_MEDICATION_REVIEW = "record_home_medication_review"
+    RECORD_DIAGNOSIS = "record_diagnosis"
+    """A staff_entry EncounterDiagnosis: the doctor's diagnosis for one encounter."""
     ENTER_NEW_ORDER = "enter_new_order"
     """A staff_entry MedicationList with list_kind new_order."""
     UPLOAD_FILE = "upload_file"
@@ -103,6 +105,7 @@ RULES: dict[Action, Rule] = {
     Action.ADD_VOICE_ITEM: Rule(frozenset(), Scope.ITEMS_VOICE),
     Action.RECORD_ALLERGY_HISTORY: Rule(CLINICAL),
     Action.RECORD_HOME_MEDICATION_REVIEW: Rule(CLINICAL),
+    Action.RECORD_DIAGNOSIS: Rule(frozenset({StaffRole.DOCTOR})),
     Action.ENTER_NEW_ORDER: Rule(frozenset({StaffRole.DOCTOR})),
     Action.UPLOAD_FILE: Rule(ALL_STAFF),
     # Admins run the system; clinical decisions are for clinical staff (AGENTS.md rule 4).
@@ -165,6 +168,8 @@ def check_item(principal: Principal, item: Any) -> None:
             check(principal, Action.RECORD_ALLERGY_HISTORY)
         if item.data_type == TypeName.HOME_MEDICATION_REVIEW:
             check(principal, Action.RECORD_HOME_MEDICATION_REVIEW)
+        if item.data_type == TypeName.ENCOUNTER_DIAGNOSIS:
+            check(principal, Action.RECORD_DIAGNOSIS, "only a doctor can record a diagnosis")
         if item.data_type == TypeName.MEDICATION_LIST and item.list_kind is MedicationListKind.NEW_ORDER:
             check(principal, Action.ENTER_NEW_ORDER, "only a doctor can enter new orders")
     elif action is Action.ADD_VOICE_ITEM:

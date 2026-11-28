@@ -870,7 +870,7 @@ def test_contract_1_1_0_additions():
     from medx_contracts.api import build_app
     from medx_contracts.common import CONTRACT_VERSION
 
-    assert CONTRACT_VERSION == "1.11.0"
+    assert CONTRACT_VERSION == "1.12.0"
     spec = build_app().openapi()
     assert spec["info"]["version"] == CONTRACT_VERSION
     download = spec["paths"]["/patients/{patient_id}/files/{sha256}"]["get"]
@@ -1012,3 +1012,73 @@ def test_contract_1_11_0_lists_past_work():
     status = params["status"]["schema"]["anyOf"][0]
     assert status == {"type": "array", "items": {"$ref": "#/components/schemas/WorkStatus"}}
     assert params["limit"]["schema"]["anyOf"][0] == {"type": "integer", "maximum": 500, "minimum": 1}
+
+
+def test_contract_1_12_0_keeps_old_vitals_and_alerts_hashes():
+    """Fields added in 1.12.0 stay out of the JSON when absent, so items and outputs from before keep their hashes."""
+    from medx_contracts.outputs import Alerts
+
+    old_vitals_keys = {
+        "item_id", "patient_id", "encounter_id", "data_type", "event_time", "available_at", "source", "data_policy",
+        "heart_rate", "sbp", "dbp", "resp_rate", "temp_c", "spo2", "pain_score", "weight_kg", "height_cm",
+    }
+    assert set(vitals().model_dump(mode="json")) == old_vitals_keys
+    assert set(items_adapter.dump_python([vitals()], mode="json")[0]) == old_vitals_keys
+    on_air = vitals(supplemental_oxygen=False, consciousness="alert").model_dump(mode="json")
+    assert (on_air["supplemental_oxygen"], on_air["consciousness"]) == (False, "alert")
+    assert Vitals(item_id="v2", patient_id="p1", available_at=NOW, source=Source(kind=SourceKind.SYNTHETIC),
+                  consciousness="new_confusion").consciousness == "new_confusion"
+
+    alerts = Alerts(output_id="o1", graph_id="g1", node_id="red_flag", produced_at=NOW,
+                    data_policy="external_allowed", rule_set_version="synthetic-0.4")
+    assert "early_warning" not in alerts.model_dump(mode="json")
+    assert "early_warning" not in output_adapter.dump_python(alerts, mode="json")
+
+
+def _news2_parts(**points):
+    from medx_contracts.outputs import News2Parameter
+
+    return [{"parameter": p.value, "value": None if points.get(p.value) is None else "x", "points": points.get(p.value)}
+            for p in News2Parameter]
+
+
+def test_contract_1_12_0_early_warning_score_is_checked():
+    from medx_contracts.outputs import EarlyWarningScore
+
+    every = {"resp_rate": 3, "spo2": 0, "supplemental_oxygen": 2, "sbp": 0, "heart_rate": 1, "consciousness": 0, "temp_c": 1}
+    full = EarlyWarningScore(score=7, complete=True, vitals_item_id="v1", parameters=_news2_parts(**every))
+    assert (full.scale, full.score) == ("NEWS2", 7)
+    partial = EarlyWarningScore(score=3, complete=False, vitals_item_id="v1", parameters=_news2_parts(resp_rate=3))
+    assert partial.parameters[1].points is None
+    for bad in (
+        {"score": 6, "complete": True, "parameters": _news2_parts(**every)},            # wrong sum
+        {"score": 3, "complete": True, "parameters": _news2_parts(resp_rate=3)},        # not complete
+        {"score": 7, "complete": True, "parameters": list(reversed(_news2_parts(**every)))},  # order
+        {"score": 0, "complete": False, "parameters": [{"parameter": "spo2", "value": "95", "points": None}] * 7},
+    ):
+        with pytest.raises(ValidationError):
+            EarlyWarningScore(vitals_item_id="v1", **bad)
+
+
+def test_contract_1_12_0_encounter_diagnosis():
+    from medx_contracts import EncounterDiagnosis
+
+    base = {"item_id": "d1", "patient_id": "p1", "encounter_id": "e-1", "available_at": NOW,
+            "source": {"kind": "staff_entry"}, "data_policy": "local_only"}
+    entries = [{"text": "Acute upper respiratory infection", "icd10": "J06.9", "primary": True},
+               {"text": "Hypertension", "primary": False}]
+    item = EncounterDiagnosis(**base, diagnoses=entries)
+    assert "icd10" not in item.model_dump(mode="json")["diagnoses"][1]
+    [parsed] = items_adapter.validate_python([item.model_dump(mode="json")])
+    assert isinstance(parsed, EncounterDiagnosis)
+    assert TypeAdapter(NewDataItem).validate_python(item.model_dump(mode="json")) == item
+    for bad in (
+        {**base, "diagnoses": [{**entries[0], "primary": False}]},                     # no primary
+        {**base, "diagnoses": [entries[0], {**entries[1], "primary": True}]},          # two primaries
+        {**base, "diagnoses": []},
+        {**base, "encounter_id": None, "diagnoses": entries},
+        {**base, "source": {"kind": "synthetic"}, "diagnoses": entries},
+        {**base, "diagnoses": [{"text": "x", "icd10": "j06", "primary": True}]},
+    ):
+        with pytest.raises(ValidationError):
+            EncounterDiagnosis(**bad)

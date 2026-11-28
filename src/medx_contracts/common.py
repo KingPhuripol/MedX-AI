@@ -15,7 +15,7 @@ from typing import Any
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-CONTRACT_VERSION = "1.11.0"
+CONTRACT_VERSION = "1.12.0"
 
 Timestamp = AwareDatetime
 """All times must carry a timezone. Naive datetimes are rejected."""
@@ -28,7 +28,9 @@ class Contract(BaseModel):
 
 
 class TypeName(StrEnum):
-    """Every type that can flow along a Case Graph edge (Table 3.1)."""
+    """Every type that can flow along a Case Graph edge (Table 3.1), plus patient records that no node reads.
+
+    EncounterDiagnosis is such a record: the doctor's own diagnosis, kept out of every graph input."""
 
     # Patient data items (inputs)
     CLINICAL_TEXT = "ClinicalText"
@@ -41,6 +43,7 @@ class TypeName(StrEnum):
     MEDICATION_LIST = "MedicationList"
     HOME_MEDICATION_REVIEW = "HomeMedicationReview"
     CONFIRMED_RESULT = "ConfirmedResult"
+    ENCOUNTER_DIAGNOSIS = "EncounterDiagnosis"
 
     # Node outputs
     FINDINGS = "Findings"
@@ -65,6 +68,7 @@ DATA_ITEM_TYPES: frozenset[TypeName] = frozenset(
         TypeName.MEDICATION_LIST,
         TypeName.HOME_MEDICATION_REVIEW,
         TypeName.CONFIRMED_RESULT,
+        TypeName.ENCOUNTER_DIAGNOSIS,
     }
 )
 OUTPUT_TYPES: frozenset[TypeName] = frozenset(set(TypeName) - DATA_ITEM_TYPES)

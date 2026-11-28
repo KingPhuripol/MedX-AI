@@ -42,6 +42,7 @@ def test_red_flag_on_the_demo_vitals():
     assert alerts.rule_set_version == red_flag.RULE_SET_VERSION
     assert [(a.rule_id, a.severity) for a in alerts.alerts] == [
         ("vitals.spo2_lt_92", AlertSeverity.WARNING), ("vitals.rr_ge_24", AlertSeverity.WARNING),
+        ("news2.score_ge_7", AlertSeverity.CRITICAL), ("coverage.news2_incomplete", AlertSeverity.INFO),
         ("coverage.no_intake_text", AlertSeverity.INFO)]
     assert alerts.alerts[0].evidence == ["it-vitals"] and alerts.cites == ["it-vitals"]
     assert check_output(alerts, [demo_vitals()]) == []

@@ -248,6 +248,12 @@ test('prescription hold, original prescriber revision and current pharmacy revie
   try {
     const visit = await performIntake(nurse.page, name);
     await openFromWorklist(doctor.page, name);
+    const diagnosis = doctor.page.getByRole('region', { name: 'Diagnosis', exact: true });
+    await diagnosis.getByRole('button', { name: 'Record diagnosis' }).click();
+    await diagnosis.getByRole('textbox', { name: 'Diagnosis', exact: true }).fill('Synthetic acute upper respiratory infection');
+    await diagnosis.getByRole('textbox', { name: /ICD-10/ }).fill('j06.9');
+    await diagnosis.getByRole('button', { name: 'Save diagnosis' }).click();
+    await expect(diagnosis.getByText('J06.9', { exact: true })).toBeVisible();
     await doctor.page.getByRole('button', { name: 'Prescriptions', exact: true }).click();
     await doctor.page.getByRole('button', { name: 'New prescription', exact: true }).click();
     const medication = (index: number) => doctor.page.getByRole('region', { name: `Medication ${index}`, exact: true });
@@ -266,6 +272,17 @@ test('prescription hold, original prescriber revision and current pharmacy revie
     await openFromWorklist(pharmacist.page, name);
     const pharmacy = pharmacist.page;
     await expect(pharmacy.getByRole('button', { name: 'Review screening results' })).toBeVisible();
+    await expect(pharmacy.getByRole('status').filter({ hasText: 'Pharmacist reviewing' })).toBeVisible();
+    await expect(pharmacy.getByText('Synthetic acute upper respiratory infection', { exact: true })).toBeVisible();
+    await expect(pharmacy.getByText('The diagnosis changed after this prescription was written.')).toHaveCount(0);
+    await expect(pharmacy.getByText('Checked 0/2', { exact: true })).toBeVisible();
+    const alphaChecked = pharmacy.getByRole('button', { name: /^Mark .*Fixture Alpha.* as checked$/i });
+    await alphaChecked.click();
+    await expect(alphaChecked).toHaveAttribute('aria-pressed', 'true');
+    await expect(pharmacy.getByText('Checked 1/2', { exact: true })).toBeVisible();
+    await pharmacy.getByRole('button', { name: /^Report a problem with .*Fixture Beta/i }).click();
+    await expect(pharmacy.getByRole('textbox', { name: 'Reason for revision' })).toHaveValue(/Fixture Beta.*: $/i);
+    await pharmacy.getByRole('button', { name: 'Cancel', exact: true }).click();
     await noHorizontalOverflow(pharmacy);
     await pharmacy.getByRole('button', { name: 'Request revision', exact: true }).click();
     await pharmacy.getByRole('textbox', { name: 'Reason for revision' }).fill('Synthetic review request: recheck first line amount.');

@@ -122,6 +122,16 @@ class ClinicalText(DataItemBase):
 # ---------------------------------------------------------------- Vitals and labs
 
 
+class Consciousness(StrEnum):
+    """ACVPU, as used by NEWS2. Anything other than alert scores 3."""
+
+    ALERT = "alert"
+    NEW_CONFUSION = "new_confusion"
+    VOICE = "voice"
+    PAIN = "pain"
+    UNRESPONSIVE = "unresponsive"
+
+
 class Vitals(DataItemBase):
     data_type: Literal[TypeName.VITALS] = TypeName.VITALS
     heart_rate: float | None = Field(default=None, ge=0, le=400, description="beats/min")
@@ -133,12 +143,20 @@ class Vitals(DataItemBase):
     pain_score: float | None = Field(default=None, ge=0, le=10)
     weight_kg: float | None = Field(default=None, gt=0, le=500)
     height_cm: float | None = Field(default=None, gt=0, le=260)
+    supplemental_oxygen: bool | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="Whether the patient was on supplemental oxygen when SpO2 was measured. Unknown if absent.",
+    )
+    consciousness: Consciousness | None = Field(
+        default=None, exclude_if=lambda value: value is None, description="Level of consciousness (ACVPU).",
+    )
 
     @model_validator(mode="after")
     def _at_least_one(self) -> Vitals:
         measured = (
             self.heart_rate, self.sbp, self.dbp, self.resp_rate, self.temp_c,
             self.spo2, self.pain_score, self.weight_kg, self.height_cm,
+            self.supplemental_oxygen, self.consciousness,
         )
         if all(v is None for v in measured):
             raise ValueError("Vitals item has no measurements")
@@ -313,6 +331,41 @@ class HomeMedicationReview(DataItemBase):
         return self
 
 
+# ---------------------------------------------------------------- Diagnosis
+
+
+class DiagnosisEntry(Contract):
+    text: str = Field(min_length=1, max_length=500, description="The diagnosis as the doctor wrote it.")
+    icd10: str | None = Field(
+        default=None, pattern=r"^[A-Z][0-9]{2}(\.[0-9A-Z]{1,4})?$", exclude_if=lambda value: value is None,
+        examples=["J06.9"],
+    )
+    primary: bool = False
+
+
+class EncounterDiagnosis(DataItemBase):
+    """The doctor's diagnosis for one encounter. A newer item for the same encounter replaces it; older ones stay.
+
+    A person records it. No Case Graph node reads it, and no model suggests it."""
+
+    data_type: Literal[TypeName.ENCOUNTER_DIAGNOSIS] = TypeName.ENCOUNTER_DIAGNOSIS
+    diagnoses: list[DiagnosisEntry] = Field(min_length=1, max_length=20)
+    recorded_by: str | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="Staff ID of the doctor who recorded it. The backend sets it from the signed-in user.",
+    )
+
+    @model_validator(mode="after")
+    def _check(self) -> EncounterDiagnosis:
+        if self.source.kind is not SourceKind.STAFF_ENTRY:
+            raise ValueError("an encounter diagnosis requires a staff_entry source")
+        if self.encounter_id is None:
+            raise ValueError("an encounter diagnosis needs an encounter_id")
+        if sum(entry.primary for entry in self.diagnoses) != 1:
+            raise ValueError("exactly one diagnosis must be primary")
+        return self
+
+
 # ---------------------------------------------------------------- Confirmed results
 
 
@@ -395,13 +448,13 @@ class ConfirmedResult(DataItemBase):
 
 PatientDataItem = Annotated[
     ClinicalText | Vitals | LabSeries | CXRImage | CTVolume | MRIVolume
-    | MedicationList | AllergyHistory | HomeMedicationReview | ConfirmedResult,
+    | MedicationList | AllergyHistory | HomeMedicationReview | ConfirmedResult | EncounterDiagnosis,
     Field(discriminator="data_type"),
 ]
 
 NewDataItem = Annotated[
     ClinicalText | Vitals | LabSeries | CXRImage | CTVolume | MRIVolume
-    | MedicationList | AllergyHistory | HomeMedicationReview,
+    | MedicationList | AllergyHistory | HomeMedicationReview | EncounterDiagnosis,
     Field(discriminator="data_type"),
 ]
 """What clients may POST as new data. ConfirmedResult is only created through a checkpoint decision."""

@@ -14,11 +14,14 @@ function doseLabel(line: Medication) {
   return [line.dose_value, line.dose_unit].filter((part) => part != null && part !== '').join(' ');
 }
 
-export function MedicineList({ lines, t }: { lines: Medication[]; t: Translate }) {
+/** Per-line checklist for the pharmacist. Ticks help work through the order; only the recorded review is saved. */
+export type LineChecks = { checked: (index: number) => boolean; toggle: (index: number) => void; problem?: (index: number) => void };
+
+export function MedicineList({ lines, t, checks }: { lines: Medication[]; t: Translate; checks?: LineChecks }) {
   return lines.length ? (
     <ul className="rx-medications">
       {lines.map((line, index) => (
-        <li key={index}>
+        <li key={index} data-checked={checks?.checked(index) || undefined}>
           <div>
             <strong>{line.name}</strong>
             {line.generic_name && line.generic_name !== line.name && <div className="muted">{line.generic_name}</div>}
@@ -29,14 +32,22 @@ export function MedicineList({ lines, t }: { lines: Medication[]; t: Translate }
             {[doseLabel(line), line.route, line.frequency].filter(Boolean).join(' / ') || t('Directions not entered', 'ยังไม่ได้ระบุวิธีใช้')}
             {line.raw_text && <div className="muted">{line.raw_text}</div>}
           </div>
+          {checks && <div className="rx-line-actions">
+            <button type="button" className="btn btn-secondary rx-pass" aria-pressed={checks.checked(index)} onClick={() => checks.toggle(index)}
+              aria-label={t(`Mark ${line.name} as checked`, `ตรวจ ${line.name} แล้ว`)}>
+              {checks.checked(index) ? t('Checked', 'ตรวจแล้ว') : t('Mark checked', 'ผ่านการตรวจ')}
+            </button>
+            {checks.problem && <button type="button" className="btn btn-secondary rx-problem" onClick={() => checks.problem?.(index)}
+              aria-label={t(`Report a problem with ${line.name}`, `พบปัญหาใน ${line.name}`)}>{t('Problem', 'พบปัญหา')}</button>}
+          </div>}
         </li>
       ))}
     </ul>
   ) : <p className="muted">{t('No medication lines recorded.', 'ไม่มีรายการยาที่บันทึก')}</p>;
 }
 
-export function PrescriptionBatch({ batch, held, holdRouting, prescriber, replacesAt, t }: {
-  batch: Batch; held?: Action; holdRouting?: string; prescriber: string; replacesAt?: string; t: Translate;
+export function PrescriptionBatch({ batch, held, holdRouting, prescriber, replacesAt, t, checks }: {
+  batch: Batch; held?: Action; holdRouting?: string; prescriber: string; replacesAt?: string; t: Translate; checks?: LineChecks;
 }) {
   return (
     <article className="rx-batch stack">
@@ -50,7 +61,7 @@ export function PrescriptionBatch({ batch, held, holdRouting, prescriber, replac
       {batch.supersedes_item_id && <div className="muted rx-reference" title={batch.supersedes_item_id}>
         {replacesAt ? `${t('Replaces the batch from', 'แทนที่ชุดใบสั่งยาเมื่อ')} ${timeLabel(replacesAt, t)}` : t('Replaces an earlier batch', 'แทนที่ชุดใบสั่งยาก่อนหน้า')}
       </div>}
-      <MedicineList lines={batch.entries ?? []} t={t} />
+      <MedicineList lines={batch.entries ?? []} t={t} checks={checks} />
       {held && <div className="rx-hold-note">
         <strong>{t('Reason for revision', 'เหตุผลที่ขอแก้ไข')}</strong>
         <p>{held.reason}</p>

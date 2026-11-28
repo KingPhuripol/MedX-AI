@@ -235,6 +235,12 @@ def _final_output(original: Any, review, now: datetime, existing_ids: set[str]) 
         "produced_at": now.isoformat(),
         "data_policy": str(original.data_policy),
     }
+    if original.output_type == TypeName.ALERTS:
+        # NEWS2 is computed from the Vitals item, not judged: staff decide on the alerts, but the score
+        # stays the one the Red-flag Node produced.
+        payload.pop("early_warning", None)
+        if original.early_warning is not None:
+            payload["early_warning"] = original.early_warning.model_dump(mode="json")
     return store.OUTPUT.validate_python(payload)
 
 

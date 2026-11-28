@@ -1,3 +1,4 @@
+import { CircleAlert, CircleCheck } from 'lucide-react';
 import type { Schema, Timeline, Translate } from '@/lib/api';
 import {
   allergyAssessmentTime, allergyEvidence, allergyEvidenceLabel, allergyStatusLabel,
@@ -139,6 +140,33 @@ function Coverage({ report, t }: { report: Report; t: Translate }) {
   );
 }
 
+/** A short summary of the screening, as in the design: one line per check, with a tick or a flag. */
+export function ScreeningSummary({ result, t }: { result: Schema<'MedicationIssues'>; t: Translate }) {
+  const issues = result.issues ?? [];
+  const allergy = issues.filter((issue) => issue.issue_type === 'allergy_conflict' || issue.rule_id === 'pharma.tmt.allergy_not_checked').length;
+  const other = issues.length - allergy;
+  const report = result.fest_screening;
+  const potential = report?.pairs.filter((pair) => pair.status === 'potential').length ?? 0;
+  const incomplete = report?.pairs.filter((pair) => pair.status === 'partial' || pair.status === 'unassessed').length ?? 0;
+  const lines: { ok: boolean; text: string }[] = [
+    { ok: !allergy, text: allergy ? t(`${allergy} allergy finding${allergy > 1 ? 's' : ''} to check`, `พบประเด็นการแพ้ยา ${allergy} รายการ`)
+      : t('No allergy conflict found', 'ไม่พบความเสี่ยงจากประวัติแพ้ยา') },
+    { ok: !!report && !report.unavailable_reason && !potential && !incomplete, text: !report || report.unavailable_reason
+      ? t('Interaction check not available', 'ตรวจอันตรกิริยาระหว่างยาไม่ได้')
+      : potential ? t(`${potential} possible interaction${potential > 1 ? 's' : ''}`, `อาจมีอันตรกิริยาระหว่างยา ${potential} คู่`)
+        : incomplete ? t(`${incomplete} drug pair${incomplete > 1 ? 's' : ''} not fully checked`, `ตรวจคู่ยาไม่ครบ ${incomplete} คู่`)
+          : t('No drug interaction found', 'ไม่พบปฏิกิริยาระหว่างยา') },
+    { ok: !other, text: other ? t(`${other} reconciliation finding${other > 1 ? 's' : ''}`, `พบประเด็นการทบทวนรายการยา ${other} รายการ`)
+      : t('No duplicate, dose or omission issue found', 'ไม่พบยาซ้ำซ้อน ขนาดยา หรือยาที่ตกหล่น') },
+  ];
+  return <div className="rx-summary">
+    <ul className="clean-list">{lines.map((line) => <li key={line.text} data-ok={line.ok || undefined}>
+      {line.ok ? <CircleCheck size={18} aria-hidden /> : <CircleAlert size={18} aria-hidden />}<span>{line.text}</span>
+    </li>)}</ul>
+    <p className="muted small">{t('The system result is advice only. Check it and use your own judgement before deciding.', 'ผลประเมินจากระบบเป็นเพียงข้อมูลแนะนำ โปรดตรวจสอบและใช้วิจารณญาณก่อนพิจารณา')}</p>
+  </div>;
+}
+
 export function ScreeningOutput({ result, label, t }: { result: Schema<'MedicationIssues'>; label: EvidenceLabel; t: Translate }) {
   const issues = result.issues ?? [];
   const isAllergyCheck = (issue: Schema<'MedicationIssue'>) => issue.rule_id === 'pharma.tmt.allergy_not_checked';
@@ -208,7 +236,9 @@ export function ClinicalContext({ timeline, encounterId, snapshot, t }: {
           {allergyEvidenceLabel(item, encounterId, t)}
         </span>) : t('No assessment recorded', 'ยังไม่ได้บันทึก')}</dd>
       </div>
-      <div><dt>{t('Home medicines', 'ยาที่ใช้ประจำ')}</dt><dd>{homeSummary}</dd></div>
+      <div><dt>{t('Home medicines', 'ยาที่ใช้ประจำ')}</dt><dd>{reviewed?.entries.length
+        ? reviewed.entries.map((entry, index) => <span className="badge rx-chip" key={index}>{entry.medication.name} · {homeMedicationUseLabel(t, entry.current_use)}</span>)
+        : <span className="badge rx-chip">{homeSummary}</span>}</dd></div>
     </dl>
     <details className="rx-context-source">
       <summary>{snapshot ? `${t('Screening snapshot', 'ข้อมูลที่ใช้คัดกรอง')} · ${timeLabel(snapshot.assessment_time, t)}` : t('Patient timeline', 'ประวัติของผู้ป่วย')}

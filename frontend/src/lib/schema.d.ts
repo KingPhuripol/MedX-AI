@@ -573,6 +573,8 @@ export interface components {
             rule_set_version: string;
             /** Alerts */
             alerts?: components["schemas"]["Alert"][];
+            /** @description NEWS2 from the newest Vitals item with a NEWS2 value, from rule set synthetic-0.5 on. */
+            early_warning?: components["schemas"]["EarlyWarningScore"] | null;
         };
         /**
          * AllergyHistory
@@ -963,6 +965,12 @@ export interface components {
             /** Comment */
             comment?: string | null;
         };
+        /**
+         * Consciousness
+         * @description ACVPU, as used by NEWS2. Anything other than alert scores 3.
+         * @enum {string}
+         */
+        Consciousness: "alert" | "new_confusion" | "voice" | "pain" | "unresponsive";
         /** DDInterInteraction */
         DDInterInteraction: {
             /** Drug Ids */
@@ -1067,6 +1075,61 @@ export interface components {
             /** Alternatives */
             alternatives?: string[];
         };
+        /** DiagnosisEntry */
+        DiagnosisEntry: {
+            /**
+             * Text
+             * @description The diagnosis as the doctor wrote it.
+             */
+            text: string;
+            /**
+             * Icd10
+             * @example J06.9
+             */
+            icd10?: string | null;
+            /**
+             * Primary
+             * @default false
+             */
+            primary: boolean;
+        };
+        /** EarlyWarningPart */
+        EarlyWarningPart: {
+            parameter: components["schemas"]["News2Parameter"];
+            /**
+             * Value
+             * @description The recorded value as scored, or absent if not recorded.
+             */
+            value?: string | null;
+            /**
+             * Points
+             * @description Absent when the value was not recorded.
+             */
+            points?: number | null;
+        };
+        /**
+         * EarlyWarningScore
+         * @description NEWS2 (SpO2 scale 1) from one Vitals item. With parameters missing, `score` is a lower bound.
+         */
+        EarlyWarningScore: {
+            /**
+             * Scale
+             * @default NEWS2
+             * @constant
+             */
+            scale: "NEWS2";
+            /** Score */
+            score: number;
+            /**
+             * Complete
+             * @description All seven parameters were recorded in the scored item.
+             */
+            complete: boolean;
+            /** Vitals Item Id */
+            vitals_item_id: string;
+            /** Parameters */
+            parameters: components["schemas"]["EarlyWarningPart"][];
+        };
         /** Edge */
         Edge: {
             /**
@@ -1134,6 +1197,46 @@ export interface components {
             command_id: string;
             /** Expected Current Encounter Id */
             expected_current_encounter_id?: string | null;
+        };
+        /**
+         * EncounterDiagnosis
+         * @description The doctor's diagnosis for one encounter. A newer item for the same encounter replaces it; older ones stay.
+         *
+         *     A person records it. No Case Graph node reads it, and no model suggests it.
+         */
+        EncounterDiagnosis: {
+            /** Item Id */
+            item_id: string;
+            /** Patient Id */
+            patient_id: string;
+            /** Encounter Id */
+            encounter_id?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            data_type: "EncounterDiagnosis";
+            /**
+             * Event Time
+             * @description When it happened (e.g. blood drawn). Unknown for some sources.
+             */
+            event_time?: string | null;
+            /**
+             * Available At
+             * Format: date-time
+             * @description When it became available to the system (e.g. lab reported). Used for time control.
+             */
+            available_at: string;
+            source: components["schemas"]["Source"];
+            /** @description MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly. */
+            data_policy?: components["schemas"]["DataPolicy"] | null;
+            /** Diagnoses */
+            diagnoses: components["schemas"]["DiagnosisEntry"][];
+            /**
+             * Recorded By
+             * @description Staff ID of the doctor who recorded it. The backend sets it from the signed-in user.
+             */
+            recorded_by?: string | null;
         };
         /** EncounterView */
         EncounterView: {
@@ -1874,6 +1977,11 @@ export interface components {
             rows: components["schemas"]["FestScreeningRow"][];
         };
         /**
+         * News2Parameter
+         * @enum {string}
+         */
+        News2Parameter: "resp_rate" | "spo2" | "supplemental_oxygen" | "sbp" | "heart_rate" | "consciousness" | "temp_c";
+        /**
          * NodeKind
          * @enum {string}
          */
@@ -2187,7 +2295,7 @@ export interface components {
              */
             assessment_time: string;
             /** Items */
-            items?: (components["schemas"]["ClinicalText"] | components["schemas"]["Vitals"] | components["schemas"]["LabSeries"] | components["schemas"]["CXRImage"] | components["schemas"]["CTVolume"] | components["schemas"]["MRIVolume"] | components["schemas"]["MedicationList"] | components["schemas"]["AllergyHistory"] | components["schemas"]["HomeMedicationReview"] | components["schemas"]["ConfirmedResult"])[];
+            items?: (components["schemas"]["ClinicalText"] | components["schemas"]["Vitals"] | components["schemas"]["LabSeries"] | components["schemas"]["CXRImage"] | components["schemas"]["CTVolume"] | components["schemas"]["MRIVolume"] | components["schemas"]["MedicationList"] | components["schemas"]["AllergyHistory"] | components["schemas"]["HomeMedicationReview"] | components["schemas"]["ConfirmedResult"] | components["schemas"]["EncounterDiagnosis"])[];
         };
         /**
          * Source
@@ -2280,10 +2388,12 @@ export interface components {
         };
         /**
          * TypeName
-         * @description Every type that can flow along a Case Graph edge (Table 3.1).
+         * @description Every type that can flow along a Case Graph edge (Table 3.1), plus patient records that no node reads.
+         *
+         *     EncounterDiagnosis is such a record: the doctor's own diagnosis, kept out of every graph input.
          * @enum {string}
          */
-        TypeName: "ClinicalText" | "Vitals" | "LabSeries" | "CXRImage" | "CTVolume" | "MRIVolume" | "AllergyHistory" | "MedicationList" | "HomeMedicationReview" | "ConfirmedResult" | "Findings" | "ImageTokens" | "Alerts" | "MedicationIssues" | "CaseSummary" | "DepartmentSuggestion" | "CareSuggestion" | "Abstention";
+        TypeName: "ClinicalText" | "Vitals" | "LabSeries" | "CXRImage" | "CTVolume" | "MRIVolume" | "AllergyHistory" | "MedicationList" | "HomeMedicationReview" | "ConfirmedResult" | "EncounterDiagnosis" | "Findings" | "ImageTokens" | "Alerts" | "MedicationIssues" | "CaseSummary" | "DepartmentSuggestion" | "CareSuggestion" | "Abstention";
         /** User */
         User: {
             /** User Id */
@@ -2375,6 +2485,13 @@ export interface components {
             weight_kg?: number | null;
             /** Height Cm */
             height_cm?: number | null;
+            /**
+             * Supplemental Oxygen
+             * @description Whether the patient was on supplemental oxygen when SpO2 was measured. Unknown if absent.
+             */
+            supplemental_oxygen?: boolean | null;
+            /** @description Level of consciousness (ACVPU). */
+            consciousness?: components["schemas"]["Consciousness"] | null;
         };
         /**
          * VoiceMode
@@ -3368,7 +3485,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": (components["schemas"]["ClinicalText"] | components["schemas"]["Vitals"] | components["schemas"]["LabSeries"] | components["schemas"]["CXRImage"] | components["schemas"]["CTVolume"] | components["schemas"]["MRIVolume"] | components["schemas"]["MedicationList"] | components["schemas"]["AllergyHistory"] | components["schemas"]["HomeMedicationReview"] | components["schemas"]["ConfirmedResult"])[];
+                    "application/json": (components["schemas"]["ClinicalText"] | components["schemas"]["Vitals"] | components["schemas"]["LabSeries"] | components["schemas"]["CXRImage"] | components["schemas"]["CTVolume"] | components["schemas"]["MRIVolume"] | components["schemas"]["MedicationList"] | components["schemas"]["AllergyHistory"] | components["schemas"]["HomeMedicationReview"] | components["schemas"]["ConfirmedResult"] | components["schemas"]["EncounterDiagnosis"])[];
                 };
             };
             /** @description Unauthorized */
@@ -3423,7 +3540,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ClinicalText"] | components["schemas"]["Vitals"] | components["schemas"]["LabSeries"] | components["schemas"]["CXRImage"] | components["schemas"]["CTVolume"] | components["schemas"]["MRIVolume"] | components["schemas"]["MedicationList"] | components["schemas"]["AllergyHistory"] | components["schemas"]["HomeMedicationReview"];
+                "application/json": components["schemas"]["ClinicalText"] | components["schemas"]["Vitals"] | components["schemas"]["LabSeries"] | components["schemas"]["CXRImage"] | components["schemas"]["CTVolume"] | components["schemas"]["MRIVolume"] | components["schemas"]["MedicationList"] | components["schemas"]["AllergyHistory"] | components["schemas"]["HomeMedicationReview"] | components["schemas"]["EncounterDiagnosis"];
             };
         };
         responses: {

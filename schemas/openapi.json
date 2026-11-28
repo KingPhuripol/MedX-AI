@@ -3,7 +3,7 @@
   "info": {
     "title": "MedX Backend API",
     "description": "Draft contract (Sem1 R53) between the Clinical Dashboard, Voice Agent and Backend. All times are ISO 8601 with timezone. Data items use the shared types from medx_contracts.",
-    "version": "1.11.0"
+    "version": "1.12.0"
   },
   "paths": {
     "/auth/login": {
@@ -1192,6 +1192,9 @@
                       },
                       {
                         "$ref": "#/components/schemas/ConfirmedResult"
+                      },
+                      {
+                        "$ref": "#/components/schemas/EncounterDiagnosis"
                       }
                     ],
                     "discriminator": {
@@ -1206,7 +1209,8 @@
                         "MedicationList": "#/components/schemas/MedicationList",
                         "AllergyHistory": "#/components/schemas/AllergyHistory",
                         "HomeMedicationReview": "#/components/schemas/HomeMedicationReview",
-                        "ConfirmedResult": "#/components/schemas/ConfirmedResult"
+                        "ConfirmedResult": "#/components/schemas/ConfirmedResult",
+                        "EncounterDiagnosis": "#/components/schemas/EncounterDiagnosis"
                       }
                     }
                   },
@@ -1336,6 +1340,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/HomeMedicationReview"
+                  },
+                  {
+                    "$ref": "#/components/schemas/EncounterDiagnosis"
                   }
                 ],
                 "discriminator": {
@@ -1349,7 +1356,8 @@
                     "MRIVolume": "#/components/schemas/MRIVolume",
                     "MedicationList": "#/components/schemas/MedicationList",
                     "AllergyHistory": "#/components/schemas/AllergyHistory",
-                    "HomeMedicationReview": "#/components/schemas/HomeMedicationReview"
+                    "HomeMedicationReview": "#/components/schemas/HomeMedicationReview",
+                    "EncounterDiagnosis": "#/components/schemas/EncounterDiagnosis"
                   }
                 },
                 "title": "Body"
@@ -2796,6 +2804,17 @@
             },
             "type": "array",
             "title": "Alerts"
+          },
+          "early_warning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EarlyWarningScore"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NEWS2 from the newest Vitals item with a NEWS2 value, from rule set synthetic-0.5 on."
           }
         },
         "additionalProperties": false,
@@ -3817,6 +3836,18 @@
         "title": "ConfirmedResult",
         "description": "Everything one staff member decided at one Human Checkpoint, saved back as new patient data.\n\nOne review per output shown (summary, suggestion, medication issues...). The Backend\nonly accepts it when every output shown at the checkpoint has a review, and sets\nactor, time and data_policy itself (data_policy = most restrictive of the reviewed\noutputs, rejections included)."
       },
+      "Consciousness": {
+        "type": "string",
+        "enum": [
+          "alert",
+          "new_confusion",
+          "voice",
+          "pain",
+          "unresponsive"
+        ],
+        "title": "Consciousness",
+        "description": "ACVPU, as used by NEWS2. Anything other than alert scores 3."
+      },
       "DDInterInteraction": {
         "properties": {
           "drug_ids": {
@@ -4043,6 +4074,126 @@
         ],
         "title": "DepartmentSuggestion",
         "description": "T1: suggested department, confirmed by the nurse."
+      },
+      "DiagnosisEntry": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Text",
+            "description": "The diagnosis as the doctor wrote it."
+          },
+          "icd10": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Z][0-9]{2}(\\.[0-9A-Z]{1,4})?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icd10",
+            "examples": [
+              "J06.9"
+            ]
+          },
+          "primary": {
+            "type": "boolean",
+            "title": "Primary",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "DiagnosisEntry"
+      },
+      "EarlyWarningPart": {
+        "properties": {
+          "parameter": {
+            "$ref": "#/components/schemas/News2Parameter"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "The recorded value as scored, or absent if not recorded."
+          },
+          "points": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points",
+            "description": "Absent when the value was not recorded."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parameter"
+        ],
+        "title": "EarlyWarningPart"
+      },
+      "EarlyWarningScore": {
+        "properties": {
+          "scale": {
+            "type": "string",
+            "const": "NEWS2",
+            "title": "Scale",
+            "default": "NEWS2"
+          },
+          "score": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Score"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "All seven parameters were recorded in the scored item."
+          },
+          "vitals_item_id": {
+            "type": "string",
+            "title": "Vitals Item Id"
+          },
+          "parameters": {
+            "items": {
+              "$ref": "#/components/schemas/EarlyWarningPart"
+            },
+            "type": "array",
+            "maxItems": 7,
+            "minItems": 7,
+            "title": "Parameters"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "score",
+          "complete",
+          "vitals_item_id",
+          "parameters"
+        ],
+        "title": "EarlyWarningScore",
+        "description": "NEWS2 (SpO2 scale 1) from one Vitals item. With parameters missing, `score` is a lower bound."
       },
       "Edge": {
         "properties": {
@@ -4289,6 +4440,103 @@
           "command_id"
         ],
         "title": "EncounterCreate"
+      },
+      "EncounterDiagnosis": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Item Id"
+          },
+          "patient_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Patient Id"
+          },
+          "encounter_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encounter Id"
+          },
+          "data_type": {
+            "type": "string",
+            "const": "EncounterDiagnosis",
+            "title": "Data Type",
+            "default": "EncounterDiagnosis"
+          },
+          "event_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Time",
+            "description": "When it happened (e.g. blood drawn). Unknown for some sources."
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Available At",
+            "description": "When it became available to the system (e.g. lab reported). Used for time control."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "data_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MIMIC/hospital sources are always local_only. Synthetic and Voice Agent items default to external_allowed. CT-RATE and BraTS default to local_only. Staff entries must set it explicitly."
+          },
+          "diagnoses": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosisEntry"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Diagnoses"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By",
+            "description": "Staff ID of the doctor who recorded it. The backend sets it from the signed-in user."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "data_type",
+          "item_id",
+          "patient_id",
+          "available_at",
+          "source",
+          "diagnoses"
+        ],
+        "title": "EncounterDiagnosis",
+        "description": "The doctor's diagnosis for one encounter. A newer item for the same encounter replaces it; older ones stay.\n\nA person records it. No Case Graph node reads it, and no model suggests it."
       },
       "EncounterView": {
         "properties": {
@@ -6362,6 +6610,19 @@
         ],
         "title": "MedicationScreeningRequest"
       },
+      "News2Parameter": {
+        "type": "string",
+        "enum": [
+          "resp_rate",
+          "spo2",
+          "supplemental_oxygen",
+          "sbp",
+          "heart_rate",
+          "consciousness",
+          "temp_c"
+        ],
+        "title": "News2Parameter"
+      },
       "NodeKind": {
         "type": "string",
         "enum": [
@@ -7226,6 +7487,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/ConfirmedResult"
+                },
+                {
+                  "$ref": "#/components/schemas/EncounterDiagnosis"
                 }
               ],
               "discriminator": {
@@ -7236,6 +7500,7 @@
                   "CXRImage": "#/components/schemas/CXRImage",
                   "ClinicalText": "#/components/schemas/ClinicalText",
                   "ConfirmedResult": "#/components/schemas/ConfirmedResult",
+                  "EncounterDiagnosis": "#/components/schemas/EncounterDiagnosis",
                   "HomeMedicationReview": "#/components/schemas/HomeMedicationReview",
                   "LabSeries": "#/components/schemas/LabSeries",
                   "MRIVolume": "#/components/schemas/MRIVolume",
@@ -7478,6 +7743,7 @@
           "MedicationList",
           "HomeMedicationReview",
           "ConfirmedResult",
+          "EncounterDiagnosis",
           "Findings",
           "ImageTokens",
           "Alerts",
@@ -7488,7 +7754,7 @@
           "Abstention"
         ],
         "title": "TypeName",
-        "description": "Every type that can flow along a Case Graph edge (Table 3.1)."
+        "description": "Every type that can flow along a Case Graph edge (Table 3.1), plus patient records that no node reads.\n\nEncounterDiagnosis is such a record: the doctor's own diagnosis, kept out of every graph input."
       },
       "User": {
         "properties": {
@@ -7778,6 +8044,29 @@
               }
             ],
             "title": "Height Cm"
+          },
+          "supplemental_oxygen": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplemental Oxygen",
+            "description": "Whether the patient was on supplemental oxygen when SpO2 was measured. Unknown if absent."
+          },
+          "consciousness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Consciousness"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Level of consciousness (ACVPU)."
           }
         },
         "additionalProperties": false,

@@ -28,6 +28,11 @@ another person, Thai cues around English phrases count, more denial and list for
 yesterday / last night as past cues, Thai worry as a hypothetical, and common wording added to the
 lexicon (`red_flag_symptoms`). Graphs pinned to 0.2 or 0.3 keep their behaviour.
 
+synthetic-0.5 (28 Nov 2026) adds the NEWS2 early warning score (RCP NEWS2 chart 1, SpO2 scale 1 only; scale 2
+for hypercapnic respiratory failure is out of scope). It scores ONE Vitals item, the newest one that has any of the
+seven NEWS2 values, and never fills a gap from another item. The thresholds follow the RCP NEWS2 charts but stay
+synthetic until the clinical advisor signs them off. Graphs pinned to 0.4 or older never run NEWS2.
+
 Coverage Alerts (INFO) say when a group of rules could not be checked: no Vitals item at all, Vitals
 items with none of the values the rules read (e.g. weight only), no heart rate and systolic BP in
 the same Vitals item, no intake text, or intake text with nothing the symptom rules can read.
@@ -37,22 +42,23 @@ from __future__ import annotations
 
 import operator
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 
-from medx_contracts.data import ClinicalText, Vitals
+from medx_contracts.data import ClinicalText, Consciousness, Vitals
 from medx_contracts.graph import GraphNode
 from medx_contracts.model_io import RunContext, inputs_policy
-from medx_contracts.outputs import Alert, Alerts, AlertSeverity
+from medx_contracts.outputs import Alert, Alerts, AlertSeverity, EarlyWarningPart, EarlyWarningScore, News2Parameter
 
 from ..ports import CallBudget, FailureKind, NodeFailure, NodeResult
 from . import red_flag_symptoms
 
 PROVIDER_NAME = "rules:redflag"
-RULE_SET_VERSION = "synthetic-0.4"
-LEGACY_VERSIONS = frozenset({"synthetic-0.1", "synthetic-0.2", "synthetic-0.3"})
+RULE_SET_VERSION = "synthetic-0.5"
+LEGACY_VERSIONS = frozenset({"synthetic-0.1", "synthetic-0.2", "synthetic-0.3", "synthetic-0.4"})
 """Older rule sets this handler still runs exactly, so graphs compiled before an upgrade can finish, recover
 and be regenerated: 0.1 is the 12 vital-sign thresholds only; 0.2 skips a relative's mention of the patient by
-their relation; 0.3 reads it but lacks the 0.4 gap fixes."""
-SYMPTOM_LEVELS = {"synthetic-0.2": 2, "synthetic-0.3": 3, RULE_SET_VERSION: 4}
+their relation; 0.3 reads it but lacks the 0.4 gap fixes; 0.4 lacks NEWS2."""
+SYMPTOM_LEVELS = {"synthetic-0.2": 2, "synthetic-0.3": 3, "synthetic-0.4": 4, "synthetic-0.5": 4}
 """The `red_flag_symptoms` level each rule set runs."""
 
 
@@ -147,6 +153,112 @@ def _vitals_coverage(vitals: list[Vitals]) -> list[Alert]:
     return []
 
 
+# ---------------------------------------------------------------- NEWS2 (synthetic-0.5)
+
+NEWS2_RULES = ("news2.score_ge_7", "news2.score_ge_5", "news2.single_parameter_3")
+_P = News2Parameter
+_NEWS2_NAMES = {
+    _P.RESP_RATE: "respiratory rate", _P.SPO2: "SpO2", _P.SUPPLEMENTAL_OXYGEN: "oxygen use",
+    _P.SBP: "systolic BP", _P.HEART_RATE: "heart rate", _P.CONSCIOUSNESS: "consciousness", _P.TEMP_C: "temperature",
+}
+
+
+def _round_half_up(value: float, places: int) -> Decimal:
+    return Decimal(repr(value)).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+
+
+def _band(value: Decimal, bands: tuple[tuple[str, int], ...]) -> int:
+    """Points of the first band whose upper bound (inclusive) is at or above the value; "" means no bound."""
+    for upper, points in bands:
+        if upper == "" or value <= Decimal(upper):
+            return points
+    raise AssertionError("bands must end with an open band")
+
+
+_RR = (("8", 3), ("11", 1), ("20", 0), ("24", 2), ("", 3))
+_SPO2 = (("91", 3), ("93", 2), ("95", 1), ("", 0))
+_SBP = (("90", 3), ("100", 2), ("110", 1), ("219", 0), ("", 3))
+_HR = (("40", 3), ("50", 1), ("90", 0), ("110", 1), ("130", 2), ("", 3))
+_TEMP = (("35.0", 3), ("36.0", 1), ("38.0", 0), ("39.0", 1), ("", 2))
+
+
+def _numeric(value: float | None, places: int, bands: tuple[tuple[str, int], ...]) -> tuple[str, int] | None:
+    if value is None:
+        return None
+    rounded = _round_half_up(value, places)
+    return str(rounded), _band(rounded, bands)
+
+
+def news2_parts(item: Vitals) -> list[EarlyWarningPart]:
+    scored: dict[News2Parameter, tuple[str, int] | None] = {
+        _P.RESP_RATE: _numeric(item.resp_rate, 0, _RR),
+        _P.SPO2: _numeric(item.spo2, 0, _SPO2),
+        _P.SUPPLEMENTAL_OXYGEN: None if item.supplemental_oxygen is None else (
+            ("on oxygen", 2) if item.supplemental_oxygen else ("room air", 0)),
+        _P.SBP: _numeric(item.sbp, 0, _SBP),
+        _P.HEART_RATE: _numeric(item.heart_rate, 0, _HR),
+        _P.CONSCIOUSNESS: None if item.consciousness is None else (
+            item.consciousness.value, 0 if item.consciousness == Consciousness.ALERT else 3),
+        _P.TEMP_C: _numeric(item.temp_c, 1, _TEMP),
+    }
+    return [EarlyWarningPart(parameter=p, value=r[0] if r else None, points=r[1] if r else None)
+            for p, r in scored.items()]
+
+
+def _news2_reading(part: EarlyWarningPart) -> str:
+    """A scored value in words: "respiratory rate 26", "on supplemental oxygen", "consciousness new confusion"."""
+    if part.parameter is _P.SUPPLEMENTAL_OXYGEN:
+        return "on supplemental oxygen" if part.value == "on oxygen" else "on room air"
+    return f"{_NEWS2_NAMES[part.parameter]} {part.value.replace('_', ' ')}"
+
+
+def _news2_key(item: Vitals) -> tuple:
+    return (item.event_time or item.available_at, item.available_at, item.item_id)
+
+
+def news2_item(vitals: list[Vitals]) -> Vitals | None:
+    """The newest Vitals item with at least one NEWS2 value (a weight-only row is not eligible)."""
+    eligible = [v for v in vitals if any(p.points is not None for p in news2_parts(v))]
+    return max(eligible, key=_news2_key) if eligible else None
+
+
+def check_news2(vitals: list[Vitals]) -> tuple[list[Alert], EarlyWarningScore | None]:
+    if not vitals:
+        return [], None
+    item = news2_item(vitals)
+    if item is None:
+        return [Alert(
+            rule_id="coverage.news2_not_scored", severity=AlertSeverity.INFO, evidence=[v.item_id for v in vitals],
+            message="No Vitals item has any of the seven NEWS2 values (respiratory rate, SpO2, oxygen use, systolic "
+                    "BP, heart rate, consciousness, temperature), so NEWS2 was not scored.",
+        )], None
+    parts = news2_parts(item)
+    complete = all(p.points is not None for p in parts)
+    total = sum(p.points or 0 for p in parts)
+    score = EarlyWarningScore(score=total, complete=complete, vitals_item_id=item.item_id, parameters=parts)
+    alerts: list[Alert] = []
+    scoring = [p for p in parts if p.points]
+    detail = ", ".join(f"{_news2_reading(p)} scores {p.points}" for p in scoring)
+    label = f"NEWS2 {total}" if complete else f"NEWS2 at least {total}"
+    rule: tuple[str, AlertSeverity] | None = None
+    if total >= 7:
+        rule = ("news2.score_ge_7", _C)
+    elif total >= 5:
+        rule = ("news2.score_ge_5", _W)
+    elif any(p.points == 3 for p in parts):
+        rule = ("news2.single_parameter_3", _W)
+    if rule:
+        alerts.append(Alert(rule_id=rule[0], severity=rule[1], evidence=[item.item_id],
+                            message=f"{label} ({detail})"))
+    if not complete:
+        missing = ", ".join(_NEWS2_NAMES[p.parameter] for p in parts if p.points is None)
+        alerts.append(Alert(
+            rule_id="coverage.news2_incomplete", severity=AlertSeverity.INFO, evidence=[item.item_id],
+            message=f"NEWS2 is a lower bound because the scored Vitals item has no {missing}.",
+        ))
+    return alerts, score
+
+
 def _run_legacy(ctx: RunContext, inputs: list, vitals: list[Vitals], version: str) -> NodeResult:
     """synthetic-0.1, unchanged: the vital-sign thresholds and their coverage Alerts, nothing else."""
     alerts = [a for v in vitals for a in check_vitals(v)] + _vitals_coverage(vitals)
@@ -170,6 +282,10 @@ async def run_red_flag(node: GraphNode, ctx: RunContext, inputs: list,
     alerts = [a for v in vitals for a in (*check_vitals(v), *check_shock_index(v))]
     alerts += red_flag_symptoms.alerts(texts, level=SYMPTOM_LEVELS[version])
     alerts += _vitals_coverage(vitals)
+    early_warning: EarlyWarningScore | None = None
+    if version == RULE_SET_VERSION:
+        news2_alerts, early_warning = check_news2(vitals)
+        alerts += news2_alerts
     if vitals and _measured(vitals) and all(shock_index(v) is None for v in vitals):
         alerts.append(Alert(
             rule_id="coverage.no_shock_index_pair", severity=AlertSeverity.INFO, evidence=[v.item_id for v in vitals],
@@ -190,6 +306,6 @@ async def run_red_flag(node: GraphNode, ctx: RunContext, inputs: list,
     out = Alerts(
         output_id=f"{ctx.id_prefix}-alerts", graph_id=ctx.graph_id, node_id=ctx.node_id, produced_at=ctx.produced_at,
         data_policy=inputs_policy(inputs), cites=[x.item_id for x in (*vitals, *texts)], rule_set_version=version,
-        alerts=alerts,
+        alerts=alerts, early_warning=early_warning,
     )
     return NodeResult(outputs=[out])

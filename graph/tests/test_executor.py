@@ -52,7 +52,8 @@ def test_t1_runs_to_the_nurse_checkpoint(store):
                                "reasoning": S.DONE, "nurse_check": S.WAITING_CONFIRMATION}
     assert sorted(model.calls) == ["read_text", "reasoning"]  # rules nodes call no model
     (alerts,) = store.outputs_of("g1", "red_flag")
-    assert {a.rule_id for a in alerts.alerts} == {"vitals.spo2_lt_92", "vitals.rr_ge_24"}
+    assert {a.rule_id for a in alerts.alerts if not a.rule_id.startswith(("news2.", "coverage.news2"))} == {
+        "vitals.spo2_lt_92", "vitals.rr_ge_24"}
     types = {o.output_type for o in store.outputs_of("g1", "reasoning")}
     assert types == {TypeName.CASE_SUMMARY, TypeName.DEPARTMENT_SUGGESTION}
     assert store.status["g1"] is GraphStatus.WAITING_CONFIRMATION

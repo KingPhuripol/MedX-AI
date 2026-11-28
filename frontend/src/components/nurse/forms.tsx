@@ -5,6 +5,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { useEncounter } from "@/components/case-context";
 import { displayDate } from "@/components/common";
 import { MedicationLookup } from "@/components/medication-lookup";
+import { latestEarlyWarning, News2Score } from "@/components/news2";
 import { api, ApiError, errorMessage, key, type Schema, type Timeline, type Translate } from "@/lib/api";
 import {
   allergyEvidence, allergyEvidenceLabel, allergyStatusLabel, homeMedicationUseLabel, latestVisitMedicationEvidence, type MedicationEvidence,
@@ -188,13 +189,19 @@ type Vital = (typeof VITALS)[number]["key"];
 const vitalAlertRule: Partial<Record<Vital, string>> = {
   spo2: "vitals.spo2_", sbp: "vitals.sbp_", heart_rate: "vitals.hr_", resp_rate: "vitals.rr_", temp_c: "vitals.temp_",
 };
+type Consciousness = Schema<"Consciousness">;
+const consciousnessLabels: Record<Consciousness, [string, string]> = {
+  alert: ["Alert", "รู้สึกตัวดี"], new_confusion: ["New confusion", "สับสนเกิดใหม่"], voice: ["Responds to voice", "ตอบสนองต่อเสียง"],
+  pain: ["Responds to pain", "ตอบสนองต่อความเจ็บปวด"], unresponsive: ["Unresponsive", "ไม่ตอบสนอง"],
+};
 const coreVitals = new Set<Vital>(["spo2", "sbp", "dbp", "heart_rate", "resp_rate", "temp_c"]);
 
 export function VitalSignsCards({ vitals }: { vitals?: Schema<"Vitals"> }) {
   const { t, workflow } = useEncounter();
   if (!vitals) return <p className="muted">{t("No vital signs recorded.", "ยังไม่ได้บันทึกสัญญาณชีพ")}</p>;
   const alerts = (workflow.alerts ?? []).flatMap(output => output.alerts ?? [])
-    .filter(alert => alert.evidence?.includes(vitals.item_id));
+    .filter(alert => alert.evidence?.includes(vitals.item_id) && !alert.rule_id.startsWith("news2."));
+  const news2 = latestEarlyWarning(workflow, vitals.item_id);
 
   return <div className="stack compact">
     <div className={styles.recordedMeta}>
@@ -215,7 +222,16 @@ export function VitalSignsCards({ vitals }: { vitals?: Schema<"Vitals"> }) {
           {severity && <small className={styles.vitalFlag}>{severity === "critical" ? t("Critical flag", "สัญญาณวิกฤต") : t("Warning flag", "สัญญาณเฝ้าระวัง")}</small>}
         </div>;
       })}
+      {vitals.supplemental_oxygen != null && <div>
+        <dt>{t("Air or oxygen", "อากาศหรือออกซิเจน")}</dt>
+        <dd className={styles.vitalWord}>{vitals.supplemental_oxygen ? t("On oxygen", "ได้รับออกซิเจน") : t("Room air", "อากาศปกติ")}</dd>
+      </div>}
+      {vitals.consciousness && <div data-severity={vitals.consciousness !== "alert" ? "critical" : undefined}>
+        <dt>{t("Consciousness", "ระดับความรู้สึกตัว")}</dt>
+        <dd className={styles.vitalWord}>{t(...consciousnessLabels[vitals.consciousness])}</dd>
+      </div>}
     </dl>
+    {news2 && <News2Score score={news2} t={t} />}
   </div>;
 }
 
@@ -223,6 +239,8 @@ export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; ed
   const { t, saveItem } = useEncounter();
   const panel = useFormPanel(!latest);
   const [draft, setDraft] = useState<Partial<Record<Vital, string>>>({});
+  const [oxygen, setOxygen] = useState<"" | "air" | "oxygen">("");
+  const [consciousness, setConsciousness] = useState<"" | Consciousness>("");
   const [baseId, setBaseId] = useState(latest?.item_id);
   const write = useSave(t);
   const changed = !write.busy && baseId !== latest?.item_id;
@@ -236,6 +254,8 @@ export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; ed
       if (recorded != null) values[key] = String(recorded);
     }
     setDraft(values);
+    setOxygen(latest?.supplemental_oxygen == null ? "" : latest.supplemental_oxygen ? "oxygen" : "air");
+    setConsciousness(latest?.consciousness ?? "");
     write.clear();
     panel.show();
   }
@@ -254,12 +274,16 @@ export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; ed
       }
       values[field.key] = value;
     }
-    if (Object.keys(values).length === 0) {
+    const observed = {
+      ...(oxygen ? { supplemental_oxygen: oxygen === "oxygen" } : {}),
+      ...(consciousness ? { consciousness } : {}),
+    };
+    if (Object.keys(values).length === 0 && Object.keys(observed).length === 0) {
       write.fail(t("Enter at least one measurement.", "กรอกค่าวัดอย่างน้อยหนึ่งค่า"));
       return;
     }
     void write.submit(async () => {
-      await saveItem({ data_type: "Vitals", ...values });
+      await saveItem({ data_type: "Vitals", ...values, ...observed });
       panel.hide();
     }, t("Vital signs saved.", "บันทึกสัญญาณชีพแล้ว"));
   }
@@ -283,6 +307,21 @@ export function VitalsForm({ latest, editable }: { latest?: Schema<"Vitals">; ed
                   onChange={(event) => setDraft((old) => ({ ...old, [key]: event.target.value }))} />
               </label>
             ))}
+            <label className="field">
+              <span>{t("Air or oxygen", "อากาศหรือออกซิเจน")}</span>
+              <select value={oxygen} onChange={(event) => setOxygen(event.target.value as typeof oxygen)}>
+                <option value="">{t("Not recorded", "ยังไม่ได้บันทึก")}</option>
+                <option value="air">{t("Room air", "อากาศปกติ")}</option>
+                <option value="oxygen">{t("On supplemental oxygen", "ได้รับออกซิเจนเสริม")}</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>{t("Consciousness", "ระดับความรู้สึกตัว")} <small className="muted">(ACVPU)</small></span>
+              <select value={consciousness} onChange={(event) => setConsciousness(event.target.value as typeof consciousness)}>
+                <option value="">{t("Not recorded", "ยังไม่ได้บันทึก")}</option>
+                {(Object.keys(consciousnessLabels) as Consciousness[]).map((level) => <option key={level} value={level}>{t(...consciousnessLabels[level])}</option>)}
+              </select>
+            </label>
           </div>
           {changed && <DraftChanged t={t} />}
           <Feedback status={write.status?.kind === "error" ? write.status : undefined} />

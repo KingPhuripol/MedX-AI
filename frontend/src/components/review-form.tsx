@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { errorMessage, type Schema, type Translate } from '@/lib/api';
 import { departmentLabel } from '@/lib/department';
+import { News2Score, news2Band } from './news2';
 import { useLocale } from './providers';
 
 type Checkpoint = Schema<'Checkpoint'>;
@@ -39,9 +40,12 @@ export function OutputDetails({ output }: { output: ReviewOutput }) {
       {!!output.suggested_tests?.length && <p><strong>{t('Suggested tests', 'การตรวจที่แนะนำ')}</strong> {valueText(output.suggested_tests)}</p>}
       {!!output.missing_data?.length && <p className="muted">{valueText(output.missing_data)}</p>}</>;
     case 'Abstention': return <div className="notice"><p>{output.reason}</p><p>{valueText(output.missing_data)}</p></div>;
-    case 'Alerts': return output.alerts?.length ? <ul className="clean-list">{output.alerts.map((alert, i) => <li key={`${alert.rule_id}-${i}`}>
-      <span className={`badge ${alert.severity === 'critical' ? 'badge-danger' : 'badge-warm'}`}>{alert.severity}</span> {alert.message}
-    </li>)}</ul> : <p className="muted">{t('No alert was emitted by this rules run.', 'การประมวลผลกฎครั้งนี้ไม่มีสัญญาณเตือน')}</p>;
+    case 'Alerts': return <>
+      {output.early_warning && <News2Score score={output.early_warning} t={t} compact={news2Band(output.early_warning) === 'low'}/>}
+      {output.alerts?.length ? <ul className="clean-list">{output.alerts.map((alert, i) => <li key={`${alert.rule_id}-${i}`}>
+        <span className={`badge ${alert.severity === 'critical' ? 'badge-danger' : alert.severity === 'info' ? '' : 'badge-warm'}`}>{alert.severity}</span> {alert.message}
+      </li>)}</ul> : <p className="muted">{t('No alert was emitted by this rules run.', 'การประมวลผลกฎครั้งนี้ไม่มีสัญญาณเตือน')}</p>}
+    </>;
     case 'MedicationIssues': return <p>{t('Issues flagged', 'ประเด็นที่ตรวจพบ')} <strong>{output.issues?.length || 0}</strong></p>;
     default: return <p>{'summary' in output ? valueText(output.summary) : 'findings' in output ? valueText(output.findings) : ''}</p>;
   }

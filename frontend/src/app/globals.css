@@ -63,6 +63,7 @@ small, .small { font-size: 13px; }
 .badge-mint { color: var(--primary-dark); background: var(--primary-subtle); }
 .badge-success { color: var(--success-ink); background: var(--success); }
 .badge-warm { color: var(--warm-ink); background: var(--warm); }
+.badge-info { color: #1b47af; background: #ebf2fd; }
 .badge-danger { color: #9e2b23; background: var(--danger-bg); }
 .notice { border: 1px solid var(--line); background: var(--primary-light); padding: 10px 15px; border-radius: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .notice-error { border-color: #ecc6c2; background: var(--danger-bg); color: #9e2b23; }

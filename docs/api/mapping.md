@@ -1,6 +1,6 @@
 # Contract ↔ backend ↔ tasks ↔ roles
 
-What maps to what in the MedX backend, as of 28 Nov 2026 (contract v1.11.0; `backend/tests/test_docs.py` keeps Tables 1 and 2 complete). How to call each endpoint is in [README.md](README.md).
+What maps to what in the MedX backend, as of 28 Nov 2026 (contract v1.12.0; `backend/tests/test_docs.py` keeps Tables 1 and 2 complete). How to call each endpoint is in [README.md](README.md).
 
 Paths: backend code is under `backend/src/medx_backend/`, backend tests under `backend/tests/`, the contract under `src/medx_contracts/`. Task IDs are in the Notion "Tasks" database. `backend/tests/test_docs.py` fails if a contract or internal endpoint is missing from Table 1 or 2.
 
@@ -75,6 +75,7 @@ From `permissions.py:RULES` and `KIND_SCOPES`. ✓ = allowed. Services can only 
 | `enter_new_order` (MedicationList `new_order`) | | ✓ | | | | |
 | `record_allergy_history` (AllergyHistory) | ✓ | ✓ | ✓ | | | |
 | `record_home_medication_review` (HomeMedicationReview) | ✓ | ✓ | ✓ | | | |
+| `record_diagnosis` (EncounterDiagnosis) | | ✓ | | | | |
 | `add_item:import` (dataset and synthetic sources) | | | | ✓ | | |
 | `add_item:voice_agent` (ClinicalText only, through finalize) | | | | | ✓ `items:voice` | |
 | `upload_file` | ✓ | ✓ | ✓ | ✓ | | |

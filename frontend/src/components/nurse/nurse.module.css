@@ -90,6 +90,7 @@
 .vitalBoard dd small { margin-inline-start: .3rem; font-weight: 400; }
 .missingVital { color: var(--muted); font-size: .875rem; font-weight: 500; }
 .vitalFlag { display: block; font-weight: 600; }
+.vitalBoard dd.vitalWord { font-size: 1rem; }
 .vitalBoard [data-severity="critical"] { border-color: #ecc6c2; background: var(--danger-bg); color: #9e2b23; }
 .vitalBoard [data-severity="warning"] { border-color: #e8d6af; background: var(--warm); color: var(--warm-ink); }
 

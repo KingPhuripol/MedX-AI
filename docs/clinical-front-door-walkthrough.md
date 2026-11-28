@@ -89,7 +89,7 @@ See [reconciliation and screening](tmt-reconciliation.md), the [catalogue and dr
 
 ## Trace model calls and events
 
-The staff request saves evidence. Inside the runtime, `ModelHandler.__call__()` calls `GatewayModelPort.run_node()`. The Model Gateway prepares a structured request, calls the configured Provider, and validates the reply against the output contract and input IDs. Vitals, labs, Red-flag and T3 reconciliation use the default registry's rules handlers. Red-flag also screens the saved chief complaint and intake conversation for symptom phrases (synthetic-0.4), so a patient who says "เจ็บหน้าอก" moves up the queue before any model finishes.
+The staff request saves evidence. Inside the runtime, `ModelHandler.__call__()` calls `GatewayModelPort.run_node()`. The Model Gateway prepares a structured request, calls the configured Provider, and validates the reply against the output contract and input IDs. Vitals, labs, Red-flag and T3 reconciliation use the default registry's rules handlers. Red-flag also screens the saved chief complaint and intake conversation for symptom phrases and scores NEWS2 from the newest Vitals item (synthetic-0.5), so a patient who says "เจ็บหน้าอก" moves up the queue before any model finishes.
 
 Fetch `GET /graphs/{graph_id}` to see the Provider and model version in `graph.nodes`, the run status and `gateway_call_ids` in `node_runs`, and the node results in `outputs`. Call IDs refer to entries in `gateway_calls`. A cached result or an executor-generated Abstention can appear without a fresh model call. The event stream carries IDs for changes to re-fetch. It has no dedicated model-call event.
 

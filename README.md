@@ -6,7 +6,7 @@ The shared contract for the MedX Case Graph project. It covers three schedule ta
 - **Sem1 R53**: the API contract between the Dashboard, the Voice Agent and the Backend (OpenAPI).
 - **Sem1 R24**: what the project's model sees and must reply with ([docs/R24-target-behaviours.md](docs/R24-target-behaviours.md)).
 
-Status: **v1.11.0**. The backend supports managed encounters with staff work items and actions, [TMT matching, home medication review, FEST and DDInter screening, and staff-recorded allergies](docs/tmt-reconciliation.md). The staff dashboard is in [frontend/](frontend/README.md).
+Status: **v1.12.0**. The backend supports managed encounters with staff work items and actions, [TMT matching, home medication review, FEST and DDInter screening, and staff-recorded allergies](docs/tmt-reconciliation.md). The staff dashboard is in [frontend/](frontend/README.md).
 - Adding an optional field, type or endpoint is a minor version (1.1.0).
 - Renaming or removing anything, or making a field required, is a major version (2.0.0) and needs the team to agree first.
 - Every change goes in [CHANGELOG.md](CHANGELOG.md).
@@ -167,3 +167,7 @@ Codex (gpt-6.2-sol) reviewed what the Voice Agent worker needs from the backend 
 Codex (gpt-6.2-sol) reviewed the voice join-readiness and queue changes on 25 Nov 2026. Fixed: room cleanup (`DeleteRoom`) keeps retrying after a LiveKit 401/403 (only a dispatch fails at once), the voice worker no longer inherits `MEDX_GATEWAY_REQUIRE_PINNED_REVISION` (it calls its Provider by name, so pinning would refuse every extraction), and the event and live-test docs now match the code and the 23 Nov 2026 acceptance run. Skipped on purpose:
 - A timeout for a session whose worker claimed it and then died before joining. This is the claimed-session takeover above: the session waits for its expiry.
 - Provenance checks and barge-in scoring in `voice/experiments/openai_livekit/`. Those scripts run only on synthetic fixtures in a loopback lab.
+
+Codex (gpt-6.2-sol) reviewed contract 1.12.0 (NEWS2 and the doctor's diagnosis) on 28 Nov 2026. Fixed: a staff edit of an Alerts output keeps the NEWS2 score the Red-flag Node computed (`backend/tests/test_api.py`), a diagnosis retry that echoes the server-set `recorded_by` is still a retry, the Pydantic minimum is 2.12 (`exclude_if` keeps old hashes), and the gateway and voice lockfiles now name the current contract. Skipped on purpose:
+- Rewording `coverage.no_measured_vitals` when a Vitals item has only ACVPU or oxygen. The message says no *measured* vital was checked, which is still true, and changing it would change 0.4 output on Replay.
+- Pinning a diagnosis revision to the pharmacy sign-off. The pharmacist sees the diagnosis as live context with a notice when it changed after the prescription; the sign-off still covers only the order IDs and the screening Snapshot.

@@ -8,6 +8,7 @@ import { api, ApiError, errorMessage, key, type Schema, type Timeline, type Tran
 import { departmentLabel } from '@/lib/department';
 import { EncounterProvider, type EncounterContext } from './case-context';
 import { BlockedLabel, caseCode, displayDate, Failure, Loading, RoleLabel, WorkLabel } from './common';
+import { DiagnosisList } from './diagnosis';
 import { DoctorPanel, MedicationContext, VisitVitals } from './doctor';
 import { NursePanel } from './nurse';
 import { PharmacyPanel } from './pharmacy';
@@ -32,6 +33,7 @@ const itemLabels: Record<string, [string, string]> = {
   AllergyHistory: ['Allergy history', 'ประวัติการแพ้'], HomeMedicationReview: ['Home medication review', 'ทบทวนยาที่ใช้ประจำ'],
   MedicationList: ['Medication list', 'รายการยา'], LabSeries: ['Lab results', 'ผลตรวจทางห้องปฏิบัติการ'],
   CXRImage: ['Chest image', 'ภาพถ่ายทรวงอก'], ConfirmedResult: ['Staff review', 'การทบทวนโดยบุคลากร'],
+  EncounterDiagnosis: ['Diagnosis', 'การวินิจฉัย'],
 };
 
 export function CaseHeading({ patient, workflow }: { patient: Schema<'Patient'>; workflow: Schema<'EncounterWorkflow'> }) {
@@ -42,10 +44,25 @@ export function CaseHeading({ patient, workflow }: { patient: Schema<'Patient'>;
     <span className="case-ref" title={encounter.encounter_id}>{caseCode(encounter.encounter_id)}</span>
     <h1>{patient.display_name}</h1>
     <p className="case-demographics">{[patient.age_years == null ? null : t(`${patient.age_years} years`, `${patient.age_years} ปี`), sex].filter(Boolean).join(' · ')}</p>
-    <span className={`badge ${encounter.retired_at ? 'badge-warm' : 'badge-mint'}`}>{encounter.retired_at ? t('Previous intake', 'การรับผู้ป่วยครั้งก่อน') : t('Current intake', 'การรับผู้ป่วยปัจจุบัน')}</span>
-    <div className="case-opened muted"><span>{t('Patient ID', 'เลขผู้ป่วย')} · {patient.patient_id}</span><time dateTime={encounter.opened_at}>{displayDate(encounter.opened_at, language)}</time></div>
+    <CaseStatus workflow={workflow} t={t}/>
+    <div className="case-opened muted" title={`${t('Patient ID', 'เลขผู้ป่วย')} ${patient.patient_id}`}><span>{t('Opened', 'เปิดเคสเมื่อ')}</span><time dateTime={encounter.opened_at}>{displayDate(encounter.opened_at, language)}</time></div>
     <NextCase current={encounter.encounter_id}/>
   </header>;
+}
+
+/** Where the visit is now, named by who has it: the design's status chip next to the patient name. */
+function CaseStatus({ workflow, t }: { workflow: Schema<'EncounterWorkflow'>; t: Translate }) {
+  const active = workflow.work_items.filter(work => work.status === 'open' || work.status === 'blocked');
+  const closed = workflow.actions.some(action => action.kind === 'completed_no_medication' || action.kind === 'pharmacy_review_recorded');
+  const kinds = new Set(active.map(work => work.kind));
+  const [label, tone] = kinds.has('pharmacy_review') ? [t('Pharmacist reviewing', 'เภสัชกรกำลังตรวจ'), 'badge-info']
+    : kinds.has('order_revision') ? [t('Prescription returned to doctor', 'ส่งกลับให้แพทย์แก้ไข'), 'badge-warm']
+      : kinds.has('doctor_consult') || kinds.has('t2_review') ? [t('With the doctor', 'แพทย์กำลังตรวจ'), 'badge-info']
+        : kinds.has('intake') || kinds.has('t1_review') ? [t('Nurse screening', 'พยาบาลกำลังคัดกรอง'), 'badge-info']
+          : closed ? [t('Visit completed', 'เสร็จสิ้นแล้ว'), 'badge-mint']
+            : workflow.encounter.retired_at ? [t('Previous intake', 'การรับผู้ป่วยครั้งก่อน'), 'badge-warm']
+              : [t('Current intake', 'การรับผู้ป่วยปัจจุบัน'), 'badge-mint'];
+  return <span className={`badge ${tone}`} role="status">{label}</span>;
 }
 
 /** The next encounter in the signed-in staff member's queue, in worklist order. */
@@ -232,6 +249,7 @@ export function EvidenceItem({ item }: { item: Timeline[number] }) {
     {item.data_type === 'LabSeries' && <ul className="clean-list">{item.results.map((lab, i) => <li key={i}>{lab.name} · {lab.value ?? lab.value_text} {lab.unit}</li>)}</ul>}
     {item.data_type === 'MedicationList' && <ul className="clean-list">{item.entries?.map((entry, i) => <li key={i}>{entry.name} {entry.dose_value} {entry.dose_unit} {entry.route} {entry.frequency}</li>)}</ul>}
     {item.data_type === 'HomeMedicationReview' && <ul className="clean-list">{item.entries.map((entry, i) => <li key={i}>{entry.medication.name} · {entry.current_use}</li>)}</ul>}
+    {item.data_type === 'EncounterDiagnosis' && <><DiagnosisList record={item} t={t}/><p className="muted small">{staffName(item.recorded_by, t('Doctor', 'แพทย์'))}</p></>}
     {item.data_type === 'AllergyHistory' && <p>{item.allergens?.join(', ') || (item.status === 'confirmed_none' ? t('Confirmed no known allergies', 'ยืนยันว่าไม่มีประวัติการแพ้') : t('Allergies unknown', 'ไม่ทราบประวัติการแพ้'))}</p>}
     {item.data_type === 'ConfirmedResult' && <div className="stack compact"><p>{RoleLabel(item.actor_role, t)} · {staffName(item.actor_id)}</p>{item.comment && <p>{item.comment}</p>}{item.reviews.map(review => <div key={review.output_id}><span className="badge">{review.decision}</span> {review.final_output && <><strong>{OutputLabel(review.final_output, t)}</strong><OutputDetails output={review.final_output}/></>}</div>)}</div>}
     {item.data_type === 'CXRImage' && <><p>{item.view || t('Chest radiograph', 'ภาพรังสีทรวงอก')} · {item.format}</p>

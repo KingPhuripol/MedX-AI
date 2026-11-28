@@ -1,5 +1,12 @@
 # Changelog
 
+## Contract 1.12.0
+
+- `Vitals` takes optional `supplemental_oxygen` and `consciousness` (ACVPU), the two NEWS2 inputs it lacked.
+- `Alerts` takes an optional `early_warning` (NEWS2, SpO2 scale 1) with a per-parameter breakdown. With parameters missing, the score is a lower bound and `complete` is false.
+- New data item `EncounterDiagnosis`: the doctor's diagnosis for an encounter (free text, optional ICD-10, exactly one primary). It is a `staff_entry` record, and `recorded_by` names the doctor. A newer one replaces it and older ones stay. No Case Graph node reads it.
+- The new optional fields are left out of the JSON when absent, so items and outputs saved before 1.12.0 keep their hashes. This needs Pydantic 2.12 or later (`Field(exclude_if=...)`), now the declared minimum.
+
 ## Contract 1.11.0
 
 - `GET /work-items` takes optional `status` (repeatable), `updated_since` and `limit` filters, so the dashboard can list finished work without a patient ID. Without `status` it still returns open and blocked work.

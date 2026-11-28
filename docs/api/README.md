@@ -3,7 +3,7 @@
 The [Clinical Front Door walkthrough](../clinical-front-door-walkthrough.md) follows a nurse, doctor and pharmacist through a synthetic visit and identifies each API call, event and model-backed step.
 
 For people who build the Clinical Dashboard and the Voice Agent. The current contract is
-**v1.11.0**. See [home medication review and screening](../tmt-reconciliation.md)
+**v1.12.0**. See [home medication review and screening](../tmt-reconciliation.md)
 for the catalogue and medication screening endpoints.
 
 - The contract is the source of truth for types: `src/medx_contracts/api.py` and the exported [`schemas/openapi.json`](../../schemas/openapi.json). Generate frontend types from it; don't copy them from here.
@@ -289,11 +289,12 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
 
 - `POST /patients` always marks the patient `synthetic: true` (no real patients until a hospital data agreement exists). It writes a patient.
 - The timeline is every item, `ConfirmedResult` included, ordered by `available_at`. `until` keeps items with `available_at` ≤ `until`. Decisions on experiment graphs (Regenerate / Ablation) are left out: they are not live patient data (the decision response returns them).
+- `EncounterDiagnosis` is the doctor's diagnosis for one encounter (`diagnoses`: text, optional `icd10`, exactly one `primary`). Only a doctor may post it (403 otherwise), always as a `staff_entry` (imports are rejected by the contract), and `encounter_id` must be an encounter of this patient: unknown gives 404 `not_found`, another patient's gives 422 `wrong_encounter`. A retired encounter still accepts it, like other staff entries. It starts no compile job and changes no stage or work item. A second item for the same encounter is accepted; both stay on the timeline and the newest is the current diagnosis. Re-posting the same `item_id` and body is idempotent (201, same result); a different body for that id is 409 `id_conflict`.
 - Who may post an item depends on `source.kind`:
 
 | Source | Who | Notes |
 |---|---|---|
-| `staff_entry` | `add_item:staff_entry`: all staff | New-order `MedicationList` needs `enter_new_order` (doctor). Clinical staff can record an `AllergyHistory` or `HomeMedicationReview`. |
+| `staff_entry` | `add_item:staff_entry`: all staff | New-order `MedicationList` needs `enter_new_order` (doctor). Clinical staff can record an `AllergyHistory` or `HomeMedicationReview`. An `EncounterDiagnosis` needs `record_diagnosis` (doctor). |
 | `voice_agent` | nobody here | 422 `use_voice_finalize`; the Voice Agent saves its `ClinicalText` with `POST /internal/voice/sessions/{session_id}/finalize` (`add_item:voice_agent`, scope `items:voice`) |
 | `human_checkpoint` | nobody | 422 `bad_source`; ConfirmedResults come only from a decision |
 | `mimic_*`, `ct_rate`, `brats`, `hospital`, `synthetic` | `add_item:import`: admin | Keep their own `available_at` |

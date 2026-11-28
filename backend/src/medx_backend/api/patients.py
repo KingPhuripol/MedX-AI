@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, File, Path, Query, Request, Response, Up
 from fastapi.responses import StreamingResponse
 from medx_contracts import (
     AllergyHistory,
+    EncounterDiagnosis,
     FileRef,
     HomeMedicationReview,
     LabSeries,
@@ -227,6 +228,9 @@ async def add_item(
                        "use_voice_finalize")
     if use_server_lab_report_time and (not isinstance(body, LabSeries) or body.source.kind != SourceKind.STAFF_ENTRY):
         raise ApiError(422, "Server report time is available for staff-entered lab results.", "invalid_report_time")
+    if isinstance(body, EncounterDiagnosis):
+        # The server owns the author, so a retry that echoes it back hashes the same as the first post.
+        body = body.model_copy(update={"recorded_by": actor.user_id})
     request_hash = stable_hash(body)
     if use_server_lab_report_time:
         request_hash = stable_hash({"item": body, "use_server_lab_report_time": True})
@@ -241,6 +245,10 @@ async def add_item(
     target = await session.get(models.Encounter, body.encounter_id) if body.encounter_id else None
     if target is not None and target.patient_id != patient_id:
         raise ApiError(422, "This encounter belongs to a different patient.", "wrong_encounter")
+    if isinstance(body, EncounterDiagnosis) and target is None:
+        # A diagnosis belongs to one managed encounter that exists. (Retired encounters are accepted,
+        # like every other staff write there.)
+        raise not_found("encounter", str(body.encounter_id))
     if body.source.kind == SourceKind.STAFF_ENTRY and target is None:
         e = models.Encounter
         if await session.scalar(select(e.encounter_id).where(e.patient_id == patient_id).limit(1)):
@@ -286,6 +294,8 @@ async def add_item(
             and body.list_kind is MedicationListKind.NEW_ORDER
         ):
             update["ordered_by"] = actor.user_id  # check_item allows new orders only from a doctor
+        if isinstance(body, EncounterDiagnosis):
+            update["recorded_by"] = actor.user_id  # check_item allows diagnoses only from a doctor
         # Re-validate after the server sets its fields, so every contract rule still holds.
         item = store.ITEM.validate_python(store.ITEM.dump_python(body, mode="json") | update)
     if isinstance(item, MedicationList) and item.supersedes_item_id is not None:
