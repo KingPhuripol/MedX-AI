@@ -77,8 +77,9 @@ so changing either means a new CacheKey.
 |---|---|---|---|
 | Red-flag rules | `nodes/red_flag.py`, `nodes/red_flag_symptoms.py` | `synthetic-0.5` | 12 vital-sign thresholds, a shock index (HR / SBP >= 1.0 in one Vitals item), a NEWS2 score and 8 symptom rules in Thai and English |
 | Vitals ranges and lab fallback ranges | `nodes/vitals.py` (`VITAL_RANGES`, `LAB_RANGES`) | Provider `logic-3+labs-synthetic-0.1` | 6 vitals; 10 common adult labs by name and unit, used only when a result has no flag and no range of its own |
-| Drug dictionary | `nodes/pharma_rules.py` | `pharma_rules synthetic-0.1`, Provider `logic-7+synthetic-0.1` | 25 synthetic drug records with names, ingredients, allergy groups, and per-dose ranges |
+| Drug dictionary | `nodes/pharma_rules.py` | `pharma_rules synthetic-0.1`, Provider `logic-9+synthetic-0.1` | 25 synthetic drug records with names, ingredients, allergy groups, and per-dose ranges |
 | Local TMT catalogue | `data/pharma/tmt-catalogue.json` | Provider pins release and catalogue SHA-256 | Active Thai trade units, generic units, and exact TMT substance IDs |
+| Allergy classes | `nodes/allergy_classes.py` | Part of `LOGIC_VERSION` | 13 drug classes (penicillins, cephalosporins, carbapenems, sulfonamide antibacterials, NSAIDs, opioids, ACE inhibitors, quinolones, macrolides, tetracyclines, aminoglycosides, aromatic anticonvulsants, beta-lactams) mapped to WHO ATC groups, each with a narrower scope for an allergy to one member; members come from the local FEST ingredient index |
 
 `rules:vitals` was `synthetic-0.1`, then `synthetic-0.2` (lab fallback table); `rules:pharma` was
 `synthetic-0.1`. Both moved to `logic-N+<data version>` on 18 Nov 2026.

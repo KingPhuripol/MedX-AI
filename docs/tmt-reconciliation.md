@@ -160,6 +160,44 @@ finding that the current assessment leaves uncertain. The pharmacy report presen
 Snapshot independently of the editor. If a newer assessment supersedes a waiting review, the server rejects
 the old decision and staff open the refreshed report. [Synthetic visit walkthrough](clinical-front-door-walkthrough.md#current-staff-workflow)
 
+### Allergy classes
+
+A recorded allergy can name a drug class instead of a product, for example "Penicillin" or
+"ยากลุ่มเอ็นเสด". TMT lists substances but no class, so T3 takes classes from WHO ATC codes in the
+local FEST ingredient index (`ingredient-routes.json.gz`) and, for a selected TPU, the TMT–FEST
+mapping. A short table in `graph/src/medx_graph/nodes/allergy_classes.py` maps allergy names to ATC
+groups. Each class also has a narrower scope that applies when staff record one member instead of
+the class. The table gives the reason for each scope.
+
+| Class | Recorded as the class | Recorded as one member |
+|---|---|---|
+| Penicillins | J01C | the same |
+| Cephalosporins | J01DB–J01DE, J01DI | the same |
+| Carbapenems | J01DH | the same |
+| Sulfonamide antibacterials | J01EB–J01EE | the same |
+| NSAIDs | M01A without M01AX, M02AA, S01BC, salicylates N02BA, aspirin B01AC06 | non-selective NSAIDs and aspirin (no coxibs, no topical) |
+| Opioids | N02A, opioid antitussives R05DA01/03/04/12, N07BC01/02/05/06/51 | morphine-type phenanthrenes (N02AA, R05DA01/03/04/12) |
+| ACE inhibitors | C09A, C09B | the same |
+| Quinolone antibacterials | J01M, S01AE | the same |
+| Macrolides | J01FA | not suggested by one member |
+| Tetracyclines | J01AA | the same |
+| Aminoglycosides | J01G, neomycin A07AA01 | J01GB and neomycin (not streptomycin) |
+| Aromatic anticonvulsants | carbamazepine, oxcarbazepine, eslicarbazepine, phenytoin, fosphenytoin, phenobarbital, primidone, lamotrigine (exact codes) | the same |
+| Beta-lactam antibacterials | J01C, J01D | not suggested by one member |
+
+Some ingredients have no ATC code in the FEST index (for example mefenamic acid, ketorolac and
+fosphenytoin). Orders for them are listed for manual review, never passed.
+
+- `pharma.tmt.allergy_class` reports an order in that class as a possible allergy conflict.
+- `pharma.tmt.allergy_class.name` does the same for a free-text order without a TMT identity
+  whose name contains a class member, such as "Amoxicillin 500mg cap".
+- `pharma.tmt.allergy_not_checked` still lists the orders FEST gives no class for, and every
+  class allergy when the FEST files are missing.
+
+A class match is advice for the pharmacist, who judges cross-reactivity. It never blocks an order
+and never clears another check. Cross-class reactions, such as penicillin with cephalosporins, are
+reported only when staff record the beta-lactam class.
+
 The synthetic integration case selected clarithromycin and simvastatin from TMT and recorded
 clarithromycin in the allergy history. Both sources flagged the pair, DDInter reported
 `Major`, and T3 linked the allergy conflict to the staff record and doctor's order.

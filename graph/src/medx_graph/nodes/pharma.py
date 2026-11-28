@@ -22,6 +22,10 @@ Dispensed lists are context only (contract `MedicationListKind`) and are not com
 | `pharma.dose_differs_from_list` | dose_mismatch | the same drug is on a compared list with a different dose |
 | `pharma.allergy_conflict` | allergy_conflict | an ordered drug's ingredient, class or allergy group matches a known allergy |
 | `pharma.allergy_conflict.name` | allergy_conflict | an unknown ordered drug's name contains a known allergy term |
+| `pharma.tmt.allergy_overlap` | allergy_conflict | (TMT) an order and a recorded allergy share TMT substance IDs |
+| `pharma.tmt.allergy_class` | allergy_conflict | (TMT + FEST) an order is in the WHO ATC class a recorded allergy names or belongs to |
+| `pharma.tmt.allergy_class.name` | allergy_conflict | (TMT + FEST) an unresolved order's name contains a member of that class |
+| `pharma.tmt.allergy_not_checked` | not_checked | (TMT) a recorded allergy, or some orders, could not be checked by substance or class |
 | `pharma.duplicate.same_ingredient` | duplicate_therapy | two different lines share an ingredient (or one drug is ordered twice) |
 | `pharma.duplicate.same_class` | duplicate_therapy | two different drugs share a therapeutic class |
 
@@ -33,6 +37,8 @@ silently passed: a drug the dictionary does not know is always reported.
 The handler refuses (`unsupported`) a Provider whose name or version is not its own. RULES_VERSION
 names both the rule logic (LOGIC_VERSION) and the dictionary, so a change to either is a new
 CacheKey. Bump LOGIC_VERSION with any change to this file's rules.
+
+A class match (see `allergy_classes.py`) is a possible conflict for the pharmacist to judge, never a block.
 
 FEST pair screening is a separate structured report over selected active orders (DESIGN.md C10).
 """
@@ -60,13 +66,14 @@ from medx_contracts.model_io import RunContext, inputs_policy
 from medx_contracts.outputs import Findings, FindingStatus, MedicationIssue, MedicationIssues, MedicationIssueType
 
 from ..ports import CallBudget, FailureKind, NodeFailure, NodeResult
+from .allergy_classes import CLASSES, AllergyClass, ingredient_atcs, named_class, named_member
 from .ddinter import DDInterIndex
 from .fest import FEST_ROUTES, FestIndex, screen_medications
 from .pharma_rules import ALLERGY_ALIASES, DICTIONARY_VERSION, DOSE_UNITS_TO_MG, DRUGS, Drug
 from .tmt import Catalogue, Identity, name_key
 
 PROVIDER_NAME = "rules:pharma"
-LOGIC_VERSION = "7"
+LOGIC_VERSION = "9"
 RULES_VERSION = f"logic-{LOGIC_VERSION}+{DICTIONARY_VERSION}"
 
 ISSUE_TYPE_UNCHECKED = MedicationIssueType.NOT_CHECKED
@@ -239,7 +246,7 @@ def _tmt_intake_term(text: str, catalogue: Catalogue) -> str:
         return term
     # Accept a trailing reaction annotation on an otherwise exact name.
     candidate = re.sub(r"\s*\((?:rash|hives|urticaria|ผื่น|ลมพิษ)\)$", "", term).strip()
-    return candidate if catalogue.recognizes_allergy(candidate) else term
+    return candidate if catalogue.recognizes_allergy(candidate) or named_class(candidate) else term
 
 
 def _lines(inputs: list, catalogue: Catalogue | None) -> tuple[list[Line], list[Line], list[tuple[str, str]], list[str]]:
@@ -434,8 +441,71 @@ def _tmt_pair(a: Line, b: Line, issues: _Issues, *, prior: bool) -> None:
                    "A documented comparable daily frequency is missing from at least one entry.")
 
 
+def _line_atcs(line: Line, catalogue: Catalogue, fest: FestIndex) -> tuple[frozenset[str], bool]:
+    """(WHO ATC codes, whether every constituent has one) for an order with a TMT identity."""
+    assert line.tmt is not None
+    selected = catalogue.selected(line.entry)
+    mapped = fest.products.get(selected.tpu) if selected is not None else None
+    product = mapped.atcs if mapped is not None and mapped.ddi_status == "mapped" else frozenset()
+    each = [ingredient_atcs(fest.routes, name) for _, name in line.tmt.substances]
+    complete = bool(line.tmt.substances) and (bool(product) or all(each))
+    return product.union(*each), complete
+
+
+def _allergy_classes(term: str, allergy: Identity, fest: FestIndex) -> list[tuple[AllergyClass, str | None]]:
+    """(class, the allergy's own ATC or None when the term names the class) for a recorded allergy."""
+    named = named_class(term)
+    if named is not None:
+        return [(named, None)]
+    if allergy.reason:
+        return []
+    atcs = frozenset().union(*(ingredient_atcs(fest.routes, name) for _, name in allergy.substances))
+    return [(scope, hit[0]) for cls in CLASSES
+            if (scope := cls.derived()) is not None and (hit := scope.group_of(atcs)) is not None]
+
+
+def _check_allergy_class(term: str, source: str, allergy: Identity, orders: list[Line], issues: _Issues,
+                         catalogue: Catalogue, fest: FestIndex) -> None:
+    """Report orders in the allergy's drug class as possible conflicts; list orders with no class as unchecked."""
+    classes = _allergy_classes(term, allergy, fest)
+    unchecked: list[Line] = []
+    for line in orders:
+        assert line.tmt is not None
+        key = ("tmt_allergy", line.ref, term)
+        if not classes or issues.has(key):
+            continue
+        atcs, complete = _line_atcs(line, catalogue, fest)
+        hit = next(((cls, found, why) for cls, why in classes if (found := cls.group_of(atcs)) is not None), None)
+        if hit is not None:
+            cls, (atc, group), why = hit
+            basis = (f"the recorded allergy '{term}' names that class" if why is None
+                     else f"so is the recorded allergy '{term}' ({why})")
+            issues.add(key, _ALLERGY, "pharma.tmt.allergy_class", [line],
+                       f"{line.shown} is one of the {cls.label} (WHO ATC {atc}, group {group}), and {basis}. "
+                       "This is a possible allergy conflict. Judge the cross-reactivity risk.", [source])
+            continue
+        if line.tmt.reason:
+            text = " ".join(name for name in (line.entry.generic_name, line.entry.name) if name)
+            named = next(((cls, found) for cls, _ in classes
+                          if (found := named_member(text, fest.routes, cls)) is not None), None)
+            if named is not None:
+                cls, (ingredient, atc) = named
+                issues.add(key, _ALLERGY, "pharma.tmt.allergy_class.name", [line],
+                           f"{line.shown} has no confirmed TMT identity, but its name contains {ingredient}, one of "
+                           f"the {cls.label} (WHO ATC {atc}). The recorded allergy is '{term}'. This is a possible "
+                           "allergy conflict. Confirm the product and judge the risk.", [source])
+                continue
+        if allergy.reason and (line.tmt.reason or not complete):
+            unchecked.append(line)
+    if unchecked:
+        cls, _ = classes[0]
+        issues.add(("tmt_allergy", term), ISSUE_TYPE_UNCHECKED, "pharma.tmt.allergy_not_checked", unchecked,
+                   f"Recorded allergy '{term}' was checked as {cls.label} (WHO ATC {', '.join(cls.atc_groups)}). "
+                   "FEST gives no drug class for these orders, so check them by hand.", [source])
+
+
 def _screen_tmt(orders: list[Line], compared: list[Line], allergies: list[tuple[str, str]],
-                issues: _Issues, catalogue: Catalogue) -> None:
+                issues: _Issues, catalogue: Catalogue, fest: FestIndex | None = None) -> None:
     for line in (*orders, *compared):
         assert line.tmt is not None
         if line.tmt.reason:
@@ -443,9 +513,12 @@ def _screen_tmt(orders: list[Line], compared: list[Line], allergies: list[tuple[
                        f"{line.shown} · {line.tmt.reason} Catalogue {catalogue.release}.")
     for term, source in allergies:
         allergy = catalogue.allergy(term)
-        if allergy.reason:
+        named = named_class(term)
+        if allergy.reason and (named is None or fest is None):
+            unavailable = "" if named is None else (
+                f" FEST drug classes are unavailable, so the {named.label} class was not checked.")
             issues.add(("tmt_allergy", term), ISSUE_TYPE_UNCHECKED, "pharma.tmt.allergy_not_checked", orders,
-                       f"Recorded allergy '{term}' needs independent review. {allergy.reason}", [source])
+                       f"Recorded allergy '{term}' needs independent review. {allergy.reason}{unavailable}", [source])
             continue
         allergy_ids = {code for code, _ in allergy.substances}
         for line in orders:
@@ -455,6 +528,8 @@ def _screen_tmt(orders: list[Line], compared: list[Line], allergies: list[tuple[
                 issues.add(("tmt_allergy", line.ref, term), _ALLERGY, "pharma.tmt.allergy_overlap", [line],
                            f"{line.shown} and recorded allergy '{term}' share TMT substance IDs for "
                            f"{', '.join(shared)}. Verify which constituent caused the reaction.", [source])
+        if fest is not None:
+            _check_allergy_class(term, source, allergy, orders, issues, catalogue, fest)
     for a, b in combinations(orders, 2):
         _tmt_pair(a, b, issues, prior=False)
     for a, b in product(orders, compared):
@@ -517,7 +592,8 @@ def _check_home_review(inputs: list, orders: list[Line], issues: _Issues, catalo
                            "Clarify the missing order with the prescriber.", order_sources)
 
 
-def reconcile(inputs: list, catalogue: Catalogue | None = None) -> tuple[list[MedicationIssue], list[str]] | None:
+def reconcile(inputs: list, catalogue: Catalogue | None = None,
+              fest: FestIndex | None = None) -> tuple[list[MedicationIssue], list[str]] | None:
     """(issues, ids read), or None if no new-order list reached the node."""
     orders, compared, allergies, read = _lines(inputs, catalogue)
     if not any(isinstance(x, MedicationList) and x.list_kind is MedicationListKind.NEW_ORDER for x in inputs):
@@ -528,7 +604,7 @@ def reconcile(inputs: list, catalogue: Catalogue | None = None) -> tuple[list[Me
         return issues.all(), read
     allergies = _allergy_evidence(inputs, allergies, orders, issues, catalogue)
     if catalogue is not None:
-        _screen_tmt(orders, compared, allergies, issues, catalogue)
+        _screen_tmt(orders, compared, allergies, issues, catalogue, fest)
         _check_intake(inputs, issues, orders)
         return issues.all(), read
     for i, line in enumerate(orders):
@@ -614,7 +690,7 @@ async def run_pharma(node: GraphNode, ctx: RunContext, inputs: list,
     if (node.provider.name, node.provider.model_version) != (PROVIDER_NAME, version):
         return NodeFailure(FailureKind.UNSUPPORTED,
                            f"this handler is {PROVIDER_NAME} {version}, not the graph's Provider")
-    result = reconcile(inputs, catalogue)
+    result = reconcile(inputs, catalogue, fest)
     if result is None:
         return NodeFailure(FailureKind.INVALID_INPUT, "no new-order MedicationList reached the Pharma Agent")
     issues, read = result
