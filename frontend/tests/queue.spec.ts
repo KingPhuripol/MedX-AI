@@ -35,6 +35,8 @@ test('queue rows show the case code, wait and next step, and a case links to the
   await row.getByRole('link').click();
   const next = page.getByRole('link', { name: /^Next case · / });
   await expect(next).toBeVisible();
+  await expect(next).toHaveAccessibleName(/^Next case · [0-9A-F]{6}$/u);
+  await expect(next).not.toHaveAttribute('title');
   await expect(next).not.toHaveAttribute('href', `/encounters/${first.visit.encounter_id}`);
   await expect(next).toHaveAttribute('href', /^\/encounters\/e-/u);
 });

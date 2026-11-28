@@ -11,8 +11,8 @@ import { useLocale } from './providers';
 import { useStaff } from './staff-shell';
 import styles from './worklist.module.css';
 
-export const patientOptions = (id: string) => ({ queryKey: ['patient', id], queryFn: () => api.get<Schema<'Patient'>>(`/patients/${key(id)}`) });
-export const workflowOptions = (id: string) => ({ queryKey: ['workflow', id], queryFn: () => api.get<Schema<'EncounterWorkflow'>>(`/encounters/${key(id)}/workflow`) });
+export const patientOptions = (id: string) => ({ queryKey: ['patient', id], queryFn: ({ signal }: { signal: AbortSignal }) => api.get<Schema<'Patient'>>(`/patients/${key(id)}`, signal) });
+export const workflowOptions = (id: string) => ({ queryKey: ['workflow', id], queryFn: ({ signal }: { signal: AbortSignal }) => api.get<Schema<'EncounterWorkflow'>>(`/encounters/${key(id)}/workflow`, signal) });
 const groups = ['all', 'critical', 'ready', 'blocked'] as const;
 type Group = typeof groups[number];
 const metrics = ['critical', 'blocked', 'ready', 'all'] as const;

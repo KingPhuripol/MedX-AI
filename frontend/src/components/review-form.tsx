@@ -32,7 +32,7 @@ function valueText(value: unknown): string {
   return '';
 }
 
-export function OutputDetails({ output }: { output: ReviewOutput }) {
+export function OutputDetails({ output, compactNews2 }: { output: ReviewOutput; compactNews2?: boolean }) {
   const { t } = useLocale();
   switch (output.output_type) {
     case 'DepartmentSuggestion': return <><p><strong>{departmentLabel(output.department, t)}</strong></p><p>{output.rationale}</p></>;
@@ -41,7 +41,7 @@ export function OutputDetails({ output }: { output: ReviewOutput }) {
       {!!output.missing_data?.length && <p className="muted">{valueText(output.missing_data)}</p>}</>;
     case 'Abstention': return <div className="notice"><p>{output.reason}</p><p>{valueText(output.missing_data)}</p></div>;
     case 'Alerts': return <>
-      {output.early_warning && <News2Score score={output.early_warning} t={t} compact={output.early_warning.complete && news2Band(output.early_warning) === 'low'}/>}
+      {output.early_warning && <News2Score score={output.early_warning} t={t} compact={compactNews2 || (output.early_warning.complete && news2Band(output.early_warning) === 'low')}/>}
       {output.alerts?.length ? <ul className="clean-list">{output.alerts.map((alert, i) => <li key={`${alert.rule_id}-${i}`}>
         <span className={`badge ${alert.severity === 'critical' ? 'badge-danger' : alert.severity === 'info' ? '' : 'badge-warm'}`}>{alert.severity}</span> {alert.message}
       </li>)}</ul> : <p className="muted">{t('No alert was emitted by this rules run.', 'การประมวลผลกฎครั้งนี้ไม่มีสัญญาณเตือน')}</p>}
@@ -118,7 +118,7 @@ function Decisions({ checkpoint, onSubmit, submitLabel, disabled }: {
         setChoices(previous => ({ ...previous, [output.output_id]: { ...(previous[output.output_id] || { decision: '' }), ...patch } }));
       }
       return <section className="review-output" key={output.output_id}>
-        <h4>{OutputLabel(output, t)}</h4><OutputDetails output={output}/>
+        <h4>{OutputLabel(output, t)}</h4><OutputDetails output={output} compactNews2/>
         <label className="field">{t('Decision', 'ผลการทบทวน')} · {OutputLabel(output, t)}
           <select required value={selected?.decision || ''} name={`review-${index}`} onChange={event => change({ decision: event.target.value as Decision | '' })} disabled={busy || disabled || saved}>
             <option value="">{t('Choose a decision', 'เลือกผลการทบทวน')}</option>

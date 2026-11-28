@@ -1,4 +1,5 @@
 import type { Schema, Translate } from '@/lib/api';
+import { medicationDoseLabel, medicationLineDetails, medicationProductLabel } from '@/lib/medication-evidence';
 
 type Medication = Schema<'MedicationEntry'>;
 type Batch = Schema<'MedicationList'>;
@@ -11,7 +12,7 @@ export function timeLabel(value: string, t: Translate) {
 }
 
 function doseLabel(line: Medication) {
-  return [line.dose_value, line.dose_unit].filter((part) => part != null && part !== '').join(' ');
+  return medicationDoseLabel(line);
 }
 
 export type ProblemType = 'dose' | 'allergy' | 'interaction' | 'duplicate' | 'directions' | 'other';
@@ -34,18 +35,15 @@ export type LineChecks = {
   setProblem?: (index: number, problem: LineProblem | undefined) => void;
 };
 
-function directions(line: Medication, t: Translate) {
-  return [doseLabel(line), line.route, line.frequency].filter(Boolean).join(' · ') || t('Directions not entered', 'ยังไม่ได้ระบุวิธีใช้');
-}
-
 function MedicineCard({ line, index, checks, t }: { line: Medication; index: number; checks: LineChecks; t: Translate }) {
   const problem = checks.problem(index);
   const checked = checks.checked(index);
+  const summary = medicationLineDetails(line, t, { fallbackDirections: t('Directions not entered', 'ยังไม่ได้ระบุวิธีใช้') });
   return <li className="rx-med-card" data-checked={checked || undefined} data-problem={problem ? true : undefined}>
     <div className="rx-med-main">
       <div className="rx-med-text">
         <strong>{line.name}</strong>
-        <div className="muted">{[line.label_strength, line.dosage_form].filter(Boolean).join(' / ')}{(line.label_strength || line.dosage_form) && ' · '}{directions(line, t)}</div>
+        <div className="muted">{summary}</div>
         {line.raw_text && <div className="muted">{line.raw_text}</div>}
       </div>
       <div className="rx-line-actions">
@@ -82,11 +80,11 @@ export function MedicineList({ lines, t, checks }: { lines: Medication[]; t: Tra
           <div>
             <strong>{line.name}</strong>
             {line.generic_name && line.generic_name !== line.name && <div className="muted">{line.generic_name}</div>}
-            {(line.label_strength || line.dosage_form) && <div className="muted">{[line.label_strength, line.dosage_form].filter(Boolean).join(' / ')}</div>}
+            {medicationProductLabel(line) && <div className="muted">{medicationProductLabel(line)}</div>}
             {line.code && <div className="rx-code muted">{line.code_system?.toUpperCase()} {line.code}</div>}
           </div>
           <div>
-            {[doseLabel(line), line.route, line.frequency].filter(Boolean).join(' / ') || t('Directions not entered', 'ยังไม่ได้ระบุวิธีใช้')}
+            {[doseLabel(line) ? (line.label_strength ? `${t('Dose', 'ขนาดยา')} ${doseLabel(line)}` : doseLabel(line)) : '', line.route, line.frequency].filter(Boolean).join(' · ') || t('Directions not entered', 'ยังไม่ได้ระบุวิธีใช้')}
             {line.raw_text && <div className="muted">{line.raw_text}</div>}
           </div>
         </li>

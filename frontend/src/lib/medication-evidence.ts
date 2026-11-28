@@ -60,3 +60,41 @@ export function homeMedicationUseLabel(t: Translate, use: Schema<"HomeMedication
 export function isActiveClinicalVisit(workflow: Schema<"EncounterWorkflow">) {
   return !workflow.encounter.retired_at || workflow.work_items.some((work) => work.status === "open" || work.status === "blocked");
 }
+
+function normalizeMeasure(value: string) {
+  return value.trim().toLowerCase().replace(/\s+/g, "");
+}
+
+export function medicationDoseLabel(medication: Schema<"MedicationEntry">) {
+  return medication.dose_value == null
+    ? medication.dose_unit?.trim() || ""
+    : `${medication.dose_value} ${medication.dose_unit ?? ""}`.trim();
+}
+
+export function medicationProductLabel(medication: Schema<"MedicationEntry">) {
+  return [medication.label_strength?.trim(), medication.dosage_form?.trim()].filter(Boolean).join(" ");
+}
+
+export function medicationLineDetails(
+  medication: Schema<"MedicationEntry">,
+  t: Translate,
+  options?: { fallbackDirections?: string },
+) {
+  const strength = medication.label_strength?.trim() || "";
+  const product = medicationProductLabel(medication);
+  const dose = medicationDoseLabel(medication);
+  const sameMeasure = !!strength && !!dose && normalizeMeasure(strength) === normalizeMeasure(dose);
+  const parts: string[] = [];
+  if (product) {
+    parts.push(dose && !sameMeasure ? `${t("Strength", "ความแรง")} ${product}` : product);
+  }
+  if (dose && !sameMeasure) {
+    parts.push(product ? `${t("Dose", "ขนาดยา")} ${dose}` : dose);
+  }
+  if (medication.route?.trim()) parts.push(medication.route.trim());
+  if (medication.frequency?.trim()) parts.push(medication.frequency.trim());
+  if (!dose && !medication.route?.trim() && !medication.frequency?.trim() && options?.fallbackDirections) {
+    parts.push(options.fallbackDirections);
+  }
+  return parts.join(" · ");
+}

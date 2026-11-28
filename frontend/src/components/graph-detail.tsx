@@ -62,6 +62,18 @@ function GraphView({ scope, graphId }: { scope: GraphScope; graphId: string }) {
   const unavailable = graph.error instanceof ApiError ? graph.error.code : '';
   const alerts = source?.outputs.flatMap(output => output.output_type === 'Alerts' ? output.alerts ?? [] : []) || [];
   const critical = alerts.filter(alert => alert.severity === 'critical');
+  const checkpointIds = new Set(source?.graph.nodes.filter(node => node.kind === 'human_checkpoint').map(node => node.node_id));
+  const workItems = workflow.data?.work_items ?? [];
+  const activeWork = workItems.some(item => item.graph_id === graphId && (item.status === 'open' || item.status === 'blocked'));
+  const supersededWork = workItems.some(item => item.graph_id === graphId && item.status === 'superseded');
+  const replacement = workflow.data?.reviews?.find(review =>
+    review.graph_id && review.graph_id !== graphId && review.checkpoint_node_id && checkpointIds.has(review.checkpoint_node_id),
+  );
+  const replaced = !archived && !!source && source.status === 'waiting_confirmation' && !activeWork && (supersededWork || !!replacement);
+  const statusLabel = (status: Schema<'NodeStatus'> | Schema<'GraphStatus'> | undefined) =>
+    replaced && status === 'waiting_confirmation'
+      ? t('Replaced by a newer assessment', 'แทนที่ด้วยการประเมินใหม่แล้ว')
+      : statuses[status ?? 'pending'];
   return <div className="stack page-stack case-page">
     {archived ? <Link href={scope.backHref} className="back-link"><ArrowLeft size={16} aria-hidden/>{t('Back to historical record', 'กลับไปยังข้อมูลในประวัติเดิม')}</Link> : <>
       <Link href={`/encounters/${key(scope.encounterId)}?view=evidence`} className="back-link"><ArrowLeft size={16} aria-hidden/>{t('Back to encounter evidence', 'กลับไปยังหลักฐานการรับบริการ')}</Link>
@@ -85,6 +97,10 @@ function GraphView({ scope, graphId }: { scope: GraphScope; graphId: string }) {
             [t('Staff checkpoints', 'จุดทบทวนโดยบุคลากร'), source.graph.nodes.filter(node => node.kind === 'human_checkpoint').length],
           ].map(([label, count]) => <div className="panel" key={label}><dt>{label}</dt><dd>{count}</dd></div>)}
         </dl>
+        {replaced && !archived && <div className="notice" role="status">
+          <span>{t('This assessment was replaced by a newer assessment.', 'การประเมินนี้ถูกแทนที่ด้วยการประเมินใหม่แล้ว')}</span>
+          {replacement?.graph_id && <Link className="text-link" href={`/encounters/${key(scope.encounterId)}/graph/${key(replacement.graph_id)}`}>{t('Open latest assessment', 'เปิดการประเมินล่าสุด')}</Link>}
+        </div>}
         {!!critical.length && <div className="notice notice-error graph-alerts">
           <strong>{t('Critical alerts in this assessment', 'สัญญาณวิกฤตในการประเมินนี้')}</strong>
           <ul>{critical.map((alert, index) => <li key={`${alert.rule_id}-${index}`}>{alert.message}</li>)}</ul>
@@ -95,13 +111,13 @@ function GraphView({ scope, graphId }: { scope: GraphScope; graphId: string }) {
           <button type="button" aria-pressed={view === 'nodes'} onClick={() => setView('nodes')}><List size={16} aria-hidden/>{t('Node runs', 'การประมวลผลโหนด')}</button>
           <button type="button" aria-pressed={view === 'evidence'} onClick={() => setView('evidence')}><FileText size={16} aria-hidden/>{t('Evidence snapshot', 'หลักฐาน ณ เวลาประมวลผล')}</button>
         </div>
-        {view === 'connections' ? <Connections key={graphId} detail={source}/> : view === 'nodes' ? <section className="stack"><div className="panel-header"><h2>{t('Recorded node runs', 'การประมวลผลโหนดที่บันทึก')}</h2><span className="badge badge-mint">{statuses[source.status]}</span></div>
+        {view === 'connections' ? <Connections key={graphId} detail={source} replaced={replaced}/> : view === 'nodes' ? <section className="stack"><div className="panel-header"><h2>{t('Recorded node runs', 'การประมวลผลโหนดที่บันทึก')}</h2><span className={`badge${replaced && source.status === 'waiting_confirmation' ? '' : ' badge-mint'}`}>{statusLabel(source.status)}</span></div>
           <p className="muted">{t('Assessment time', 'เวลาประเมิน')} · {displayDate(source.graph.assessment_time, language)}</p>
           <ol className="graph-runs clean-list">{source.graph.nodes.map(node => {
             const run = source.node_runs.find(candidate => candidate.node_id === node.node_id);
             const outputs = source.outputs.filter(output => run?.output_ids?.includes(output.output_id));
             const inputs = (source.graph.edges || []).filter(edge => edge.target === node.node_id);
-            return <li key={node.node_id} className="evidence-card"><div className="panel-header"><h3>{nodeTitle(node, labels, t)}</h3><span className={`badge ${run?.status === 'failed' ? 'badge-danger' : ''}`}>{statuses[run?.status ?? 'pending']}</span></div>
+            return <li key={node.node_id} className="evidence-card"><div className="panel-header"><h3>{nodeTitle(node, labels, t)}</h3><span className={`badge ${run?.status === 'failed' ? 'badge-danger' : ''}`}>{statusLabel(run?.status)}</span></div>
               <p className="muted">{node.node_id} · {node.provider.name}{node.provider.model_version && ` · ${node.provider.model_version}`}</p>
               {run?.error && <p className="notice notice-error">{run.error}</p>}
               {!!inputs.length && <p className="muted">{t('From', 'จาก')} {inputs.map(edge => edge.source).join(', ')}</p>}
@@ -116,10 +132,14 @@ function GraphView({ scope, graphId }: { scope: GraphScope; graphId: string }) {
   </div>;
 }
 
-function Connections({ detail }: { detail: Schema<'GraphDetail'> }) {
+function Connections({ detail, replaced }: { detail: Schema<'GraphDetail'>; replaced: boolean }) {
   const { t } = useLocale();
   const labels = nodeLabels(t);
   const statuses = runLabels(t);
+  const statusLabel = (status: Schema<'NodeStatus'> | undefined) =>
+    replaced && status === 'waiting_confirmation'
+      ? t('Replaced by a newer assessment', 'แทนที่ด้วยการประเมินใหม่แล้ว')
+      : statuses[status ?? 'pending'];
   const nodes = detail.graph.nodes;
   const edges = detail.graph.edges || [];
   const [selectedId, setSelectedId] = useState(nodes[0]?.node_id);
@@ -143,7 +163,7 @@ function Connections({ detail }: { detail: Schema<'GraphDetail'> }) {
           <button type="button" className="graph-node" aria-pressed={node.node_id === selectedId} onClick={() => setSelectedId(node.node_id)}>
             <strong>{nodeTitle(node, labels, t)}</strong><small className="muted">{node.node_id}</small>
           </button>
-          {status && <span className={`badge ${status === 'failed' ? 'badge-danger' : ''}`}>{statuses[status]}</span>}
+          {status && <span className={`badge ${status === 'failed' ? 'badge-danger' : ''}`}>{statusLabel(status)}</span>}
           {!!targets.length && <ul className="clean-list graph-edges">{targets.map(edge => <li key={`${edge.source}-${edge.target}-${edge.type}`}><ArrowRight size={14} aria-hidden/><span>{edge.target} <small>· {edge.type}</small></span></li>)}</ul>}
         </article>;
       })}
@@ -152,7 +172,7 @@ function Connections({ detail }: { detail: Schema<'GraphDetail'> }) {
       <h3>{t('Node details', 'รายละเอียดโหนด')} · {selected.node_id}</h3>
       <dl className="facts">
         <div><dt>{t('Provider', 'ผู้ประมวลผล')}</dt><dd>{selected.provider.name}</dd></div>
-        <div><dt>{t('Run status', 'สถานะการประมวลผล')}</dt><dd>{statuses[selectedRun?.status ?? 'pending']}</dd></div>
+        <div><dt>{t('Run status', 'สถานะการประมวลผล')}</dt><dd>{statusLabel(selectedRun?.status)}</dd></div>
         <div><dt>{t('Evidence inputs', 'จำนวนหลักฐานที่ใช้')}</dt><dd>{selected.input_item_ids?.length ?? 0}</dd></div>
       </dl>
     </section>}

@@ -7,7 +7,7 @@ import { useRef, useState } from 'react';
 import { api, ApiError, errorMessage, key, type Schema, type Timeline, type Translate } from '@/lib/api';
 import { departmentLabel } from '@/lib/department';
 import { EncounterProvider, type EncounterContext } from './case-context';
-import { BlockedLabel, caseCode, displayDate, Failure, Loading, RoleLabel, WorkLabel } from './common';
+import { BlockedLabel, caseCode, displayDate, Failure, LabFlagLabel, labFlagTone, Loading, RoleLabel, WorkLabel } from './common';
 import { DiagnosisList } from './diagnosis';
 import { DoctorPanel, MedicationContext, VisitVitals } from './doctor';
 import { NursePanel } from './nurse';
@@ -73,8 +73,9 @@ function NextCase({ current }: { current: string }) {
   const index = rows.findIndex(row => row.id === current);
   const next = [...rows.slice(index + 1), ...rows.slice(0, Math.max(index, 0))].find(row => row.id !== current);
   if (!next) return null;
-  return <Link className="btn btn-secondary case-next" href={`/encounters/${key(next.id)}`} title={next.id}>
-    {t('Next case', 'เคสถัดไป')} · {caseCode(next.id)}<ChevronRight size={16} aria-hidden/>
+  const label = `${t('Next case', 'เคสถัดไป')} · ${caseCode(next.id)}`;
+  return <Link className="btn btn-secondary case-next" href={`/encounters/${key(next.id)}`} aria-label={label}>
+    {label}<ChevronRight size={16} aria-hidden/>
   </Link>;
 }
 
@@ -94,18 +95,27 @@ export function Encounter({ id, view }: { id: string; view: View }) {
   const wf = useQuery({ ...workflowOptions(id), refetchInterval: 20_000 });
   const pid = wf.data?.encounter.patient_id || '';
   const patient = useQuery({ ...patientOptions(pid), enabled: !!pid });
-  const timeline = useQuery({ queryKey: ['timeline', pid], enabled: !!pid, queryFn: () => api.get<Timeline>(`/patients/${key(pid)}/timeline`) });
-  const waiting = useQuery({ queryKey: ['checkpoints', pid], enabled: !!pid, queryFn: () => api.get<Schema<'Checkpoint'>[]>(`/checkpoints?patient_id=${key(pid)}&status=waiting`) });
+  const timeline = useQuery({ queryKey: ['timeline', pid], enabled: !!pid, queryFn: ({ signal }) => api.get<Timeline>(`/patients/${key(pid)}/timeline`, signal) });
+  const waiting = useQuery({ queryKey: ['checkpoints', pid], enabled: !!pid, queryFn: ({ signal }) => api.get<Schema<'Checkpoint'>[]>(`/checkpoints?patient_id=${key(pid)}&status=waiting`, signal) });
   const writes = useRef(new Map<string, Record<string, unknown>>());
   const [retryError, setRetryError] = useState<unknown>();
   const [retrying, setRetrying] = useState<string>();
 
+  async function invalidateAndSettle(queryKey: readonly unknown[]) {
+    await cache.invalidateQueries({ queryKey });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const fetching = cache.getQueryCache().findAll({ queryKey, fetchStatus: 'fetching' });
+      if (!fetching.length) break;
+      await Promise.allSettled(fetching.map(query => query.promise));
+    }
+  }
+
   async function refresh() {
     return Promise.all([
-      cache.invalidateQueries({ queryKey: ['workflow', id] }), cache.invalidateQueries({ queryKey: ['checkpoint'] }),
-      cache.invalidateQueries({ queryKey: ['checkpoints', pid] }), cache.invalidateQueries({ queryKey: ['timeline', pid] }),
-      cache.invalidateQueries({ queryKey: ['work-items'] }), cache.invalidateQueries({ queryKey: ['patient', pid] }),
-      cache.invalidateQueries({ queryKey: ['patient-encounters', pid] }),
+      invalidateAndSettle(['workflow', id]), invalidateAndSettle(['checkpoint']),
+      invalidateAndSettle(['checkpoints', pid]), invalidateAndSettle(['timeline', pid]),
+      invalidateAndSettle(['work-items']), invalidateAndSettle(['patient', pid]),
+      invalidateAndSettle(['patient-encounters', pid]),
     ]);
   }
 
@@ -208,20 +218,72 @@ function GraphLinks({ workflow, id }: { workflow: Schema<'EncounterWorkflow'>; i
   </section>;
 }
 
+function alertSignature(alert: Schema<'Alert'>) {
+  return JSON.stringify([alert.rule_id, alert.severity, alert.message, [...(alert.evidence ?? [])].sort()]);
+}
+
+function news2Signature(score: Schema<'EarlyWarningScore'>) {
+  return JSON.stringify([score.vitals_item_id, score.score, score.complete]);
+}
+
 function Alerts({ workflow, omitGraphId }: { workflow: Schema<'EncounterWorkflow'>; omitGraphId?: string }) {
   const { t, language } = useLocale();
   const graphs = (output: Schema<'Alerts'>) => workflow.alert_graph_ids?.[output.output_id] ?? [output.graph_id];
+  const stageRank: Record<string, number> = { t1: 1, t2: 2, t3: 3 };
+  const liveRank = new Map<string, number>();
+  for (const review of workflow.reviews ?? []) {
+    if (review.graph_id) liveRank.set(review.graph_id, stageRank[review.stage] ?? 0);
+  }
+  const newestGraphId = (output: Schema<'Alerts'>) => {
+    const ids = graphs(output);
+    const live = ids.filter(id => liveRank.has(id)).sort((a, b) => (liveRank.get(b) ?? 0) - (liveRank.get(a) ?? 0));
+    return live[0] ?? ids.at(-1) ?? output.graph_id;
+  };
+  const compareNewest = (a: Schema<'Alerts'>, b: Schema<'Alerts'>) =>
+    Date.parse(b.produced_at) - Date.parse(a.produced_at)
+    || (liveRank.get(newestGraphId(b)) ?? 0) - (liveRank.get(newestGraphId(a)) ?? 0)
+    || b.output_id.localeCompare(a.output_id);
+
+  const seenAlerts = new Set<string>();
+  const seenNews2 = new Set<string>();
+  if (omitGraphId) {
+    for (const output of workflow.alerts || []) {
+      if (!graphs(output).includes(omitGraphId)) continue;
+      for (const alert of output.alerts ?? []) seenAlerts.add(alertSignature(alert));
+      if (output.early_warning) seenNews2.add(news2Signature(output.early_warning));
+    }
+  }
+  const dedupe = (list: Schema<'Alerts'>[]) => {
+    const kept: { output: Schema<'Alerts'>; graphId: string }[] = [];
+    for (const output of [...list].sort(compareNewest)) {
+      const remaining = (output.alerts ?? []).filter(alert => {
+        const sig = alertSignature(alert);
+        if (seenAlerts.has(sig)) return false;
+        seenAlerts.add(sig);
+        return true;
+      });
+      if (!remaining.length) continue;
+      const news2 = output.early_warning && !seenNews2.has(news2Signature(output.early_warning))
+        ? output.early_warning : undefined;
+      if (news2) seenNews2.add(news2Signature(news2));
+      kept.push({ output: { ...output, alerts: remaining, early_warning: news2 }, graphId: newestGraphId(output) });
+    }
+    return kept;
+  };
+
   const groups = (workflow.alerts || []).filter(output => (!omitGraphId || !graphs(output).includes(omitGraphId)) && !!output.alerts?.length);
-  if (!groups.length) return null;
-  const latest = new Set(workflow.reviews?.map(review => review.graph_id));
-  const current = groups.filter(output => graphs(output).some(id => latest.has(id)));
-  const previous = groups.filter(output => !current.includes(output));
-  const previousCritical = previous.reduce((count, output) => count + (output.alerts || []).filter(alert => alert.severity === 'critical').length, 0);
-  const render = (output: Schema<'Alerts'>) => <div className="evidence-card" key={output.output_id}>
-    <OutputDetails output={output}/>
-    <Link className="text-link small" href={`/encounters/${key(workflow.encounter.encounter_id)}/graph/${key(graphs(output).find(id => latest.has(id)) ?? graphs(output)[0] ?? output.graph_id)}`}>{t('Assessment graph', 'กราฟการประเมิน')} · {displayDate(output.produced_at, language)}</Link>
+  const currentRaw = groups.filter(output => graphs(output).some(id => liveRank.has(id)));
+  const previousRaw = groups.filter(output => !currentRaw.includes(output));
+  const current = dedupe(currentRaw);
+  const previous = dedupe(previousRaw);
+  if (!current.length && !previous.length) return null;
+
+  const previousCritical = previous.reduce((count, { output }) => count + (output.alerts || []).filter(alert => alert.severity === 'critical').length, 0);
+  const render = ({ output, graphId }: { output: Schema<'Alerts'>; graphId: string }) => <div className="evidence-card" key={output.output_id}>
+    <OutputDetails output={output} compactNews2/>
+    <Link className="text-link small" href={`/encounters/${key(workflow.encounter.encounter_id)}/graph/${key(graphId)}`}>{t('Assessment graph', 'กราฟการประเมิน')} · {displayDate(output.produced_at, language)}</Link>
   </div>;
-  const critical = current.some(output => output.alerts?.some(alert => alert.severity === 'critical'));
+  const critical = current.some(({ output }) => output.alerts?.some(alert => alert.severity === 'critical'));
   return <section className={`notice case-alerts ${critical || previousCritical ? 'notice-error' : 'notice-warn'}`}>
     <h2><TriangleAlert size={18} aria-hidden/>{critical ? t('Red flag found', 'พบสัญญาณอันตราย') : t('Clinical alerts', 'สัญญาณเตือนทางคลินิก')}</h2>
     {current.length > 0 && <div className="stack compact">{current.map(render)}</div>}
@@ -247,7 +309,10 @@ export function EvidenceItem({ item }: { item: Timeline[number] }) {
   return <article className="evidence-card"><div className="panel-header"><h3>{label}</h3><time dateTime={item.available_at}>{displayDate(item.available_at, language)}</time></div>
     {item.data_type === 'ClinicalText' && <p className="source-text" lang={item.language || undefined}>{item.text}</p>}
     {item.data_type === 'Vitals' && <dl className="facts">{([['heart_rate', 'HR'], ['spo2', 'SpO₂'], ['sbp', 'SBP'], ['dbp', 'DBP'], ['temp_c', '°C'], ['resp_rate', 'RR']] as const).map(([name, short]) => name in item && item[name as keyof typeof item] != null && <div key={name}><dt>{short}</dt><dd>{String(item[name as keyof typeof item])}</dd></div>)}</dl>}
-    {item.data_type === 'LabSeries' && <ul className="clean-list">{item.results.map((lab, i) => <li key={i}>{lab.name} · {lab.value ?? lab.value_text} {lab.unit}</li>)}</ul>}
+    {item.data_type === 'LabSeries' && <ul className="clean-list">{item.results.map((lab, i) => <li key={i} className="inline">
+      <span>{lab.name} · {[lab.value ?? lab.value_text, lab.unit].filter(part => part != null && part !== '').join(' ')}</span>
+      {lab.flag && <span className={`badge ${labFlagTone(lab.flag)}`}>{LabFlagLabel(lab.flag, t)}</span>}
+    </li>)}</ul>}
     {item.data_type === 'MedicationList' && <ul className="clean-list">{item.entries?.map((entry, i) => <li key={i}>{entry.name} {entry.dose_value} {entry.dose_unit} {entry.route} {entry.frequency}</li>)}</ul>}
     {item.data_type === 'HomeMedicationReview' && <ul className="clean-list">{item.entries.map((entry, i) => <li key={i}>{entry.medication.name} · {entry.current_use}</li>)}</ul>}
     {item.data_type === 'EncounterDiagnosis' && <><DiagnosisList record={item} t={t}/><p className="muted small">{staffName(item.recorded_by, t('Doctor', 'แพทย์'))}</p></>}

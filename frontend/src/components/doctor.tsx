@@ -7,7 +7,7 @@ import { useId, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import { useEncounter } from "@/components/case-context";
-import { BlockedLabel } from "@/components/common";
+import { BlockedLabel, LabFlagLabel, labFlagTone } from "@/components/common";
 import { DiagnosisPanel } from "@/components/diagnosis";
 import { ClinicalEntry } from "@/components/doctor/clinical-entry";
 import { MedicationLines, PrescriptionForm, RevisionComparison } from "@/components/doctor/prescriptions";
@@ -138,7 +138,13 @@ function PatientSummary() {
                 : item.data_type === "CXRImage" ? t("Chest X-ray", "เอกซเรย์ทรวงอก") : t("Clinical text", "ข้อความทางคลินิก")}</strong>
               <span className="muted">{timeLabel(item.available_at, t)}</span>
               {item.data_type === "ClinicalText" && <span className={styles.evidenceExcerpt} lang={item.language}>{item.text}</span>}
-              {item.data_type === "LabSeries" && <span>{item.results.map((result) => [result.value ?? result.value_text, result.unit].filter((part) => part != null).join(" ")).join(" · ")}</span>}
+              {item.data_type === "LabSeries" && <div className="inline">{item.results.map((result, index) => (
+                <span key={`${result.name}-${index}`} className="inline">
+                  {item.results.length > 1 && <span>{result.name}</span>}
+                  <span>{[result.value ?? result.value_text, result.unit].filter((part) => part != null && part !== "").join(" ")}</span>
+                  {result.flag && <span className={`badge ${labFlagTone(result.flag)}`}>{LabFlagLabel(result.flag, t)}</span>}
+                </span>
+              ))}</div>}
               {item.data_type === "CXRImage" && <span className="muted">{[item.view, item.format.toUpperCase()].filter(Boolean).join(" · ")}</span>}
             </li>
           ))}

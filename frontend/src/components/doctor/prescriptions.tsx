@@ -6,8 +6,10 @@ import type { FormEvent } from "react";
 
 import { useEncounter } from "@/components/case-context";
 import { MedicationLookup } from "@/components/medication-lookup";
+import { useLocale } from "@/components/providers";
 import { api, errorMessage, type Schema, type Translate } from "@/lib/api";
 import { festRelevance } from "@/lib/fest";
+import { medicationLineDetails } from "@/lib/medication-evidence";
 
 import styles from "./doctor.module.css";
 
@@ -34,25 +36,19 @@ function asMedication(line: Line): Medication {
   };
 }
 
-function medicationDetails(medication: Medication) {
-  return [
-    medication.label_strength,
-    medication.dosage_form,
-    medication.dose_value == null ? medication.dose_unit : `${medication.dose_value} ${medication.dose_unit ?? ""}`.trim(),
-    medication.route,
-    medication.frequency,
-  ].filter(Boolean).join(" · ");
-}
-
 export function MedicationLines({ entries }: { entries: Medication[] }) {
+  const { t } = useLocale();
   return (
     <ul className={styles.medicationLines}>
-      {entries.map((medication, index) => (
-        <li key={`${medication.code ?? medication.name}-${index}`}>
-          <strong>{medication.name}</strong>
-          {medicationDetails(medication) && <span className="muted">{medicationDetails(medication)}</span>}
-        </li>
-      ))}
+      {entries.map((medication, index) => {
+        const details = medicationLineDetails(medication, t);
+        return (
+          <li key={`${medication.code ?? medication.name}-${index}`}>
+            <strong>{medication.name}</strong>
+            {details && <span className="muted">{details}</span>}
+          </li>
+        );
+      })}
     </ul>
   );
 }

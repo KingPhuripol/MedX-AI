@@ -26,9 +26,11 @@ for (const width of [1440, 390]) {
     await statement.fill(original);
     await complaint.getByRole('button', { name: 'Save chief complaint' }).click();
     await expect(complaint.getByText(original, { exact: true })).toBeVisible();
+    await expect(complaint.getByRole('status')).toHaveText('Chief complaint saved.');
     await expect(statement).toHaveCount(0);
     const editComplaint = complaint.getByRole('button', { name: 'Edit chief complaint' });
     await editComplaint.click();
+    await expect(complaint.getByRole('status')).toHaveCount(0);
     await expect(statement).toHaveValue(original);
     await expect(statement).toBeFocused();
     await statement.fill('This edit should be discarded.');
@@ -58,7 +60,9 @@ for (const width of [1440, 390]) {
     await expect(cards.filter({ hasText: 'Diastolic BP' })).not.toHaveAttribute('data-severity', /./);
     await expect(cards.filter({ hasText: 'Temperature' })).toContainText('Not recorded');
     await expect(cards.filter({ hasText: 'Air or oxygen' })).toContainText('On oxygen');
+    await expect(cards.filter({ hasText: 'Air or oxygen' })).toHaveAttribute('data-severity', 'warning');
     await expect(cards.filter({ hasText: 'Consciousness' })).toHaveAttribute('data-severity', 'critical');
+    await expect(vitals.getByRole('status')).toHaveText('Vital signs saved.');
     // SpO2 87 (3) + oxygen (2) + new confusion (3); SBP 117 (0); three parameters missing, so a lower bound.
     await expect(vitals.getByText('≥ 8', { exact: true })).toBeVisible();
     await expect(vitals.getByText('3 of 7 not recorded, so this is a lower bound')).toBeVisible();
@@ -87,7 +91,10 @@ for (const width of [1440, 390]) {
     await allergen.fill('Synthetic fixture allergen');
     await allergies.getByRole('button', { name: 'Save allergy history' }).click();
     await expect(allergen).toHaveCount(0);
+    await expect(allergies.getByRole('status')).toHaveText('Allergy history saved.');
+    await expect(vitals.getByRole('status')).toHaveCount(0);
     await allergies.getByRole('button', { name: 'Edit allergy history' }).click();
+    await expect(allergies.getByRole('status')).toHaveCount(0);
     await expect(allergen).toHaveValue('Synthetic fixture allergen');
     await allergen.fill('Do not save this');
     await allergies.getByRole('button', { name: 'Cancel', exact: true }).click();
