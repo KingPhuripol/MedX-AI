@@ -6,9 +6,10 @@ import { api, ApiError, errorMessage, key, type Schema, type Translate } from '@
 import { useEncounter } from '@/components/case-context';
 import { MedicationEvidenceEditor } from '@/components/nurse/forms';
 import { ReviewForm } from '@/components/review-form';
+import { useStaffName } from '@/components/staff-names';
 import { isActiveClinicalVisit } from '@/lib/medication-evidence';
 import { PrescriptionBatch, RevisionComparison, timeLabel } from './pharmacy/prescriptions';
-import { AlertList, ClinicalContext, ScreeningOutput } from './pharmacy/screening';
+import { AlertList, ClinicalContext, evidenceLabeler, ScreeningOutput } from './pharmacy/screening';
 import './pharmacy/pharmacy.css';
 
 type Action = Schema<'EncounterActionView'>;
@@ -37,18 +38,23 @@ function ReviewReceipt({ action, reviewer, t }: { action: Action; reviewer: stri
     <div className="rx-row"><h3>{t('Pharmacy review recorded', 'บันทึกผลทบทวนยาแล้ว')}</h3><time className="muted" dateTime={action.created_at}>{timeLabel(action.created_at, t)}</time></div>
     <dl className="rx-meta">
       <div><dt>{t('Reviewer', 'ผู้ทบทวน')}</dt><dd>{reviewer}</dd></div>
-      <div><dt>{t('Reviewed batches', 'ชุดใบสั่งยาที่ทบทวน')}</dt><dd className="rx-code">{(action.reviewed_order_ids ?? []).join(', ') || '—'}</dd></div>
-      {action.graph_id && <div><dt>{t('Screening graph', 'กราฟคัดกรองยา')}</dt><dd className="rx-code">{action.graph_id}</dd></div>}
-      {action.confirmation_item_id && <div><dt>{t('Decision record', 'บันทึกผลการทบทวน')}</dt><dd className="rx-code">{action.confirmation_item_id}</dd></div>}
+      <div><dt>{t('Reviewed batches', 'ชุดใบสั่งยาที่ทบทวน')}</dt><dd>{action.reviewed_order_ids?.length ?? 0}</dd></div>
     </dl>
-    {action.snapshot_hash && <details className="rx-details"><summary>{t('Evidence reference', 'ข้อมูลอ้างอิงของหลักฐาน')}</summary>
-      <div className="rx-details-body"><code className="rx-code">{action.snapshot_hash}</code></div>
-    </details>}
+    <details className="rx-details"><summary>{t('Evidence reference', 'ข้อมูลอ้างอิงของหลักฐาน')}</summary>
+      <dl className="rx-meta rx-details-body">
+        {!!action.reviewed_order_ids?.length && <div><dt>{t('Batch IDs', 'รหัสชุดใบสั่งยา')}</dt><dd className="rx-code">{action.reviewed_order_ids.join(', ')}</dd></div>}
+        {action.graph_id && <div><dt>{t('Screening graph', 'กราฟคัดกรองยา')}</dt><dd className="rx-code">{action.graph_id}</dd></div>}
+        {action.confirmation_item_id && <div><dt>{t('Decision record', 'บันทึกผลการทบทวน')}</dt><dd className="rx-code">{action.confirmation_item_id}</dd></div>}
+        {action.snapshot_hash && <div><dt>Snapshot</dt><dd className="rx-code">{action.snapshot_hash}</dd></div>}
+      </dl>
+    </details>
   </article>;
 }
 
 export function PharmacyPanel() {
   const { user, workflow, timeline, checkpoints, t, runCommand } = useEncounter();
+  const staffName = useStaffName();
+  const evidenceLabel = evidenceLabeler(timeline, t);
   const reasonId = useId();
   const [holdTarget, setHoldTarget] = useState<HoldTarget | null>(null);
   const [holdReason, setHoldReason] = useState('');
@@ -131,8 +137,7 @@ export function PharmacyPanel() {
   const criticalAlerts = redFlags.filter((alert) => alert.severity === 'critical');
   const replacementBatches = activeIds.filter(id => !!orders.get(id)?.supersedes_item_id);
 
-  const actorLabel = (id: string | null | undefined) => id === user.user_id ? user.display_name
-    : id || t('Prescriber not recorded', 'ไม่ได้บันทึกผู้สั่งยา');
+  const actorLabel = (id: string | null | undefined) => staffName(id, t('Prescriber not recorded', 'ไม่ได้บันทึกผู้สั่งยา'));
 
   function holdRouting(orderId: string) {
     const work = workflow.work_items.find((item) => item.kind === 'order_revision' && item.order_item_id === orderId
@@ -212,7 +217,8 @@ export function PharmacyPanel() {
           const replacement = records.find((action) => action.kind === 'order_revised' && action.replacement_item_id === id);
           const originalHold = records.find((action) => action.action_id === replacement?.related_action_id);
           return <div className="stack" key={id}>
-            <PrescriptionBatch batch={batch} held={held} holdRouting={holdRouting(id)} prescriber={actorLabel(batch.ordered_by)} t={t} />
+            <PrescriptionBatch batch={batch} held={held} holdRouting={holdRouting(id)} prescriber={actorLabel(batch.ordered_by)}
+              replacesAt={batch.supersedes_item_id ? orders.get(batch.supersedes_item_id)?.available_at : undefined} t={t} />
             {previousId && <RevisionComparison previousId={previousId} previous={orders.get(previousId)} replacement={batch} hold={originalHold} t={t} />}
           </div>;
         })}
@@ -230,15 +236,15 @@ export function PharmacyPanel() {
             if (basis.isError) void basis.refetch();
           }}>{t('Reload screening evidence', 'โหลดหลักฐานการคัดกรองอีกครั้ง')}</button>
         </div>}
-        {!!redFlags.length && <div className="stack"><h3>{t('Red flags in this review', 'สัญญาณอันตรายในการทบทวนครั้งนี้')}</h3><AlertList alerts={redFlags} t={t} /></div>}
-        {result && <ScreeningOutput result={result} t={t} />}
+        {!!redFlags.length && <div className="stack"><h3>{t('Red flags in this review', 'สัญญาณอันตรายในการทบทวนครั้งนี้')}</h3><AlertList alerts={redFlags} label={evidenceLabel} t={t} /></div>}
+        {result && <ScreeningOutput result={result} label={evidenceLabel} t={t} />}
         {priorGraphId && <details className="rx-details">
           <summary>{t('Previous screening report', 'ผลคัดกรองก่อนหน้า')}</summary>
           <div className="stack rx-details-body">
             <p className="rx-hold-note">{t('This report is from an earlier assessment. Review requires the current screening.', 'ผลนี้มาจากการประเมินก่อนหน้า ต้องใช้ผลคัดกรองปัจจุบันในการทบทวน')}</p>
             <span className="rx-code muted">{priorGraphId}</span>
             {priorGraph.isError ? <p role="alert">{errorMessage(priorGraph.error, t)}</p>
-              : previousResult ? <ScreeningOutput result={previousResult} t={t} />
+              : previousResult ? <ScreeningOutput result={previousResult} label={evidenceLabel} t={t} />
                 : <p className="muted">{priorGraph.isPending ? t('Loading previous report…', 'กำลังโหลดผลคัดกรองก่อนหน้า…')
                   : t('No medication screening found in this earlier assessment.', 'ไม่พบผลคัดกรองยาในการประเมินก่อนหน้านี้')}</p>}
           </div>

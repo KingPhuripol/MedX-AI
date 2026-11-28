@@ -6,7 +6,7 @@ The shared contract for the MedX Case Graph project. It covers three schedule ta
 - **Sem1 R53**: the API contract between the Dashboard, the Voice Agent and the Backend (OpenAPI).
 - **Sem1 R24**: what the project's model sees and must reply with ([docs/R24-target-behaviours.md](docs/R24-target-behaviours.md)).
 
-Status: **v1.6.0**. The backend supports [TMT matching, home medication review, FEST and DDInter screening, and staff-recorded allergies](docs/tmt-reconciliation.md).
+Status: **v1.11.0**. The backend supports managed encounters with staff work items and actions, [TMT matching, home medication review, FEST and DDInter screening, and staff-recorded allergies](docs/tmt-reconciliation.md). The staff dashboard is in [frontend/](frontend/README.md).
 - Adding an optional field, type or endpoint is a minor version (1.1.0).
 - Renaming or removing anything, or making a field required, is a major version (2.0.0) and needs the team to agree first.
 - Every change goes in [CHANGELOG.md](CHANGELOG.md).
@@ -45,7 +45,7 @@ docker compose up --build             # Postgres 16, SeaweedFS (S3), backend
 - What works: login, patients, data items, file upload and download, the queue, reading graphs and Snapshots, checkpoint decisions, live events and voice sessions (join tokens and the C7 lifecycle). A new item compiles and runs its stage graph in the background (the Case Graph runtime, `backend/src/medx_backend/runtime/`), up to the Human Checkpoint. Regenerate builds experiment graphs.
 - Voice sessions (S1-R33, S2-R46): without `MEDX_LIVEKIT_URL`, `MEDX_LIVEKIT_API_KEY` and `MEDX_LIVEKIT_API_SECRET` the backend hands out fake dev tokens (dev only). The Voice Agent worker moves a session along with `POST /internal/voice/sessions/{id}/status`, and admins read the usage log at `GET /internal/voice/usage`. Both are left out of the contract on purpose; see `backend/src/medx_backend/api/voice.py`.
 - Files (S1-R60): `GET /patients/{id}/files/{sha256}` streams the bytes through the backend (no presigned URLs), with an ETag for caching. Uploads accept PNG, JPEG, DICOM, NIfTI (`.nii.gz`), audio and `application/octet-stream`; other types get 415.
-- Live events (S1-R63): `GET /events` is a Server-Sent Events stream. It needs the staff token in the `Authorization` header (browser `EventSource` can't send it, so the dashboard uses a fetch-based SSE client). Resume with `Last-Event-ID`. Try it:
+- Live events (S1-R63): `GET /events` is a Server-Sent Events stream. It needs the staff token in the `Authorization` header (browser `EventSource` can't send it; the staff dashboard uses `EventSource` on its same-origin proxy, which adds the header from its session cookie). Resume with `Last-Event-ID`. Try it:
   ```bash
   TOKEN=$(curl -s localhost:8000/auth/login -H 'content-type: application/json' \
     -d '{"username":"nurse-demo","password":"medx-demo"}' | jq -r .access_token)
@@ -75,10 +75,10 @@ Model Gateway PoC (`gateway/`): `cd gateway && uv run python -m medx_gateway.dem
 
 For a Python service (Backend, Case Graph, Gateway), install it from this folder with `uv add ../medx` or `pip install -e ../medx[api]`.
 
-For the Next.js frontend, generate TypeScript types from the spec:
+The Next.js frontend generates its TypeScript types from the spec into `frontend/src/lib/schema.d.ts`:
 
 ```bash
-npx openapi-typescript schemas/openapi.json -o src/api/types.ts
+cd frontend && npm run generate
 ```
 
 `schemas/model/` holds the JSON schema of each model reply, for guided decoding and SFT data. `schemas/examples/` holds one synthetic patient journey: the items (intake → vitals → CXR → labs → new orders), valid T1/T2/T3 graphs with their snapshots, the T1 node outputs and the nurse's decision. Use them as mock data.

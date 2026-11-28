@@ -212,7 +212,17 @@
 .rowEnd { justify-content: flex-end; flex-shrink: 0; }
 .elapsed { text-align: end; max-inline-size: 18ch; }
 .row[data-critical] .elapsed { color: #a33126; }
-.indicator { color: var(--primary-dark); }
+.action {
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--primary-dark);
+  background: var(--primary-light);
+}
+.action[data-ready] { color: var(--surface); background: var(--primary); }
+.row:hover .action[data-ready], .row:focus-visible .action[data-ready] { background: var(--primary-dark); }
 
 .empty {
   display: flex;
@@ -283,6 +293,7 @@
 
   .rowTitle { gap: 4px 8px; }
   .elapsed { display: none; }
+  .action { padding: 6px 10px; font-size: 13px; }
   .empty { padding: 14px; }
 
   .reference {

@@ -1,4 +1,4 @@
-"""POST /auth/login and GET /me (S1-R61).
+"""POST /auth/login, GET /me and GET /staff (S1-R61).
 
 Repeated failed logins for one username from one client IP get 429 for a while (S2-R48); see
 security.LoginLimiter and the MEDX_LOGIN_* settings.
@@ -12,7 +12,7 @@ from medx_contracts.api import User as UserOut
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import models, store
+from .. import models, permissions, store
 from ..db import get_session
 from ..deps import current_user
 from ..errors import ApiError
@@ -59,3 +59,10 @@ async def login(body: LoginRequest, request: Request, session: AsyncSession = De
 @router.get("/me", response_model=UserOut)
 async def me(user: models.User = Depends(current_user)):
     return user_out(user)
+
+
+@router.get("/staff", response_model=list[UserOut])
+async def list_staff(user: models.User = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    """Inactive accounts stay listed: earlier records still name them."""
+    permissions.check(user, permissions.Action.READ_STAFF)
+    return [user_out(row) for row in await session.scalars(select(models.User).order_by(models.User.user_id))]

@@ -38,6 +38,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Staff
+         * @description Every staff account, including inactive ones, so records can show who acted. Staff only.
+         */
+        get: operations["list_staff_staff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/medications/catalogue": {
         parameters: {
             query?: never;
@@ -2643,6 +2663,53 @@ export interface operations {
             };
         };
     };
+    list_staff_staff_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     search_medications_medications_catalogue_get: {
         parameters: {
             query: {
@@ -3222,6 +3289,12 @@ export interface operations {
                 /** @description Defaults to the caller's role. */
                 role?: components["schemas"]["StaffRole"] | null;
                 encounter_id?: string | null;
+                /** @description Defaults to open and blocked work. Ask for completed or superseded work to list past work. */
+                status?: components["schemas"]["WorkStatus"][] | null;
+                /** @description Only work last changed at or after this time (inclusive). */
+                updated_since?: string | null;
+                /** @description At most this many items. With a limit, the newest changes come first. */
+                limit?: number | null;
             };
             header?: never;
             path?: never;

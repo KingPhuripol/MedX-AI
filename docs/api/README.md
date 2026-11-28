@@ -3,7 +3,7 @@
 The [Clinical Front Door walkthrough](../clinical-front-door-walkthrough.md) follows a nurse, doctor and pharmacist through a synthetic visit and identifies each API call, event and model-backed step.
 
 For people who build the Clinical Dashboard and the Voice Agent. The current contract is
-**v1.7.0**. See [home medication review and screening](../tmt-reconciliation.md)
+**v1.11.0**. See [home medication review and screening](../tmt-reconciliation.md)
 for the catalogue and medication screening endpoints.
 
 - The contract is the source of truth for types: `src/medx_contracts/api.py` and the exported [`schemas/openapi.json`](../../schemas/openapi.json). Generate frontend types from it; don't copy them from here.
@@ -71,7 +71,7 @@ curl -s $B/auth/login -H 'content-type: application/json' \
 - **Rate limit:** 5 failed logins for one username from one IP within 5 minutes get 429 `too_many_attempts` with a `Retry-After` header (seconds) until the window passes. During that time even the right password gets 429. A successful login clears the count. The count is in memory per process (`MEDX_LOGIN_MAX_FAILURES`, `MEDX_LOGIN_FAILURE_WINDOW_SECONDS`).
 - Each login and each failed login writes an audit entry.
 
-`GET /me` returns the logged-in `User`. A service token gets 403 `staff_only`.
+`GET /me` returns the logged-in `User`. `GET /staff` lists every staff `User`, inactive ones included, so a client can show who acted on a record. A service token gets 403 `staff_only` on both.
 
 ```bash
 curl -s $B/me -H "$A"     # {"user_id":"nurse-demo","display_name":"Demo Nurse","role":"nurse"}
@@ -236,8 +236,11 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
   caused by missing evidence remains available for staff review.
 - `GET /work-items` returns open or blocked work. Clinical staff see their own role's unassigned work and
   work assigned to them. Admins can list across roles or filter with `role`. The optional `encounter_id`
-  scopes the list to a visit. Work history on the encounter also includes `completed` and `superseded`
-  records. Use the work revision and its graph, checkpoint or order reference for display and actions.
+  scopes the list to a visit. Pass `status=completed` (repeatable, e.g. with `status=superseded`) to list
+  past work instead, `updated_since` to keep work last changed at or after a time, and `limit` (1–500) to
+  get only the newest changes, newest first. The same role and assignment rules apply. Work history on the
+  encounter also includes `completed` and `superseded` records. Use the work revision and its graph,
+  checkpoint or order reference for display and actions.
 - `POST /encounters/{encounter_id}/actions` takes `command_id`, `work_item_id`, `expected_revision`
   and a `kind`. The nurse can use `refer_to_department` with a `department` and optional `rationale`
   during intake, including before processing or while a T1 review is blocked. Doctor work becomes available
@@ -273,6 +276,7 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
 |---|---|---|---|
 | `POST /auth/login` | anyone | `LoginRequest` → `TokenResponse` | 200, 401, 422, 429 |
 | `GET /me` | any staff | → `User` | 200, 401, 403 |
+| `GET /staff` | any staff | → `list[User]`, by user ID, inactive accounts included | 200, 401, 403 |
 
 ### Patients and items
 
@@ -346,7 +350,7 @@ curl -s $B/patients/p-demo-001/files -H "$A" -F 'file=@example.png;type=image/pn
 
 - `GraphDetail` has the `CaseGraph`, its status, every `NodeRun` (in graph node order) and the node outputs. Staff edits are not in it; they are in the checkpoint's ConfirmedResult.
 - The Snapshot is exactly what the graph was built from, for Replay and audit.
-- Graphs are only created by the demo seed for now. The Compiler (S1-R65) and Executor (S1-R66) will add them.
+- The Case Graph runtime creates live graphs when a saved item starts a stage (see [Patients and items](#patients-and-items)). The demo seed adds `g-demo-t1`, and Regenerate adds experiment graphs.
 
 ```bash
 curl -s $B/patients/p-demo-001/graphs -H "$A"

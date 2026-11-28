@@ -718,3 +718,30 @@ def test_repair_rebuilds_work_without_waiting_on_another_patient(client, raw_db)
     assert item["kind"] == "intake" and item["status"] == "open"
     client.portal.call(make_runtime(client).drain)
     assert visit_workflow(client, nurse, first[1]) == restored
+
+
+def test_finished_work_is_listed_by_status_time_and_limit(client):
+    nurse, doctor, pharmacist = (login(client, u) for u in ("nurse-demo", "doctor-demo", "pharmacist-demo"))
+    p, e = new_visit(client, nurse)
+    runtime = make_runtime(client)
+    handoff(client, runtime, nurse, p, e)
+    consult = work(client, doctor, e, "doctor_consult")
+    assert act(client, doctor, e, consult, "complete_no_medication").status_code == 201
+
+    def listed(headers, **params):
+        response = client.get("/work-items", headers=headers, params=params)
+        assert response.status_code == 200, response.text
+        return [(item["work_item_id"], item["status"]) for item in response.json() if item["encounter_id"] == e]
+
+    assert listed(doctor, encounter_id=e) == []  # open and blocked by default
+    assert listed(doctor, status="completed") == [(consult["work_item_id"], "completed")]
+    assert listed(doctor, status=["completed", "superseded"], updated_since=consult["created_at"]) == [
+        (consult["work_item_id"], "completed"),
+    ]
+    assert listed(doctor, status="completed", updated_since="2999-01-01T00:00:00Z") == []
+    assert all(status == "completed" for _, status in listed(nurse, status="completed"))
+    assert listed(pharmacist, status="completed") == []  # another role's finished work stays out
+    newest = client.get("/work-items", headers=doctor, params={"status": "completed", "limit": 1}).json()
+    assert [item["work_item_id"] for item in newest] == [consult["work_item_id"]]
+    assert client.get("/work-items", headers=doctor, params={"status": "done"}).status_code == 422
+    assert client.get("/work-items", headers=doctor, params={"limit": 0}).status_code == 422

@@ -1,12 +1,12 @@
 'use client';
 
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, ChevronRight, Plus, RefreshCw, Search } from 'lucide-react';
+import { ArrowRight, Plus, RefreshCw, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, errorMessage, key, type Schema } from '@/lib/api';
-import { BlockedLabel, displayDate, Failure, Loading, WorkLabel } from './common';
+import { ActionLabel, BlockedLabel, caseCode, displayDate, Failure, Loading, waitLabel, WorkLabel } from './common';
 import { useLocale } from './providers';
 import { useStaff } from './staff-shell';
 import styles from './worklist.module.css';
@@ -18,15 +18,6 @@ type Group = typeof groups[number];
 const metrics = ['critical', 'blocked', 'ready', 'all'] as const;
 
 const stageByRole = { nurse: 't1', doctor: 't2', pharmacist: 't3' } as const;
-
-function formatElapsed(iso: string, now: number, formatter: Intl.RelativeTimeFormat) {
-  const timestamp = Date.parse(iso);
-  if (!Number.isFinite(timestamp)) return null;
-  const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000));
-  if (minutes >= 1440) return formatter.format(-Math.floor(minutes / 1440), 'day');
-  if (minutes >= 60) return formatter.format(-Math.floor(minutes / 60), 'hour');
-  return formatter.format(-minutes, 'minute');
-}
 
 function hasCriticalAlert(workflow: Schema<'EncounterWorkflow'> | undefined, tasks: Schema<'WorkItemView'>[]) {
   if (!workflow?.alerts?.length) return false;
@@ -55,14 +46,20 @@ export function useWorklist() {
   const rows = grouped.map((row, index) => {
     const workflow = workflows[index].data;
     const patient = workflow ? byPatient.get(workflow.encounter.patient_id) : undefined;
+    const open = row.tasks.filter(task => task.status === 'open');
+    const next = open.find(task => task.owner_role === user.role) ?? open[0];
     return {
       ...row,
       workflow,
       patient,
-      ready: row.tasks.some(task => task.status === 'open'),
+      next,
+      // Work arrives as items are created; the oldest one is how long this patient has waited.
+      waitingSince: row.tasks.reduce((oldest, task) => !oldest || task.created_at < oldest ? task.created_at : oldest, ''),
+      ready: open.length > 0,
       critical: hasCriticalAlert(workflow, row.tasks),
     };
-  });
+  }).sort((a, b) => Number(b.critical) - Number(a.critical) || Number(b.ready) - Number(a.ready)
+    || (a.waitingSince < b.waitingSince ? -1 : a.waitingSince > b.waitingSince ? 1 : 0));
   return { list, rows, detailsError: workflows.some(q => q.isError) || patients.some(q => q.isError) };
 }
 
@@ -145,7 +142,6 @@ export function Worklist() {
   const [start, setStart] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const startTrigger = useRef<HTMLButtonElement>(null);
-  const elapsedFormatter = useMemo(() => new Intl.RelativeTimeFormat(language, { style: 'short', numeric: 'auto' }), [language]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -187,9 +183,8 @@ export function Worklist() {
   };
   const totals: Record<Group, number> = { all: rows.length, critical: rows.filter(row => row.critical).length, ready, blocked: rows.length - ready };
   const displayed = rows.filter(row => (filter === 'all' || (filter === 'critical' ? row.critical : (filter === 'ready') === row.ready))
-    && [row.id, row.workflow?.encounter.patient_id, row.patient?.display_name, ...row.tasks.map(task => WorkLabel(task.kind, t))]
-      .filter(Boolean).join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
-    .sort((first, second) => Number(second.critical) - Number(first.critical));
+    && [row.id, caseCode(row.id), row.workflow?.encounter.patient_id, row.patient?.display_name, ...row.tasks.map(task => WorkLabel(task.kind, t))]
+      .filter(Boolean).join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const startButton = <button ref={startTrigger} type="button" className="btn btn-primary" onClick={() => setStart(true)}><Plus size={18} aria-hidden/>{t('Start encounter', 'เริ่มการรับบริการ')}</button>;
   const clearFilters = () => { setFilter('all'); setSearch(''); };
   return <div className={`stack ${styles.page}`}>
@@ -224,10 +219,8 @@ export function Worklist() {
           <div className={styles.emptyCopy}><h3>{t('No matching work', 'ไม่พบงานที่ตรงกับการค้นหา')}</h3><p>{t('Change the search or filters to see other encounters.', 'ปรับคำค้นหรือตัวกรองเพื่อดูการรับบริการอื่น')}</p></div>
           <button type="button" className="btn btn-secondary" onClick={clearFilters}>{t('Reset search and filters', 'ล้างการค้นหาและตัวกรอง')}</button>
         </div> : <div className={styles.rows}>
-          {displayed.map(({ id, tasks, workflow, patient, critical }) => {
-            const updated = tasks.reduce((latest, task) => latest > task.updated_at ? latest : task.updated_at, '');
-            const timestamp = workflow?.encounter.opened_at || updated;
-            const elapsed = formatElapsed(timestamp, now, elapsedFormatter);
+          {displayed.map(({ id, tasks, workflow, patient, critical, next, waitingSince }) => {
+            const waited = waitLabel(waitingSince, now, t);
             const nameId = `queue-name-${id}`;
             const referenceId = `queue-id-${id}`;
             const statusId = `queue-status-${id}`;
@@ -235,7 +228,7 @@ export function Worklist() {
               <Link className={styles.row} href={`/encounters/${key(id)}`} aria-labelledby={`${nameId} ${referenceId}`} aria-describedby={statusId} data-critical={critical || undefined}>
                 <div className={styles.rowDetails}>
                   <div className={styles.rowTitle}>
-                    <span className={styles.reference} id={referenceId} title={id}>{id}</span>
+                    <span className={styles.reference} id={referenceId} title={id}>{caseCode(id)}</span>
                     <h3 id={nameId}>{patient?.display_name || workflow?.encounter.patient_id || t('Patient name loading', 'กำลังโหลดชื่อผู้ป่วย')}</h3>
                     <div className={styles.status} id={statusId}>
                       {critical && <span className={styles.pill} data-tone="critical">{t('Critical alert', 'สัญญาณเตือนวิกฤต')}</span>}
@@ -248,10 +241,10 @@ export function Worklist() {
                   </div>}
                 </div>
                 <div className={styles.rowEnd}>
-                  {elapsed && <time className={styles.elapsed} dateTime={timestamp} title={displayDate(timestamp, language)}>
-                    {workflow ? t(`Opened ${elapsed}`, `เปิดเคส ${elapsed}`) : t(`Updated ${elapsed}`, `อัปเดต ${elapsed}`)}
+                  {waited && <time className={styles.elapsed} dateTime={waitingSince} title={displayDate(waitingSince, language)} data-critical={critical || undefined}>
+                    {t(`Waiting ${waited}`, `รอ ${waited}`)}
                   </time>}
-                  <ChevronRight className={styles.indicator} size={18} aria-hidden/>
+                  <span className={styles.action} data-ready={!!next || undefined}>{next ? ActionLabel(next.kind, t) : t('View case', 'ดูเคส')}</span>
                 </div>
               </Link>
             </article>;

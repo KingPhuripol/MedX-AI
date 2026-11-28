@@ -77,7 +77,7 @@ test('historical history preserves signed evidence and frozen graphs with their 
   await expect(page.getByRole('region', { name: 'Archived evidence' }).getByText(later)).toBeVisible();
   const decisions = page.getByRole('region', { name: 'Archived staff decisions' });
   await expect(decisions.getByText(comment)).toBeVisible();
-  await expect(decisions.getByText('Nurse · nurse-demo')).toBeVisible();
+  await expect(decisions.getByText('Nurse · Demo Nurse')).toBeVisible();
   await expect(page.getByRole('link', { name: `Open Case Graph ${experiment.graph_id}`, exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Visit work', exact: true })).toHaveCount(0);
 

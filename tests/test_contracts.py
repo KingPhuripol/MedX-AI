@@ -870,7 +870,7 @@ def test_contract_1_1_0_additions():
     from medx_contracts.api import build_app
     from medx_contracts.common import CONTRACT_VERSION
 
-    assert CONTRACT_VERSION == "1.9.0"
+    assert CONTRACT_VERSION == "1.11.0"
     spec = build_app().openapi()
     assert spec["info"]["version"] == CONTRACT_VERSION
     download = spec["paths"]["/patients/{patient_id}/files/{sha256}"]["get"]
@@ -993,3 +993,22 @@ def test_managed_workflow_command_and_voice_contract():
         "actions": [],
     })
     assert workflow.active_order_ids == workflow.reviews == workflow.available_commands == []
+
+
+def test_contract_1_10_0_lists_staff():
+    from medx_contracts.api import build_app
+
+    operation = build_app().openapi()["paths"]["/staff"]["get"]
+    schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema == {"type": "array", "items": {"$ref": "#/components/schemas/User"}, "title": "Response List Staff Staff Get"}
+
+
+def test_contract_1_11_0_lists_past_work():
+    from medx_contracts.api import build_app
+
+    params = {p["name"]: p for p in build_app().openapi()["paths"]["/work-items"]["get"]["parameters"]}
+    assert set(params) == {"role", "encounter_id", "status", "updated_since", "limit"}
+    assert not any(p["required"] for p in params.values())
+    status = params["status"]["schema"]["anyOf"][0]
+    assert status == {"type": "array", "items": {"$ref": "#/components/schemas/WorkStatus"}}
+    assert params["limit"]["schema"]["anyOf"][0] == {"type": "integer", "maximum": 500, "minimum": 1}

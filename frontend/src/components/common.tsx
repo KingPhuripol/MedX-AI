@@ -44,6 +44,36 @@ export function WorkLabel(kind: string, t: Translate) {
   return labels[kind] ? t(...labels[kind]) : kind;
 }
 
+/** The next step on a work item, as the button staff press to take it. */
+export function ActionLabel(kind: string, t: Translate) {
+  const labels: Record<string, [string, string]> = {
+    intake: ['Start screening', 'เริ่มคัดกรอง'], t1_review: ['Review handoff', 'ทบทวนการส่งต่อ'],
+    doctor_consult: ['Start consultation', 'เริ่มตรวจผู้ป่วย'], t2_review: ['Review results', 'ทบทวนผลตรวจ'],
+    pharmacy_review: ['Review prescription', 'ตรวจใบสั่งยา'], order_revision: ['Revise prescription', 'แก้ไขใบสั่งยา'],
+  };
+  return labels[kind] ? t(...labels[kind]) : t('Open case', 'เปิดเคส');
+}
+
+/** A short, stable code for an encounter, for reading aloud and scanning a queue. The full ID stays in the title. */
+export function caseCode(encounterId: string) {
+  const managed = /^e-([0-9a-f]{6})[0-9a-f]*$/iu.exec(encounterId);
+  if (managed) return managed[1].toUpperCase();
+  return encounterId.length > 10 ? `${encounterId.slice(0, 9)}…` : encounterId;
+}
+
+/** How long work has been waiting: "27 min", "2 hr 5 min", "3 days". */
+export function waitLabel(since: string, now: number, t: Translate) {
+  const start = Date.parse(since);
+  if (!Number.isFinite(start)) return null;
+  const minutes = Math.max(0, Math.floor((now - start) / 60_000));
+  if (minutes >= 1440) { const days = Math.floor(minutes / 1440); return t(`${days} ${days === 1 ? 'day' : 'days'}`, `${days} วัน`); }
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60); const rest = minutes % 60;
+    return rest ? t(`${hours} hr ${rest} min`, `${hours} ชม. ${rest} นาที`) : t(`${hours} hr`, `${hours} ชม.`);
+  }
+  return t(`${minutes} min`, `${minutes} นาที`);
+}
+
 export function BlockedLabel(reason: string | null | undefined, t: Translate) {
   const labels: Record<string, [string, string]> = {
     processing: ['Processing', 'กำลังประมวลผล'], compile_failed: ['Processing failed', 'สร้างกราฟไม่สำเร็จ'],

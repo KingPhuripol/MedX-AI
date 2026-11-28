@@ -41,7 +41,7 @@ async function openFromWorklist(page: Page, name: string) {
   await expect(row).toHaveCount(1);
   const visitLink = row.getByRole('link');
   await expect(visitLink).toHaveCount(1);
-  await expect(visitLink).toHaveAccessibleName(new RegExp(`^${name} e-`, 'u'));
+  await expect(visitLink).toHaveAccessibleName(new RegExp(`^${name} [0-9A-F]{6}$`, 'u'));
   const target = await visitLink.getAttribute('href');
   await row.getByRole('heading', { name, exact: true }).click();
   await expect(page).toHaveURL(url => url.pathname === target);

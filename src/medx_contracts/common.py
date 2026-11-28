@@ -15,7 +15,7 @@ from typing import Any
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-CONTRACT_VERSION = "1.9.0"
+CONTRACT_VERSION = "1.11.0"
 
 Timestamp = AwareDatetime
 """All times must carry a timezone. Naive datetimes are rejected."""

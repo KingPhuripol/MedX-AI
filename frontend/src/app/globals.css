@@ -127,6 +127,8 @@ textarea { resize: vertical; }
 .case-heading h1, .case-heading .case-opened { overflow-wrap: anywhere; }
 .case-heading .case-ref { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .case-heading .case-opened { font-size: 13px; margin-inline-start: auto; display: grid; text-align: end; }
+.case-heading .case-next { gap: 4px; white-space: nowrap; }
+.case-alerts h2 { display: flex; align-items: center; gap: 8px; }
 .case-page > .back-link { margin-block-start: -54px; display: inline-flex; align-items: center; min-height: 40px; justify-self: start; max-width: 65%; }
 .case-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; border-bottom: 1px solid var(--line); }
 .case-nav a { padding: 8px 0 12px; color: #4a4e5c; font-size: 14px; border-bottom: 2px solid transparent; }

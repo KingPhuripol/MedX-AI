@@ -7,6 +7,32 @@ import { MedicineList, timeLabel } from './prescriptions';
 
 type Report = Schema<'FestScreeningReport'>;
 type Alert = Schema<'Alert'>;
+export type EvidenceLabel = (id: string) => string;
+
+/** Name a cited record by what it is and when it was saved, so staff never need to read item IDs. */
+export function evidenceLabeler(items: Timeline, t: Translate): EvidenceLabel {
+  const byId = new Map(items.map((item) => [item.item_id, item]));
+  return (id) => {
+    const item = byId.get(id);
+    if (!item) return t('Earlier record', 'บันทึกก่อนหน้า');
+    const kind = item.data_type === 'MedicationList'
+      ? item.list_kind === 'new_order' ? t('Prescription', 'ใบสั่งยา') : t('Medication list', 'รายการยา')
+      : item.data_type === 'AllergyHistory' ? t('Allergy history', 'ประวัติการแพ้ยา')
+        : item.data_type === 'HomeMedicationReview' ? t('Home medication review', 'การทบทวนยาที่ใช้ประจำ')
+          : item.data_type === 'ClinicalText' ? t('Clinical note', 'บันทึกทางคลินิก')
+            : item.data_type === 'Vitals' ? t('Vital signs', 'สัญญาณชีพ')
+              : item.data_type === 'LabSeries' ? t('Lab results', 'ผลตรวจทางห้องปฏิบัติการ')
+                : item.data_type;
+    return `${kind} · ${timeLabel(item.available_at, t)}`;
+  };
+}
+
+function SourceDetails({ ruleId, evidence, label, t }: { ruleId: string; evidence?: string[] | null; label: EvidenceLabel; t: Translate }) {
+  return <details className="rx-source-details">
+    <summary>{evidence?.length ? `${t('Based on', 'อ้างอิงจาก')} ${evidence.map(label).join(', ')}` : t('Rule details', 'รายละเอียดกฎ')}</summary>
+    <div className="muted rx-code">{ruleId}{evidence?.length ? ` · ${evidence.join(', ')}` : ''}</div>
+  </details>;
+}
 
 const issueLabel = (kind: Schema<'MedicationIssueType'>, t: Translate) => ({
   duplicate_therapy: t('Possible duplicate therapy', 'อาจใช้ยาซ้ำซ้อน'),
@@ -113,7 +139,7 @@ function Coverage({ report, t }: { report: Report; t: Translate }) {
   );
 }
 
-export function ScreeningOutput({ result, t }: { result: Schema<'MedicationIssues'>; t: Translate }) {
+export function ScreeningOutput({ result, label, t }: { result: Schema<'MedicationIssues'>; label: EvidenceLabel; t: Translate }) {
   const issues = result.issues ?? [];
   const isAllergyCheck = (issue: Schema<'MedicationIssue'>) => issue.rule_id === 'pharma.tmt.allergy_not_checked';
   const isAllergyIssue = (issue: Schema<'MedicationIssue'>) => issue.issue_type === 'allergy_conflict' || isAllergyCheck(issue);
@@ -128,10 +154,10 @@ export function ScreeningOutput({ result, t }: { result: Schema<'MedicationIssue
   }
   const findings = (group: typeof issues) => <ul className="rx-findings">
     {group.map((issue, index) => <li key={`${issue.rule_id}-${index}`}>
-      <div className="rx-row"><strong>{isAllergyCheck(issue) ? t('Allergy check incomplete', 'ตรวจสอบการแพ้ยาไม่ครบ') : issueLabel(issue.issue_type, t)}</strong><span className="rx-code muted">{issue.rule_id}</span></div>
-      <p>{issue.drugs.map(drug => drug.name).join(', ')}</p>
+      <div className="rx-row"><strong>{isAllergyCheck(issue) ? t('Allergy check incomplete', 'ตรวจสอบการแพ้ยาไม่ครบ') : issueLabel(issue.issue_type, t)}</strong></div>
+      <p className="rx-drugs">{issue.drugs.map(drug => drug.name).join(', ')}</p>
       {issue.explanation && <p>{issue.explanation}</p>}
-      {!!issue.conflicting_sources?.length && <div className="muted rx-code">{t('Evidence', 'หลักฐาน')} · {issue.conflicting_sources.join(', ')}</div>}
+      <SourceDetails ruleId={issue.rule_id} evidence={issue.conflicting_sources} label={label} t={t} />
     </li>)}
   </ul>;
   return (
@@ -147,13 +173,13 @@ export function ScreeningOutput({ result, t }: { result: Schema<'MedicationIssue
   );
 }
 
-export function AlertList({ alerts, t }: { alerts: Alert[]; t: Translate }) {
+export function AlertList({ alerts, label, t }: { alerts: Alert[]; label: EvidenceLabel; t: Translate }) {
   const severity = { critical: t('Critical', 'วิกฤต'), warning: t('Warning', 'เฝ้าระวัง'), info: t('Information', 'ข้อมูล') };
   return <ul className="rx-findings">{alerts.map((alert, index) => (
     <li className={alert.severity === 'critical' ? 'rx-critical' : undefined} key={`${alert.rule_id}-${index}`}>
       <span className={`badge${alert.severity === 'info' ? '' : ' rx-attention'}`}>{severity[alert.severity]}</span>
       <p>{alert.message}</p>
-      {!!alert.evidence?.length && <div className="muted rx-code">{t('Evidence', 'หลักฐาน')} · {alert.evidence.join(', ')}</div>}
+      <SourceDetails ruleId={alert.rule_id} evidence={alert.evidence} label={label} t={t} />
     </li>
   ))}</ul>;
 }

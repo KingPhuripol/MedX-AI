@@ -1,6 +1,6 @@
 # Contract ↔ backend ↔ tasks ↔ roles
 
-What maps to what in the MedX backend, as of 28 Nov 2026 (contract v1.9.0; `backend/tests/test_docs.py` keeps Tables 1 and 2 complete). How to call each endpoint is in [README.md](README.md).
+What maps to what in the MedX backend, as of 28 Nov 2026 (contract v1.11.0; `backend/tests/test_docs.py` keeps Tables 1 and 2 complete). How to call each endpoint is in [README.md](README.md).
 
 Paths: backend code is under `backend/src/medx_backend/`, backend tests under `backend/tests/`, the contract under `src/medx_contracts/`. Task IDs are in the Notion "Tasks" database. `backend/tests/test_docs.py` fails if a contract or internal endpoint is missing from Table 1 or 2.
 
@@ -14,6 +14,7 @@ Every route is also covered by `test_routes_need_auth.py` (401 without a valid t
 |---|---|---|---|---|---|---|
 | `POST /auth/login` | `TokenResponse` | `api/auth.py:login` | anyone; 5 failures / 5 min per username and IP | S1-R61, S2-R48 | built | test_api, test_auth, test_security, test_ops |
 | `GET /me` | `User` | `api/auth.py:me` | any staff (`current_user`) | S1-R61 | built | test_api, test_auth |
+| `GET /staff` | `list[User]` | `api/auth.py:list_staff` | `read_staff`: all staff | — | built | test_auth, test_routes_need_auth |
 | `GET /queue` | `list[QueueEntry]` | `api/patients.py:queue` | `read_patient`: all staff | S1-R62 | built | test_api |
 | `GET /medications/catalogue` | `TMTProductMatches` | `api/medications.py:search_medications` | `read_patient`: all staff | — | built | test_contract, test_routes_need_auth, graph/test_fest |
 | `POST /medications/screen` | `FestScreeningReport` | `api/medications.py:screen_medications` | `read_patient`: all staff | — | built | test_contract, test_routes_need_auth, graph/test_fest |
@@ -23,7 +24,7 @@ Every route is also covered by `test_routes_need_auth.py` (401 without a valid t
 | `GET /patients/{patient_id}/encounters` | `list[EncounterView]` | `api/workflow.py:patient_visits` | `read_patient`: all staff | — | built | test_contract |
 | `GET /encounters/{encounter_id}/workflow` | `EncounterWorkflow` | `api/workflow.py:get_workflow` → `workflow.py:workflow_view` | `read_patient`: all staff | — | built | test_contract |
 | `POST /encounters/{encounter_id}/actions` | `EncounterActionView` | `api/workflow.py:act` → `workflow.py:apply_command` | Command permission plus work ownership and assignment | — | built | test_contract |
-| `GET /work-items` | `list[WorkItemView]` | `api/workflow.py:work_items` → `workflow.py:list_work_items` | `read_patient`: assignment and role filters for clinical staff | — | built | test_contract |
+| `GET /work-items` | `list[WorkItemView]` | `api/workflow.py:work_items` → `workflow.py:list_work_items` | `read_patient`: assignment and role filters for clinical staff; `status`, `updated_since`, `limit` | — | built | test_contract, test_managed_workflow |
 | `GET /patients/{patient_id}/timeline` | `list[PatientDataItem]` | `api/patients.py:timeline` | `read_patient`: all staff | S1-R62 | built | test_api, test_files |
 | `POST /patients/{patient_id}/items` | `ItemCreated` | `api/patients.py:add_item`, rules in `permissions.py:check_item` | by source: `add_item:staff_entry` all staff; `enter_new_order` doctor; `add_item:import` admin | S1-R62, S1-R63, S1-R33 | built; returns a graph ID when the item triggers compilation | test_api, test_auth, test_events, test_runtime |
 | `POST /patients/{patient_id}/files` | `FileRef` | `api/patients.py:upload_file`, `storage.py` | `upload_file`: all staff | S1-R60, S1-R62 | built | test_api, test_files |
@@ -81,6 +82,7 @@ From `permissions.py:RULES` and `KIND_SCOPES`. ✓ = allowed. Services can only 
 | `regenerate` | ✓ | ✓ | ✓ | ✓ | | |
 | `use_voice_session` | ✓ | ✓ | ✓ | ✓ | | |
 | `read_events` | ✓ | ✓ | ✓ | ✓ | | |
+| `read_staff` | ✓ | ✓ | ✓ | ✓ | | |
 | `read_audit` | | | | ✓ | | |
 | `read_voice_usage` | | | | ✓ | | |
 | `read_voice_work`, `claim_voice_session`, `run_voice_session` (internal worker endpoints) | | | | | ✓ `voice_sessions:write` | |
@@ -96,7 +98,7 @@ Tables are in `models.py`; migrations in `backend/migrations/versions/`. The rea
 | `EncounterView` | `encounters` (patient, opening actor and time, retirement time, revision) | encounter creation and closure, workflow reconciliation | encounter history and workflow |
 | `EncounterActionView` | `encounter_actions` (actor, command scope, references to work and exact evidence or order, saved receipt) | staff workflow and managed checkpoint decisions | encounter workflow and command replay |
 | `WorkItemView` | `work_items` (encounter, owner, assignee, status, revision, compile attempt, checkpoint or order) | workflow and runtime reconciliation | worklist, encounter workflow, queue and checkpoint discovery |
-| `User` | `users`: user_id, username, display_name, role, password_hash, active | seed, admin CLI | `POST /auth/login`, `GET /me`, every auth check |
+| `User` | `users`: user_id, username, display_name, role, password_hash, active | seed, admin CLI | `POST /auth/login`, `GET /me`, `GET /staff`, every auth check |
 | (none) service account | `service_accounts`: service_id, name, kind, scopes, key_hash, active | admin CLI | every request with an `mxs_` token |
 | `Patient`, `PatientCreate` | `patients`: patient_id, display_name, sex, age_years, encounter_id, synthetic, created_by; internal `external_speech_ok` (not in the contract) | `POST /patients`, seed; `external_speech_ok` only by the seed and `admin allow-external-speech` | `GET /patients/{patient_id}`, `GET /queue`, every patient lookup |
 | `PatientDataItem` (including `ConfirmedResult`) | `data_items`: payload, item_id, patient_id, data_type, source_kind, data_policy, event_time, available_at, request_hash, author_id or author_service_id, `seq` (per-patient save order, assigned under the patient's advisory lock; compile jobs cut their Snapshot at the trigger's seq) | `POST /patients/{patient_id}/items` (not `voice_agent`), voice finalize (the intake ClinicalText), `POST /checkpoints/{checkpoint_id}/decision` (the ConfirmedResult), seed | timeline, confirmations, `GET /queue` (decided roles), voice finalize (replay check) |

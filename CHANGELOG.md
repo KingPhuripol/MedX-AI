@@ -1,5 +1,13 @@
 # Changelog
 
+## Contract 1.11.0
+
+- `GET /work-items` takes optional `status` (repeatable), `updated_since` and `limit` filters, so the dashboard can list finished work without a patient ID. Without `status` it still returns open and blocked work.
+
+## Contract 1.10.0
+
+- `GET /staff` lists staff accounts (`User`: ID, display name, role), including inactive ones, so the dashboard can show who acted on a record instead of a user ID.
+
 ## Contract 1.9.0
 
 - Nurses can refer an encounter to a department through a staff action during intake. The action records the chosen department and current T1 basis. Workflow reads expose the accepted handoff for the current basis.

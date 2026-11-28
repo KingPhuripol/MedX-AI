@@ -256,3 +256,13 @@ def test_cli_database_error_hides_parameters(client, settings, capsys, monkeypat
     parsed.run = boom
     code, out, err = cli(capsys, settings, *args)
     assert code == 1 and "database error" in err and "scrypt" not in err + out
+
+
+@pytest.mark.parametrize("user", ["nurse-demo", "doctor-demo", "pharmacist-demo", "admin-demo"])
+def test_staff_directory_names_every_account(client, user):
+    r = client.get("/staff", headers=login(client, user))
+    assert r.status_code == 200, r.text
+    staff = {row["user_id"]: row for row in r.json()}
+    assert staff["nurse-demo"] == {"user_id": "nurse-demo", "display_name": "Demo Nurse", "role": "nurse"}
+    assert {"doctor-demo", "pharmacist-demo", "admin-demo"} <= set(staff)
+    assert all(set(row) == {"user_id", "display_name", "role"} for row in staff.values())

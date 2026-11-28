@@ -1,20 +1,21 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, Network, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronRight, Network, RotateCcw, TriangleAlert } from 'lucide-react';
 import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { api, ApiError, errorMessage, key, type Schema, type Timeline, type Translate } from '@/lib/api';
 import { departmentLabel } from '@/lib/department';
 import { EncounterProvider, type EncounterContext } from './case-context';
-import { BlockedLabel, displayDate, Failure, Loading, RoleLabel, WorkLabel } from './common';
+import { BlockedLabel, caseCode, displayDate, Failure, Loading, RoleLabel, WorkLabel } from './common';
 import { DoctorPanel, MedicationContext, VisitVitals } from './doctor';
 import { NursePanel } from './nurse';
 import { PharmacyPanel } from './pharmacy';
 import { useLocale } from './providers';
 import { OutputDetails, OutputLabel } from './review-form';
+import { useStaffName } from './staff-names';
 import { useStaff } from './staff-shell';
-import { patientOptions, workflowOptions } from './worklist';
+import { patientOptions, useWorklist, workflowOptions } from './worklist';
 
 const views = ['work', 'evidence', 'history'] as const;
 export type View = typeof views[number];
@@ -38,12 +39,25 @@ export function CaseHeading({ patient, workflow }: { patient: Schema<'Patient'>;
   const { encounter } = workflow;
   const sex = { female: t('Female', 'หญิง'), male: t('Male', 'ชาย'), other: t('Other', 'อื่น ๆ'), unknown: null }[patient.sex];
   return <header className="case-heading">
-    <span className="case-ref" title={encounter.encounter_id}>{encounter.encounter_id}</span>
+    <span className="case-ref" title={encounter.encounter_id}>{caseCode(encounter.encounter_id)}</span>
     <h1>{patient.display_name}</h1>
     <p className="case-demographics">{[patient.age_years == null ? null : t(`${patient.age_years} years`, `${patient.age_years} ปี`), sex].filter(Boolean).join(' · ')}</p>
     <span className={`badge ${encounter.retired_at ? 'badge-warm' : 'badge-mint'}`}>{encounter.retired_at ? t('Previous intake', 'การรับผู้ป่วยครั้งก่อน') : t('Current intake', 'การรับผู้ป่วยปัจจุบัน')}</span>
     <div className="case-opened muted"><span>{t('Patient ID', 'เลขผู้ป่วย')} · {patient.patient_id}</span><time dateTime={encounter.opened_at}>{displayDate(encounter.opened_at, language)}</time></div>
+    <NextCase current={encounter.encounter_id}/>
   </header>;
+}
+
+/** The next encounter in the signed-in staff member's queue, in worklist order. */
+function NextCase({ current }: { current: string }) {
+  const { t } = useLocale();
+  const { rows } = useWorklist();
+  const index = rows.findIndex(row => row.id === current);
+  const next = [...rows.slice(index + 1), ...rows.slice(0, Math.max(index, 0))].find(row => row.id !== current);
+  if (!next) return null;
+  return <Link className="btn btn-secondary case-next" href={`/encounters/${key(next.id)}`} title={next.id}>
+    {t('Next case', 'เคสถัดไป')} · {caseCode(next.id)}<ChevronRight size={16} aria-hidden/>
+  </Link>;
 }
 
 export function CaseNavigation({ id, view, graphId }: { id: string; view: View | 'graph'; graphId?: string }) {
@@ -190,7 +204,8 @@ function Alerts({ workflow, omitGraphId }: { workflow: Schema<'EncounterWorkflow
     <Link className="text-link small" href={`/encounters/${key(workflow.encounter.encounter_id)}/graph/${key(graphs(output).find(id => latest.has(id)) ?? graphs(output)[0] ?? output.graph_id)}`}>{t('Assessment graph', 'กราฟการประเมิน')} · {displayDate(output.produced_at, language)}</Link>
   </div>;
   const critical = current.some(output => output.alerts?.some(alert => alert.severity === 'critical'));
-  return <section className={`notice case-alerts ${critical || previousCritical ? 'notice-error' : 'notice-warn'}`}><h2>{t('Clinical alerts', 'สัญญาณเตือนทางคลินิก')}</h2>
+  return <section className={`notice case-alerts ${critical || previousCritical ? 'notice-error' : 'notice-warn'}`}>
+    <h2><TriangleAlert size={18} aria-hidden/>{critical ? t('Red flag found', 'พบสัญญาณอันตราย') : t('Clinical alerts', 'สัญญาณเตือนทางคลินิก')}</h2>
     {current.length > 0 && <div className="stack compact">{current.map(render)}</div>}
     {previous.length > 0 && <details open={current.length === 0 && previousCritical > 0}>
       <summary>{t('Earlier or awaiting reassessment', 'ก่อนหน้าหรือรอการประเมินใหม่')}{previousCritical > 0 && <span className="badge badge-danger">{t(`${previousCritical} critical`, `วิกฤต ${previousCritical} รายการ`)}</span>}</summary>
@@ -209,6 +224,7 @@ function ClinicalEvidence({ workflow, timeline, id }: { workflow: Schema<'Encoun
 
 export function EvidenceItem({ item }: { item: Timeline[number] }) {
   const { t, language } = useLocale();
+  const staffName = useStaffName();
   const label = itemLabels[item.data_type] ? t(...itemLabels[item.data_type]) : item.data_type;
   return <article className="evidence-card"><div className="panel-header"><h3>{label}</h3><time dateTime={item.available_at}>{displayDate(item.available_at, language)}</time></div>
     {item.data_type === 'ClinicalText' && <p className="source-text" lang={item.language || undefined}>{item.text}</p>}
@@ -217,7 +233,7 @@ export function EvidenceItem({ item }: { item: Timeline[number] }) {
     {item.data_type === 'MedicationList' && <ul className="clean-list">{item.entries?.map((entry, i) => <li key={i}>{entry.name} {entry.dose_value} {entry.dose_unit} {entry.route} {entry.frequency}</li>)}</ul>}
     {item.data_type === 'HomeMedicationReview' && <ul className="clean-list">{item.entries.map((entry, i) => <li key={i}>{entry.medication.name} · {entry.current_use}</li>)}</ul>}
     {item.data_type === 'AllergyHistory' && <p>{item.allergens?.join(', ') || (item.status === 'confirmed_none' ? t('Confirmed no known allergies', 'ยืนยันว่าไม่มีประวัติการแพ้') : t('Allergies unknown', 'ไม่ทราบประวัติการแพ้'))}</p>}
-    {item.data_type === 'ConfirmedResult' && <div className="stack compact"><p>{RoleLabel(item.actor_role, t)} · {item.actor_id}</p>{item.comment && <p>{item.comment}</p>}{item.reviews.map(review => <div key={review.output_id}><span className="badge">{review.decision}</span> {review.final_output && <><strong>{OutputLabel(review.final_output, t)}</strong><OutputDetails output={review.final_output}/></>}</div>)}</div>}
+    {item.data_type === 'ConfirmedResult' && <div className="stack compact"><p>{RoleLabel(item.actor_role, t)} · {staffName(item.actor_id)}</p>{item.comment && <p>{item.comment}</p>}{item.reviews.map(review => <div key={review.output_id}><span className="badge">{review.decision}</span> {review.final_output && <><strong>{OutputLabel(review.final_output, t)}</strong><OutputDetails output={review.final_output}/></>}</div>)}</div>}
     {item.data_type === 'CXRImage' && <><p>{item.view || t('Chest radiograph', 'ภาพรังสีทรวงอก')} · {item.format}</p>
       <a className="text-link" href={`/api/medx/patients/${key(item.patient_id)}/files/${key(item.file.sha256)}`} download>{t('Download saved chest image', 'ดาวน์โหลดภาพทรวงอกที่บันทึก')}</a></>}
     <small className="muted machine">{item.item_id}</small>
@@ -225,6 +241,7 @@ export function EvidenceItem({ item }: { item: Timeline[number] }) {
 }
 
 function EncounterHistory({ workflow, timeline, id, pid, t, language }: { workflow: Schema<'EncounterWorkflow'>; timeline: Timeline; id: string; pid: string; t: Translate; language: string }) {
+  const staffName = useStaffName();
   const observations = timeline.filter(item => item.data_type === 'ClinicalText');
   const complaint = observations.findLast(item => item.kind === 'chief_complaint' || item.kind === 'intake_conversation');
   const recordedCare = timeline.filter(item => item.data_type === 'LabSeries' || item.data_type === 'CXRImage'
@@ -253,7 +270,7 @@ function EncounterHistory({ workflow, timeline, id, pid, t, language }: { workfl
     <section className="panel stack visit-audit"><h2>{t('Recorded actions', 'รายการที่บันทึก')}</h2>
       {[...workflow.actions].reverse().map(action => <article className="evidence-card" key={action.action_id}>
         <div className="panel-header"><h3>{actionLabels[action.kind] ? t(...actionLabels[action.kind]) : action.kind}</h3><time dateTime={action.created_at}>{displayDate(action.created_at, language)}</time></div>
-        <p className="muted">{action.actor_id}</p>
+        <p className="muted">{staffName(action.actor_id)}</p>
         {action.department && <p>{t('Department', 'แผนก')} · {departmentLabel(action.department, t)}
           {action.handoff_source === 'manual' && ` · ${t('Nurse-selected', 'พยาบาลเลือก')}`}</p>}
         {action.reason && <p>{action.reason}</p>}{action.order_item_id && <p>{t('Order', 'ใบสั่งยา')} {action.order_item_id}{action.replacement_item_id && ` → ${action.replacement_item_id}`}</p>}

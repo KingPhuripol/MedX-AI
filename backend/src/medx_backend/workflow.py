@@ -1,5 +1,7 @@
 """Managed encounter commands and reads. The route owns the commit."""
 
+from collections.abc import Sequence
+from datetime import datetime
 from typing import Literal
 from uuid import uuid4
 
@@ -212,9 +214,10 @@ async def workflow_view(session: AsyncSession, encounter_id: str, user: models.U
 
 async def list_work_items(
     session: AsyncSession, user: models.User, *, role: StaffRole | None = None, encounter_id: str | None = None,
+    statuses: Sequence[WorkStatus] | None = None, updated_since: datetime | None = None, limit: int | None = None,
 ) -> list[models.WorkItem]:
     w = models.WorkItem
-    query = select(w).where(w.status.in_(state.ACTIVE))
+    query = select(w).where(w.status.in_(statuses or state.ACTIVE))
     if user.role != StaffRole.ADMIN:
         if role is not None and role != user.role:
             raise ApiError(403, "Only admins may select another role's worklist.", "forbidden")
@@ -223,6 +226,11 @@ async def list_work_items(
         query = query.where(w.owner_role == role)
     if encounter_id is not None:
         query = query.where(w.encounter_id == encounter_id)
+    if updated_since is not None:
+        query = query.where(w.updated_at >= updated_since)
+    if limit is not None:
+        # A capped list keeps the newest changes, which is what a history view needs.
+        return list(await session.scalars(query.order_by(w.updated_at.desc(), w.work_item_id.desc()).limit(limit)))
     return list(await session.scalars(query.order_by(w.created_at, w.work_item_id)))
 
 

@@ -35,20 +35,21 @@ export function MedicineList({ lines, t }: { lines: Medication[]; t: Translate }
   ) : <p className="muted">{t('No medication lines recorded.', 'ไม่มีรายการยาที่บันทึก')}</p>;
 }
 
-export function PrescriptionBatch({ batch, held, holdRouting, prescriber, t }: {
-  batch: Batch; held?: Action; holdRouting?: string; prescriber: string; t: Translate;
+export function PrescriptionBatch({ batch, held, holdRouting, prescriber, replacesAt, t }: {
+  batch: Batch; held?: Action; holdRouting?: string; prescriber: string; replacesAt?: string; t: Translate;
 }) {
   return (
     <article className="rx-batch stack">
       <div className="rx-row">
         <div className="rx-grow">
-          <h3>{t('Order batch', 'ชุดใบสั่งยา')}</h3>
+          <h3 title={batch.item_id}>{t('Order batch', 'ชุดใบสั่งยา')}</h3>
           <div className="muted">{t('Prescriber', 'ผู้สั่งยา')} · {prescriber} · {timeLabel(batch.available_at, t)}</div>
-          <div className="muted rx-code rx-reference">{batch.item_id}</div>
         </div>
         {held && <span className="badge rx-attention">{t('Revision requested', 'ขอแก้ไขแล้ว')}</span>}
       </div>
-      {batch.supersedes_item_id && <div className="muted rx-reference">{t('Replaces', 'แทนที่')} <span className="rx-code">{batch.supersedes_item_id}</span></div>}
+      {batch.supersedes_item_id && <div className="muted rx-reference" title={batch.supersedes_item_id}>
+        {replacesAt ? `${t('Replaces the batch from', 'แทนที่ชุดใบสั่งยาเมื่อ')} ${timeLabel(replacesAt, t)}` : t('Replaces an earlier batch', 'แทนที่ชุดใบสั่งยาก่อนหน้า')}
+      </div>}
       <MedicineList lines={batch.entries ?? []} t={t} />
       {held && <div className="rx-hold-note">
         <strong>{t('Reason for revision', 'เหตุผลที่ขอแก้ไข')}</strong>
@@ -112,8 +113,8 @@ export function RevisionComparison({ previousId, previous, replacement, hold, t 
       <div className="stack rx-details-body">
         {hold?.reason && <div className="rx-hold-note"><strong>{t('Original revision request', 'คำขอแก้ไขเดิม')}</strong><p>{hold.reason}</p></div>}
         <div className="rx-comparison-head">
-          <div><strong>{t('Previous batch', 'ชุดเดิม')}</strong><div className="rx-code muted">{previousId}</div></div>
-          <div><strong>{t('Replacement batch', 'ชุดฉบับแก้ไข')}</strong><div className="rx-code muted">{replacement.item_id}</div></div>
+          <div title={previousId}><strong>{t('Previous batch', 'ชุดเดิม')}</strong>{previous && <div className="muted">{timeLabel(previous.available_at, t)}</div>}</div>
+          <div title={replacement.item_id}><strong>{t('Replacement batch', 'ชุดฉบับแก้ไข')}</strong><div className="muted">{timeLabel(replacement.available_at, t)}</div></div>
         </div>
         {previous ? <div className="stack">
           {comparison.map((row, index) => (

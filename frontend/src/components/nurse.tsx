@@ -4,6 +4,7 @@ import { ChevronDown, ClipboardCheck, Hospital, RefreshCw } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import { useEncounter } from "@/components/case-context";
 import { ReviewForm } from "@/components/review-form";
+import { useStaffName } from "@/components/staff-names";
 import { ApiError, errorMessage, type Schema } from "@/lib/api";
 import { DEPARTMENT_OPTIONS, departmentLabel } from "@/lib/department";
 import { AllergiesForm, ComplaintForm, HomeMedsForm, IntakeDetails, VitalsForm } from "./nurse/forms";
@@ -107,6 +108,7 @@ function ManualReferral({ option, hasSuggestion, reviewHeading, onRecorded }: {
 
 function ReferralReview({ reviewed }: { reviewed: boolean }) {
   const { workflow, timeline, checkpoints, t, decide, runCommand } = useEncounter();
+  const staffName = useStaffName();
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const [retrying, setRetrying] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string }>();
@@ -173,7 +175,7 @@ function ReferralReview({ reviewed }: { reviewed: boolean }) {
           {department && <p><strong>{t("Department", "แผนก")}</strong> {departmentLabel(department, t)}</p>}
           {handoff.handoff_source === "manual" && <p>{t("Selected by the nurse", "พยาบาลเลือกแผนก")}</p>}
           {(handoff.reason || confirmation?.comment) && <p className={styles.evidence}>{handoff.reason || confirmation?.comment}</p>}
-          <p className="muted">{handoff.actor_id} · <time dateTime={handoff.created_at}>
+          <p className="muted">{staffName(handoff.actor_id)} · <time dateTime={handoff.created_at}>
             {new Intl.DateTimeFormat(t("en-GB", "th-TH"), { dateStyle: "medium", timeStyle: "short" }).format(new Date(handoff.created_at))}
           </time></p>
         </div>

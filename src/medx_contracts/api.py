@@ -291,6 +291,7 @@ def build_app():
         EncounterWorkflow,
         WorkflowCommand,
         WorkItemView,
+        WorkStatus,
     )
 
     app = FastAPI(
@@ -324,6 +325,13 @@ def build_app():
 
     @app.get("/me", response_model=User, tags=["auth"], responses=errors)
     def me():
+        todo()
+
+    @app.get(
+        "/staff", response_model=list[User], tags=["auth"], responses=errors,
+        description="Every staff account, including inactive ones, so records can show who acted. Staff only.",
+    )
+    def list_staff():
         todo()
 
     @app.get("/medications/catalogue", response_model=TMTProductMatches, tags=["medications"],
@@ -386,6 +394,17 @@ def build_app():
     def list_work_items(
         role: StaffRole | None = Query(default=None, description="Defaults to the caller's role."),
         encounter_id: str | None = Query(default=None),
+        status: list[WorkStatus] | None = Query(
+            default=None,
+            description="Defaults to open and blocked work. Ask for completed or superseded work to list past work.",
+        ),
+        updated_since: Timestamp | None = Query(
+            default=None, description="Only work last changed at or after this time (inclusive)."
+        ),
+        limit: int | None = Query(
+            default=None, ge=1, le=500,
+            description="At most this many items. With a limit, the newest changes come first.",
+        ),
     ):
         todo()
 

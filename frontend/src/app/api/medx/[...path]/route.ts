@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic';
 type Context = { params: Promise<{ path: string[] }> };
 
 // Only staff routes used by this UI are proxied. Internal workers and account endpoints have separate boundaries.
-const read = /^(?:work-items|queue|checkpoints|events|medications\/catalogue|patients\/[\w.-]+(?:\/(?:encounters|timeline|confirmations|graphs|files\/[\w.-]+))?|encounters\/[\w.-]+\/workflow|graphs\/[\w.-]+(?:\/snapshot)?|voice\/sessions(?:\/[\w.-]+)?)$/u;
+const read = /^(?:work-items|queue|staff|checkpoints|events|medications\/catalogue|patients\/[\w.-]+(?:\/(?:encounters|timeline|confirmations|graphs|files\/[\w.-]+))?|encounters\/[\w.-]+\/workflow|graphs\/[\w.-]+(?:\/snapshot)?|voice\/sessions(?:\/[\w.-]+)?)$/u;
 const write = /^(?:patients(?:\/[\w.-]+\/(?:encounters|items|files))?|encounters\/[\w.-]+\/(?:actions|voice\/sessions)|checkpoints\/[\w.:-]+\/decision|medications\/screen)$/u;
 
 async function proxy(request: NextRequest, context: Context) {

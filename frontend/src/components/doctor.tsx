@@ -11,6 +11,7 @@ import { ClinicalEntry } from "@/components/doctor/clinical-entry";
 import { MedicationLines, PrescriptionForm, RevisionComparison } from "@/components/doctor/prescriptions";
 import { MedicationEvidenceEditor, VitalSignsCards } from "@/components/nurse/forms";
 import { ReviewForm } from "@/components/review-form";
+import { useStaffName } from "@/components/staff-names";
 import { ApiError, errorMessage, type Schema, type Translate } from "@/lib/api";
 import { departmentLabel } from "@/lib/department";
 import { allergyEvidence, allergyEvidenceLabel, homeMedicationUseLabel, isActiveClinicalVisit, latestVisitMedicationEvidence } from "@/lib/medication-evidence";
@@ -71,6 +72,7 @@ export function MedicationContext() {
 
 function PatientSummary() {
   const { workflow, timeline, t } = useEncounter();
+  const staffName = useStaffName();
   const encounterId = workflow.encounter.encounter_id;
   const casePath = `/encounters/${encodeURIComponent(encounterId)}`;
   const items = timeline.filter((item) => item.encounter_id === encounterId);
@@ -98,7 +100,7 @@ function PatientSummary() {
         {handoff ? (
           <div className={styles.handoff}>
             <div><span className="badge">{earlierHandoff ? t("Previous nurse handoff", "การส่งต่อโดยพยาบาลก่อนหน้า")
-              : t("Nurse handoff recorded", "พยาบาลส่งต่อแล้ว")}</span><p className="muted">{handoff.actor_id} · {timeLabel(handoff.created_at, t)}</p></div>
+              : t("Nurse handoff recorded", "พยาบาลส่งต่อแล้ว")}</span><p className="muted">{staffName(handoff.actor_id)} · {timeLabel(handoff.created_at, t)}</p></div>
             {(department || rationale) && <div>{department && <strong>{departmentLabel(department, t)}</strong>}{rationale && <p>{rationale}</p>}</div>}
             {handoff.handoff_source === "manual" && <p className="muted">{t("Department selected by the nurse", "แผนกที่พยาบาลเลือก")}</p>}
           </div>
@@ -145,6 +147,7 @@ function PatientSummary() {
 
 function Consultation() {
   const { workflow, timeline, checkpoints, decide, runCommand, t } = useEncounter();
+  const staffName = useStaffName();
   const encounterId = workflow.encounter.encounter_id;
   const casePath = `/encounters/${encodeURIComponent(encounterId)}`;
   const latestT2 = workflow.reviews?.find((review) => review.stage === "t2");
@@ -246,7 +249,7 @@ function Consultation() {
         <div className="panel-header"><h3 id="doctor-close">{t("Visit completion", "สรุปการตรวจรักษา")}</h3></div>
         {closeReceipt ? <div className={styles.success} role="status">
           <strong>{t("Visit completed without medication", "ปิดการตรวจโดยไม่สั่งยาแล้ว")}</strong>
-          <p>{closeReceipt.actor_id} · {timeLabel(closeReceipt.created_at, t)}</p>
+          <p>{staffName(closeReceipt.actor_id)} · {timeLabel(closeReceipt.created_at, t)}</p>
           {closeReceipt.reason && <p>{closeReceipt.reason}</p>}
         </div> : closeTarget ? (
           <form className={styles.confirmation} onSubmit={close}>
@@ -271,6 +274,7 @@ function Consultation() {
 
 function Prescriptions({ onBeginDraft }: { onBeginDraft: () => void }) {
   const { workflow, timeline, user, t } = useEncounter();
+  const staffName = useStaffName();
   const encounterId = workflow.encounter.encounter_id;
   const casePath = `/encounters/${encodeURIComponent(encounterId)}`;
   const [draft, setDraft] = useState<string | null>(null);
@@ -309,8 +313,7 @@ function Prescriptions({ onBeginDraft }: { onBeginDraft: () => void }) {
       {receipt && <section className="panel stack" aria-label={t("Saved prescription receipt", "ใบยืนยันการบันทึกใบสั่งยา")}>
         <div className={styles.success} role="status">
           <strong>{receipt.replaces ? t("Replacement batch saved", "บันทึกรายการยาทดแทนแล้ว") : t("Prescription saved", "บันทึกใบสั่งยาแล้ว")}</strong>
-          <p>{receipt.item.item_id}</p>
-          {receipt.replaces && <p>{t("Replaces", "ทดแทน")} {receipt.replaces}</p>}
+          {receipt.replaces && byId.get(receipt.replaces) && <p>{t("Replaces the batch from", "ทดแทนรายการยาเมื่อ")} {timeLabel(byId.get(receipt.replaces)!.available_at, t)}</p>}
           <p>{replacedReceipt ? t("A later batch replaces this prescription.", "รายการยาชุดถัดไปทดแทนใบสั่งยานี้แล้ว")
             : holds.some((hold) => hold.order_item_id === receipt.item.item_id) ? t("Pharmacy placed this batch on hold.", "เภสัชกรพักรายการยาชุดนี้")
               : currentPharmacyReceipt?.reviewed_order_ids?.includes(receipt.item.item_id) ? t("Pharmacy review is recorded.", "บันทึกการตรวจสอบโดยเภสัชกรแล้ว")
@@ -333,9 +336,9 @@ function Prescriptions({ onBeginDraft }: { onBeginDraft: () => void }) {
             </div>
             <div className={styles.hold}>
               <strong>{hold.reason || t("No reason recorded", "ไม่ได้บันทึกเหตุผล")}</strong>
-              <p className="muted">{t("Returned by", "ส่งกลับโดย")} {hold.actor_id} · {timeLabel(hold.created_at, t)}</p>
+              <p className="muted">{t("Returned by", "ส่งกลับโดย")} {staffName(hold.actor_id)} · {timeLabel(hold.created_at, t)}</p>
             </div>
-            {hold.order_item_id && <p className="muted">{t("Affected batch", "รายการยาที่ได้รับผล")} · {hold.order_item_id}</p>}
+            {batch && <p className="muted">{t("Affected batch", "รายการยาที่ได้รับผล")} · {timeLabel(batch.available_at, t)}</p>}
             {batch && !isDraft && <MedicationLines entries={batch.entries ?? []} />}
             {batch && !isDraft && canRevise(hold.order_item_id) && (
               <button type="button" className={`btn btn-primary ${styles.start}`} disabled={draft !== null} onClick={() => beginDraft(batch.item_id)}>{t("Revise prescription", "แก้ไขใบสั่งยา")}</button>
@@ -351,13 +354,13 @@ function Prescriptions({ onBeginDraft }: { onBeginDraft: () => void }) {
         {activeBatches.map((batch) => (
           <details key={batch.item_id} className={styles.details} open={activeBatches.length === 1}>
             <summary>{t("Active batch", "รายการยาที่ใช้งาน")} · {timeLabel(batch.available_at, t)}</summary>
-            <p className="muted">{batch.item_id} · {batch.ordered_by ?? t("Prescriber not recorded", "ไม่ได้ระบุผู้สั่งยา")}</p>
+            <p className="muted" title={batch.item_id}>{t("Prescriber", "ผู้สั่งยา")} · {staffName(batch.ordered_by, t("Prescriber not recorded", "ไม่ได้ระบุผู้สั่งยา"))}</p>
             <MedicationLines entries={batch.entries ?? []} />
           </details>
         ))}
         {currentPharmacyReceipt && (
           <div className={styles.success}><strong>{t("Pharmacy review recorded", "บันทึกการตรวจสอบโดยเภสัชกรแล้ว")}</strong>
-            <p>{currentPharmacyReceipt.actor_id} · {timeLabel(currentPharmacyReceipt.created_at, t)}</p>
+            <p>{staffName(currentPharmacyReceipt.actor_id)} · {timeLabel(currentPharmacyReceipt.created_at, t)}</p>
           </div>
         )}
         {!currentPharmacyReceipt && !!activeOrders.size && latestT3 && <p className="muted" role="status">
@@ -387,7 +390,7 @@ function Prescriptions({ onBeginDraft }: { onBeginDraft: () => void }) {
             const replacement = action.replacement_item_id && byId.get(action.replacement_item_id);
             return <details key={action.action_id} className={styles.details}>
               <summary>{t("Replacement recorded", "บันทึกรายการทดแทน")} · {timeLabel(action.created_at, t)}</summary>
-              <p className="muted">{action.actor_id} · {action.order_item_id} → {action.replacement_item_id}</p>
+              <p className="muted">{staffName(action.actor_id)}{earlier && replacement && <> · {timeLabel(earlier.available_at, t)} → {timeLabel(replacement.available_at, t)}</>}</p>
               {earlier && replacement && <RevisionComparison before={earlier.entries ?? []} after={replacement.entries ?? []} t={t} />}
             </details>;
           })}

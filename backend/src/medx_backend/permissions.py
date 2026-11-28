@@ -66,6 +66,8 @@ class Action(StrEnum):
     USE_VOICE_SESSION = "use_voice_session"
     """Start a voice session, find it again and get its join token."""
     READ_EVENTS = "read_events"
+    READ_STAFF = "read_staff"
+    """Staff names and roles (GET /staff), to show who acted on a record."""
     READ_AUDIT = "read_audit"
     """The audit log (GET /internal/audit)."""
     READ_VOICE_USAGE = "read_voice_usage"
@@ -108,6 +110,7 @@ RULES: dict[Action, Rule] = {
     Action.REGENERATE: Rule(ALL_STAFF),
     Action.USE_VOICE_SESSION: Rule(ALL_STAFF),
     Action.READ_EVENTS: Rule(ALL_STAFF),
+    Action.READ_STAFF: Rule(ALL_STAFF),
     Action.READ_AUDIT: Rule(frozenset({StaffRole.ADMIN})),
     Action.READ_VOICE_USAGE: Rule(frozenset({StaffRole.ADMIN})),
     Action.READ_VOICE_WORK: Rule(frozenset(), Scope.VOICE_SESSIONS),

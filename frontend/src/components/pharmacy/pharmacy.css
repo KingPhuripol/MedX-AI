@@ -140,3 +140,6 @@
   .pharmacy-workspace .rx-controls > .btn { flex: 1 1 auto; }
   .pharmacy-workspace .rx-controls > .rx-select-batch { flex: 1 1 100%; }
 }
+.pharmacy-workspace .rx-drugs { font-weight: 600; }
+.pharmacy-workspace .rx-source-details > summary { cursor: pointer; color: var(--muted, #64748b); font-size: .85rem; }
+.pharmacy-workspace .rx-source-details > div { margin-top: .25rem; overflow-wrap: anywhere; }

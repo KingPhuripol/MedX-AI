@@ -3,7 +3,7 @@
   "info": {
     "title": "MedX Backend API",
     "description": "Draft contract (Sem1 R53) between the Clinical Dashboard, Voice Agent and Backend. All times are ISO 8601 with timezone. Data items use the shared types from medx_contracts.",
-    "version": "1.9.0"
+    "version": "1.11.0"
   },
   "paths": {
     "/auth/login": {
@@ -81,6 +81,62 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/staff": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "List Staff",
+        "description": "Every staff account, including inactive ones, so records can show who acted. Staff only.",
+        "operationId": "list_staff_staff_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/User"
+                  },
+                  "type": "array",
+                  "title": "Response List Staff Staff Get"
                 }
               }
             }
@@ -943,6 +999,66 @@
               ],
               "title": "Encounter Id"
             }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkStatus"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to open and blocked work. Ask for completed or superseded work to list past work.",
+              "title": "Status"
+            },
+            "description": "Defaults to open and blocked work. Ask for completed or superseded work to list past work."
+          },
+          {
+            "name": "updated_since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only work last changed at or after this time (inclusive).",
+              "title": "Updated Since"
+            },
+            "description": "Only work last changed at or after this time (inclusive)."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "At most this many items. With a limit, the newest changes come first.",
+              "title": "Limit"
+            },
+            "description": "At most this many items. With a limit, the newest changes come first."
           }
         ],
         "responses": {
