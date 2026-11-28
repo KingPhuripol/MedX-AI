@@ -136,7 +136,7 @@ textarea { resize: vertical; }
 .case-nav a[aria-current=page] { color: var(--primary-dark); border-color: var(--primary); font-weight: 600; }
 .context-strip { display: flex; flex-wrap: wrap; gap: 10px 20px; background: var(--surface); border-radius: 15px; padding: 10px 15px; font-size: 14px; }
 .context-strip > span { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.evidence-card, .review-output { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 5px; background: var(--surface); overflow-wrap: anywhere; }
+.evidence-card, .review-output { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 5px; align-content: start; background: var(--surface); overflow-wrap: anywhere; }
 .facts { display: flex; gap: 8px; flex-wrap: wrap; }
 .facts > div { display: grid; padding: 5px 9px; background: var(--neutral); border-radius: 6px; }
 .facts dt { color: var(--muted); font-size: 13px; }

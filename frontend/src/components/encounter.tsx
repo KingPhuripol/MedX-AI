@@ -55,8 +55,9 @@ function CaseStatus({ workflow, t }: { workflow: Schema<'EncounterWorkflow'>; t:
   const active = workflow.work_items.filter(work => work.status === 'open' || work.status === 'blocked');
   const closed = workflow.actions.some(action => action.kind === 'completed_no_medication' || action.kind === 'pharmacy_review_recorded');
   const kinds = new Set(active.map(work => work.kind));
-  const [label, tone] = kinds.has('pharmacy_review') ? [t('Pharmacist reviewing', 'เภสัชกรกำลังตรวจ'), 'badge-info']
-    : kinds.has('order_revision') ? [t('Prescription returned to doctor', 'ส่งกลับให้แพทย์แก้ไข'), 'badge-warm']
+  // A returned prescription leaves the pharmacy review blocked, so the open revision decides the label first.
+  const [label, tone] = kinds.has('order_revision') ? [t('Prescription returned to doctor', 'ส่งกลับให้แพทย์แก้ไข'), 'badge-warm']
+    : kinds.has('pharmacy_review') ? [t('Pharmacist reviewing', 'เภสัชกรกำลังตรวจ'), 'badge-info']
       : kinds.has('doctor_consult') || kinds.has('t2_review') ? [t('With the doctor', 'แพทย์กำลังตรวจ'), 'badge-info']
         : kinds.has('intake') || kinds.has('t1_review') ? [t('Nurse screening', 'พยาบาลกำลังคัดกรอง'), 'badge-info']
           : closed ? [t('Visit completed', 'เสร็จสิ้นแล้ว'), 'badge-mint']

@@ -31,6 +31,7 @@ from medx_contracts import (
 )
 from medx_contracts.api import Checkpoint, CheckpointStatus, DecisionRequest
 from medx_contracts.common import most_restrictive, stable_hash
+from medx_contracts.workflow import ReferralDepartment
 from sqlalchemy import exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -225,6 +226,9 @@ def _final_output(original: Any, review, now: datetime, existing_ids: set[str]) 
         )
     if (edited.graph_id, edited.node_id) != (original.graph_id, original.node_id):
         raise ApiError(422, f"edit of {original.output_id} must keep its graph_id and node_id", "bad_edit")
+    if original.output_type == TypeName.DEPARTMENT_SUGGESTION and edited.department not in set(ReferralDepartment):
+        # Staff pick from the referral table; the confirmed department becomes the handoff department.
+        raise ApiError(422, f"edited department {edited.department!r} is not a referral department code", "bad_edit")
     new_id = edit_output_id(edited.output_id)
     if new_id in existing_ids:
         raise ApiError(409, f"output_id {new_id!r} already exists; an edit needs a new id", "id_conflict")

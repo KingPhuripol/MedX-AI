@@ -163,7 +163,7 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 422 | `unknown_file` | The item's `FileRef` wasn't uploaded for this patient with this sha256 |
 | 422 | `file_policy_downgrade` | The item is `external_allowed`, but an earlier item with the same file is `local_only`; it must be `local_only` too |
 | 422 | `reviews_mismatch` | A decision doesn't review every output shown exactly once |
-| 422 | `bad_edit` | An edit changes the output type, graph or node, two edits share an `output_id`, or an edit's `output_id` is longer than 123 characters |
+| 422 | `bad_edit` | An edit changes the output type, graph or node, two edits share an `output_id`, an edit's `output_id` is longer than 123 characters, or an edited DepartmentSuggestion has a department that isn't a `ReferralDepartment` code |
 | 422 | `bad_result_item` | The voice worker's finalize item isn't a ClinicalText (internal) |
 | 429 | `too_many_attempts` | Too many failed logins; wait `Retry-After` seconds |
 | 500 | `internal_error` | A bug. `detail` is only "internal server error"; report the `X-Request-ID` |
@@ -371,7 +371,7 @@ curl -s $B/graphs/g-demo-t1/snapshot -H "$A" | jq '.items | length'
 - A newer T3 job for the encounter retires its older pending pharmacist checkpoints. Decided reviews remain in the timeline.
 - A checkpoint id is `{graph_id}:{node_id}`, e.g. `g-demo-t1:nurse_check`.
 - A checkpoint's `outputs` are every output that reaches it along an edge, Red-flag `Alerts` included. `alerts` repeats the alerts on their own.
-- **Decision rules (C1):** exactly one review per output shown (422 `reviews_mismatch`). `confirm` and `reject` have no `edited_output`. `edit` sends a copy with a new `output_id`, the same `output_type` and the same `graph_id` and `node_id` (422 `bad_edit`; 409 `id_conflict` if the id exists). The server stores the edit as `edit-` + that `output_id` (unchanged if it already starts with `edit-`), so a staff edit can never take an id a node will generate (`o-...`); the ConfirmedResult's `final_output` has the stored id. `GET /patients/{patient_id}/confirmations` lists live decisions only; decisions on experiment graphs are left out. Admins can't decide (403 `forbidden`); the wrong clinical role gets 403 `wrong_reviewer`.
+- **Decision rules (C1):** exactly one review per output shown (422 `reviews_mismatch`). `confirm` and `reject` have no `edited_output`. `edit` sends a copy with a new `output_id`, the same `output_type` and the same `graph_id` and `node_id`; an edited DepartmentSuggestion's `department` must be a `ReferralDepartment` code, because it becomes the handoff department (422 `bad_edit`; 409 `id_conflict` if the id exists). The server stores the edit as `edit-` + that `output_id` (unchanged if it already starts with `edit-`), so a staff edit can never take an id a node will generate (`o-...`); the ConfirmedResult's `final_output` has the stored id. `GET /patients/{patient_id}/confirmations` lists live decisions only; decisions on experiment graphs are left out. Admins can't decide (403 `forbidden`); the wrong clinical role gets 403 `wrong_reviewer`.
 - A decision saves a `ConfirmedResult` item, marks the checkpoint run done (the graph `completed` when every run is finished), and writes `item_added` and `checkpoint_decided` events. It does **not** trigger a compile (C4).
 
 ```bash

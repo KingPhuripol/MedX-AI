@@ -2,7 +2,7 @@
 
 import { useRef, useState, type FormEvent } from 'react';
 import { errorMessage, type Schema, type Translate } from '@/lib/api';
-import { departmentLabel } from '@/lib/department';
+import { DEPARTMENT_OPTIONS, departmentLabel } from '@/lib/department';
 import { News2Score, news2Band } from './news2';
 import { useLocale } from './providers';
 
@@ -53,6 +53,9 @@ export function OutputDetails({ output }: { output: ReviewOutput }) {
 
 type Choice = { decision: Decision | ''; department?: string; rationale?: string };
 
+/** The edit starts from the suggested department only when it is a referral code staff can pick. */
+const startingDepartment = (department: string) => (DEPARTMENT_OPTIONS as readonly string[]).includes(department) ? department : '';
+
 export function ReviewForm({ checkpoint, onSubmit, submitLabel, disabled }: {
   checkpoint: Checkpoint;
   onSubmit: (body: Schema<'DecisionRequest'>) => Promise<unknown>;
@@ -89,7 +92,7 @@ function Decisions({ checkpoint, onSubmit, submitLabel, disabled }: {
           if (choice.decision !== 'edit') return base;
           const output_id = editedIds.current[output.output_id] ??= `staff-${crypto.randomUUID()}`;
           if (output.output_type === 'DepartmentSuggestion') return { ...base, edited_output: {
-            ...output, output_id, department: choice.department?.trim() || output.department,
+            ...output, output_id, department: choice.department ?? startingDepartment(output.department),
             rationale: choice.rationale?.trim() || output.rationale,
           } };
           if (output.output_type === 'CareSuggestion') return { ...base, edited_output: {
@@ -123,7 +126,10 @@ function Decisions({ checkpoint, onSubmit, submitLabel, disabled }: {
             {editable && <option value="edit">{t('Edit and confirm', 'แก้ไขและยืนยัน')}</option>}
           </select></label>
         {selected?.decision === 'edit' && editable && <div className="form-grid">
-          {output.output_type === 'DepartmentSuggestion' && <label className="field">{t('Department', 'แผนก')}<input required value={selected.department ?? output.department} onChange={event => change({ department: event.target.value })}/></label>}
+          {output.output_type === 'DepartmentSuggestion' && <label className="field">{t('Department', 'แผนก')}<select required value={selected.department ?? startingDepartment(output.department)} onChange={event => change({ department: event.target.value })}>
+            <option value="">{t('Choose a department', 'เลือกแผนก')}</option>
+            {DEPARTMENT_OPTIONS.map(code => <option key={code} value={code}>{departmentLabel(code, t)}</option>)}
+          </select></label>}
           <label className="field">{t('Rationale', 'เหตุผล')}<textarea required value={selected.rationale ?? output.rationale} onChange={event => change({ rationale: event.target.value })}/></label>
         </div>}
       </section>;

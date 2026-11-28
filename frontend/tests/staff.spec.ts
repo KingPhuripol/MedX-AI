@@ -66,7 +66,7 @@ async function openNewVisit(page: Page, name: string) {
   return new URL(page.url()).pathname;
 }
 
-async function performIntake(page: Page, name: string) {
+async function performIntake(page: Page, name: string, department?: Schema<'ReferralDepartment'>) {
   const visit = await openNewVisit(page, name);
   await page.getByRole('textbox', { name: 'Patient’s own words' }).fill('Synthetic intake fixture. Reports mild cough since yesterday.');
   await page.getByRole('button', { name: 'Save chief complaint' }).click();
@@ -82,6 +82,14 @@ async function performIntake(page: Page, name: string) {
   await referral.getByText('Review intake results', { exact: true }).click();
   await expect(referral.getByRole('button', { name: 'Choose a department', exact: true })).toBeVisible();
   await confirmOutputs(referral);
+  if (department) {
+    await referral.getByRole('combobox', { name: 'Decision · Department suggestion' }).selectOption('edit');
+    const choice = referral.getByRole('combobox', { name: 'Department', exact: true });
+    await expect(referral.getByRole('textbox', { name: 'Department', exact: true })).toHaveCount(0);
+    await expect(choice.locator('option')).toHaveText(['Choose a department', 'Cardiology', 'Internal medicine',
+      'Emergency department', 'Neurology', 'Surgery', 'Ear, nose and throat']);
+    await choice.selectOption(department);
+  }
   await referral.getByRole('button', { name: 'Record intake decision' }).click();
   await expect(referral.getByText('Handoff recorded', { exact: true })).toBeVisible();
   await page.reload();
@@ -194,10 +202,11 @@ for (const withLab of [false, true]) {
     const nurse = await openStaff(browser, baseURL, 'nurse', withLab ? 390 : 1440);
     const doctor = await openStaff(browser, baseURL, 'doctor');
     try {
-      const visit = await performIntake(nurse.page, name);
+      const visit = await performIntake(nurse.page, name, withLab ? undefined : 'emergency');
       await openFromWorklist(doctor.page, name);
       const page = doctor.page;
       await expect(page.getByText('Nurse handoff recorded', { exact: true })).toBeVisible();
+      if (!withLab) await expect(page.getByRole('region', { name: 'Patient summary' }).getByText('Emergency department', { exact: true })).toBeVisible();
       if (withLab) {
         await page.getByRole('button', { name: 'Lab result', exact: true }).click();
         await page.getByRole('textbox', { name: 'Test name' }).fill('Synthetic haemoglobin');
@@ -210,6 +219,8 @@ for (const withLab of [false, true]) {
         await confirmOutputs(care);
         await care.getByRole('button', { name: 'Record care review' }).click();
         await expect(care.getByText('Care review recorded', { exact: false })).toBeVisible();
+        await expect(care.getByText(/^Based on · /u)).toBeVisible();
+        await expect(care.getByText(/\bo-g-/u)).toHaveCount(0);
       } else {
         await expect(page.getByText('No tests have been recorded.', { exact: false })).toBeVisible();
       }
@@ -305,6 +316,7 @@ test('prescription hold, original prescriber revision and current pharmacy revie
     await expect(pharmacy.getByRole('button', { name: 'Review screening results' })).toHaveCount(0);
     await pharmacy.reload();
     await expect(pharmacy.getByText('Synthetic review request: recheck first line amount.', { exact: false }).first()).toBeVisible();
+    await expect(pharmacy.locator('.case-heading').getByText('Prescription returned to doctor', { exact: true })).toBeVisible();
 
     await openFromWorklist(doctor.page, name);
     await expect(doctor.page.getByRole('heading', { name: 'Prescription on hold' })).toBeVisible();

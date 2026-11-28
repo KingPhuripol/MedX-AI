@@ -1,6 +1,7 @@
 "use client";
 
 import { ArrowUpRight, ClipboardCheck, FileHeart, HeartPulse, History, Pill, RotateCcw, Stethoscope } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useId, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
@@ -13,7 +14,8 @@ import { MedicationLines, PrescriptionForm, RevisionComparison } from "@/compone
 import { MedicationEvidenceEditor, VitalSignsCards } from "@/components/nurse/forms";
 import { ReviewForm } from "@/components/review-form";
 import { useStaffName } from "@/components/staff-names";
-import { ApiError, errorMessage, type Schema, type Translate } from "@/lib/api";
+import { api, ApiError, errorMessage, key, type Schema, type Translate } from "@/lib/api";
+import { citedSources } from "@/lib/graph-labels";
 import { departmentLabel } from "@/lib/department";
 import { allergyEvidence, allergyEvidenceLabel, homeMedicationUseLabel, isActiveClinicalVisit, latestVisitMedicationEvidence } from "@/lib/medication-evidence";
 
@@ -224,7 +226,7 @@ function Consultation() {
                   <p>{output.rationale}</p>
                   {!!output.initial_care?.length && <ul>{output.initial_care.map((value, index) => <li key={index}>{value}</li>)}</ul>}
                   {!!output.missing_data?.length && <p className="muted">{t("Missing evidence", "ข้อมูลที่ยังขาด")} · {output.missing_data.join(", ")}</p>}
-                  {!!output.cites?.length && <p className="muted">{t("Sources", "แหล่งข้อมูล")} · {output.cites.join(", ")}</p>}
+                  {!!output.cites?.length && <CareSources graphId={signed.graph_id} cites={output.cites} t={t}/>}
                 </div>,
               ] : [];
             })}
@@ -440,4 +442,12 @@ function DoctorWorkspace() {
       </div>
     </div>
   );
+}
+
+/** The data a care suggestion used, named by the graph node that produced it rather than by output id. */
+function CareSources({ graphId, cites, t }: { graphId: string; cites: readonly string[]; t: Translate }) {
+  const graph = useQuery({ queryKey: ["graph", graphId], queryFn: () => api.get<Schema<"GraphDetail">>(`/graphs/${key(graphId)}`) });
+  const names = graph.data ? citedSources(cites, graph.data, t) : [];
+  if (!names.length) return null;
+  return <p className="muted">{t("Based on", "อ้างอิงจาก")} · {names.join(", ")}</p>;
 }
