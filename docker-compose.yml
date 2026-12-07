@@ -181,10 +181,10 @@ services:
   # voice_agent service account, see voice/README.md) and the LiveKit pair; MEDX_GATEWAY_* for extraction.
   # PAXA_API_KEY is optional and only used for synthetic external_allowed sessions. The base image has no local
   # ASR and defaults to typed text (MEDX_VOICE_STT=text); build with MEDX_VOICE_EXTRAS=asr and set
-  # MEDX_VOICE_STT=typhoon for Typhoon, or set MEDX_VOICE_STT=openthai with MEDX_VOICE_LOCAL_ONLY_ALLOWLIST.
+  # MEDX_VOICE_STT=pathumma (the ASR pick) or typhoon, or set MEDX_VOICE_STT=openthai with MEDX_VOICE_LOCAL_ONLY_ALLOWLIST.
   # local_only sessions run only if the LiveKit URL and the backend URL below are on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST
   # (the shared list at the top of this file). MEDX_VOICE_NUM_IDLE_PROCESSES (1) and MEDX_VOICE_MAX_JOBS (2) bound
-  # how many job processes load Typhoon.
+  # how many job processes load the NeMo ASR model.
   voice:
     profiles: ["voice"]
     build:
@@ -205,6 +205,7 @@ services:
       MEDX_VOICE_AGENT_NAME:
       MEDX_VOICE_STT:
       MEDX_VOICE_TTS:
+      MEDX_VOICE_PATHUMMA_MODEL:
       MEDX_VOICE_TYPHOON_MODEL:
       MEDX_VOICE_TYPHOON_DEVICE:
       MEDX_VOICE_CUDA_UUID:
@@ -213,6 +214,7 @@ services:
       MEDX_VOICE_NUM_IDLE_PROCESSES:
       MEDX_VOICE_MAX_JOBS:
       MEDX_VOICE_EXTRACTION_PROVIDER:
+      MEDX_VOICE_MEANING_CHECK_PROVIDER:
       MEDX_VOICE_QUESTION_HELP:
       PAXA_API_KEY:
       MEDX_GATEWAY_CALL_LOG_PATH: /home/medx/var/calls.jsonl

@@ -35,7 +35,7 @@ COPY voice/prompts /app/voice/prompts
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev ${VOICE_EXTRAS:+--extra ${VOICE_EXTRAS}}
 
-# The default STT is typed text, which needs no ASR. With the asr extra, set MEDX_VOICE_STT=typhoon (CPU by
+# The default STT is typed text, which needs no ASR. With the asr extra, set MEDX_VOICE_STT=pathumma (CPU by
 # default). The worker checks the configured STT at startup and refuses to start if it can't work.
 ENV PATH="/app/voice/.venv/bin:$PATH" \
     HF_HOME=/home/medx/.cache/huggingface

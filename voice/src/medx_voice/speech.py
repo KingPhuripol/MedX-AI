@@ -46,7 +46,7 @@ from typing import Any, Literal, Protocol
 from medx_contracts.common import DataPolicy
 from medx_gateway.registry import base_url_allowed
 
-from .config import VoiceSettings
+from .config import NEMO_STT, VoiceSettings, nemo_model
 from .paxa import PaxaClient, check_base_url
 from .policy import SessionRecord, require_external
 
@@ -275,7 +275,10 @@ def verify_cuda_device(torch: Any, uuid: str) -> None:
 
 
 class TyphoonTranscriber:
-    """Typhoon ASR Realtime through NeMo, in this process. Needs `uv sync --extra asr`.
+    """A NeMo ASR model (Pathumma or Typhoon ASR Realtime) in this process. Needs `uv sync --extra asr`.
+
+    A Hugging Face id whose repo holds a single bare `.nemo` file (Pathumma's does, with a name NeMo's
+    `from_pretrained` doesn't expect) is downloaded with `huggingface_hub` and restored from that file.
 
     NeMo and torch are imported on first use, never at module import, so the base worker stays light.
     The model loads once per job process (`load()`, called from the worker's prewarm). CPU is the default and
@@ -321,12 +324,22 @@ class TyphoonTranscriber:
         if uuid:
             verify_cuda_device(torch, uuid)
             location = "cuda:0"  # the only visible device, checked above
-        if self._model_id.endswith(".nemo"):
-            model = nemo_asr.models.ASRModel.restore_from(self._model_id, map_location=location)
+        path = self._model_id if self._model_id.endswith(".nemo") else self._hub_nemo_file()
+        if path:
+            model = nemo_asr.models.ASRModel.restore_from(path, map_location=location)
         else:
             model = nemo_asr.models.ASRModel.from_pretrained(self._model_id, map_location=location)
         model.eval()
         self._model = model
+
+    def _hub_nemo_file(self) -> str | None:
+        """The local path of the repo's only `.nemo` file (downloaded or from the Hugging Face cache), else None."""
+        from pathlib import Path
+
+        hub = self._import("huggingface_hub")
+        folder = Path(hub.snapshot_download(self._model_id, allow_patterns=["*.nemo"]))
+        files = sorted(folder.glob("*.nemo"))
+        return str(files[0]) if len(files) == 1 else None
 
     def _run(self, pcm: bytes) -> str:
         import numpy as np
@@ -507,9 +520,9 @@ class SttUnavailable(RuntimeError):
 def check_stt_ready(settings: VoiceSettings, *, find_spec: Callable[[str], Any] = importlib.util.find_spec,
                     gpu_query: GpuQuery = nvidia_smi_query) -> None:
     """Fail at worker startup, not on the first call, if the configured STT backend can't work at all."""
-    if settings.stt == "typhoon":
+    if settings.stt in NEMO_STT:
         if find_spec("nemo") is None or find_spec("torch") is None:
-            raise SttUnavailable("stt_missing", "MEDX_VOICE_STT=typhoon needs the asr extra "
+            raise SttUnavailable("stt_missing", f"MEDX_VOICE_STT={settings.stt} needs the asr extra "
                                                 "(uv sync --extra asr, or build with MEDX_VOICE_EXTRAS=asr)")
         uuid = check_gpu_selection(settings.typhoon_device, settings.cuda_uuid,
                                    os.environ.get("CUDA_VISIBLE_DEVICES"))
@@ -550,5 +563,5 @@ def make_stt(settings: VoiceSettings, session: SessionRecord, *, paxa: PaxaClien
                                         latency_ms=settings.openthai_latency_ms)
         except NetworkAsrRefused as e:
             raise SttUnavailable("stt_not_allowed", str(e)) from None
-    return ChunkedSTT(typhoon or TyphoonTranscriber(settings.typhoon_model, settings.typhoon_device,
+    return ChunkedSTT(typhoon or TyphoonTranscriber(nemo_model(settings), settings.typhoon_device,
                                                     settings.cuda_uuid), **vad)

@@ -33,7 +33,7 @@ from livekit.agents import AutoSubscribe, JobContext, JobProcess, JobRequest, Wo
 from medx_gateway import Gateway
 
 from .backend_client import BackendClient
-from .config import LiveKitSettings, VoiceSettings
+from .config import NEMO_STT, LiveKitSettings, VoiceSettings, nemo_model
 from .paxa import PaxaClient, PaxaUrlRefused
 from .policy import DispatchError, SessionRecord, parse_dispatch
 from .session import Heard, PatientLeft, StartError, Transport, run_job
@@ -381,11 +381,11 @@ async def _cancel_and_wait(task: asyncio.Task | None) -> None:
 
 
 def prewarm(proc: JobProcess) -> None:
-    """Load the local ASR model once per job process (Typhoon only). Fails loudly: no silent fallback."""
+    """Load the local ASR model once per job process (Pathumma or Typhoon). Fails loudly: no silent fallback."""
     settings = VoiceSettings()
-    if settings.stt != "typhoon":
+    if settings.stt not in NEMO_STT:
         return
-    typhoon = TyphoonTranscriber(settings.typhoon_model, settings.typhoon_device, settings.cuda_uuid)
+    typhoon = TyphoonTranscriber(nemo_model(settings), settings.typhoon_device, settings.cuda_uuid)
     typhoon.load()
     proc.userdata["typhoon"] = typhoon
 

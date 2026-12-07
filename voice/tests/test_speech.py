@@ -570,7 +570,46 @@ class FakeNemo:
         self.models = type("Models", (), {"ASRModel": ASRModel})
 
 
-def test_typhoon_pins_the_gpu_by_uuid_before_loading(monkeypatch):
+class FakeHub:
+    """huggingface_hub.snapshot_download into a temporary folder holding the given .nemo files."""
+
+    def __init__(self, folder, names: tuple[str, ...] = ()) -> None:
+        self.folder, self.calls = folder, []
+        for name in names:
+            (folder / name).write_bytes(b"")
+
+    def snapshot_download(self, repo_id: str, allow_patterns: list[str]) -> str:
+        self.calls.append((repo_id, allow_patterns))
+        return str(self.folder)
+
+
+def fake_imports(nemo, hub, torch):
+    return lambda name: nemo if name.startswith("nemo") else hub if name == "huggingface_hub" else torch
+
+
+def test_a_hub_repo_with_one_bare_nemo_file_is_restored_from_it(monkeypatch, tmp_path):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+    nemo, hub = FakeNemo(), FakeHub(tmp_path, ("pathumma-stt-th-fastconformer-rnnt-large.nemo",))
+    t = TyphoonTranscriber("nectec/Pathumma-stt-th-fastconformer-rnnt-large",
+                           importer=fake_imports(nemo, hub, FakeTorch([])))
+    t.load()
+    assert hub.calls == [("nectec/Pathumma-stt-th-fastconformer-rnnt-large", ["*.nemo"])]
+    assert nemo.loaded == [(str(tmp_path / "pathumma-stt-th-fastconformer-rnnt-large.nemo"), "cpu")]
+    # No single .nemo file: NeMo's own from_pretrained, with the Hub id.
+    nemo2, empty = FakeNemo(), tmp_path / "empty"
+    empty.mkdir()
+    TyphoonTranscriber(importer=fake_imports(nemo2, FakeHub(empty), FakeTorch([]))).load()
+    assert nemo2.loaded == [("typhoon-ai/typhoon-asr-realtime", "cpu")]
+
+
+def test_pathumma_is_an_stt_choice_with_its_own_model():
+    assert make_stt(settings(stt="pathumma"), LOCAL).name == "Pathumma-stt-th-fastconformer-rnnt-large"
+    missing = lambda name: None
+    with pytest.raises(SttUnavailable, match="MEDX_VOICE_STT=pathumma needs the asr extra"):
+        check_stt_ready(settings(stt="pathumma"), find_spec=missing)
+
+
+def test_typhoon_pins_the_gpu_by_uuid_before_loading(monkeypatch, tmp_path):
     import os
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")  # restored after the test
@@ -579,11 +618,11 @@ def test_typhoon_pins_the_gpu_by_uuid_before_loading(monkeypatch):
 
     def importer(name: str):
         seen_visible.append(os.environ.get("CUDA_VISIBLE_DEVICES"))
-        return nemo if name.startswith("nemo") else FakeTorch([ALLOWED_UUID.removeprefix("GPU-")])
+        return fake_imports(nemo, FakeHub(tmp_path), FakeTorch([ALLOWED_UUID.removeprefix("GPU-")]))(name)
 
     t = TyphoonTranscriber(device="cuda", cuda_uuid=ALLOWED_UUID, importer=importer, gpu_query=smi(1))
     t.load()
-    assert seen_visible == [ALLOWED_UUID, ALLOWED_UUID]  # set before torch/NeMo were imported
+    assert seen_visible[:2] == [ALLOWED_UUID, ALLOWED_UUID]  # set before torch/NeMo were imported
     assert nemo.loaded == [("typhoon-ai/typhoon-asr-realtime", "cuda:0")]
 
 
@@ -602,11 +641,11 @@ def test_typhoon_refuses_a_mismatched_or_protected_gpu_before_loading(monkeypatc
     assert nemo.loaded == [] and imported == []  # nothing loaded, torch never imported for GPU 3
 
 
-def test_typhoon_on_cpu_hides_every_gpu(monkeypatch):
+def test_typhoon_on_cpu_hides_every_gpu(monkeypatch, tmp_path):
     import os
 
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
     nemo = FakeNemo()
-    t = TyphoonTranscriber(importer=lambda name: nemo if name.startswith("nemo") else FakeTorch([]))
+    t = TyphoonTranscriber(importer=fake_imports(nemo, FakeHub(tmp_path), FakeTorch([])))
     t.load()
     assert os.environ["CUDA_VISIBLE_DEVICES"] == "" and nemo.loaded[0][1] == "cpu"

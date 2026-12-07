@@ -206,8 +206,8 @@ async def test_session_corrects_for_extraction_only_and_records_it():
     assert "metformin วันละสองครั้ง" in sent and "med foreman" not in sent
     assert [(c.turn, c.heard, c.term) for c in item.extracted.asr_corrections] == [(5, "med foreman", "metformin")]
     assert [m.name for m in item.extracted.medications] == ["paracetamol", "metformin"]
-    # Both calls count in the usage.
-    assert backend.changes[-1]["usage"]["llm_tokens_in"] == 240
+    # All three calls (correction, extraction, meaning check) count in the usage.
+    assert backend.changes[-1]["usage"]["llm_tokens_in"] == 360
 
 
 async def test_correction_out_of_time_extracts_from_the_transcript_as_heard(monkeypatch: pytest.MonkeyPatch):

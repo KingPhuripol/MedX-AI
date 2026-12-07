@@ -24,7 +24,8 @@ The Voice Agent (S1-R33) runs the patient intake conversation in a LiveKit room,
 | `backend_client.py` | `SessionBackend`, the Protocol of backend calls the worker needs, and `BackendClient`, its HTTP implementation, with idempotent retries |
 | `session.py` | `run_job` (read, authorize, claim, then join) and `IntakeSession` (conversation, expiry, disconnect, deadline drain, `extracting`, finalize). Independent of LiveKit |
 | `worker.py` | LiveKit wiring: explicit dispatch (`agent_name`), `request`, `entrypoint`, `LiveKitJob` (connect after the claim), `LiveKitTransport` (the named speaker's audio or typed answers, transcript data messages, closing the room), `prewarm`, the startup check |
-| `intake.py` | Rules-first dialogue (`Dialogue`), the transcript (`Said`), the extraction schema, `extract()` through the Gateway, the evidence rules, the fallback |
+| `intake.py` | Rules-first dialogue (`Dialogue`), the transcript (`Said`), the extraction schema, `extract()` through the Gateway, the grounding rules, the claims for the meaning check, the fallback |
+| `meaning.py` | The meaning check: a second Gateway call answers affirmed / denied / unsure / not said for each grounded value; only affirmed is kept |
 | `speech.py` | `SpeechToText` protocol and the adapters: typed text (default), Typhoon in-process, OpenThai streaming server client, Paxa per utterance; `ChunkedSTT` with an energy VAD; GPU selection; the startup check |
 | `tts.py` | Paxa TTS (streamed MP3 decoded with PyAV), pre-recorded prompt files, text-only; `Speaker` tries them in order |
 | `paxa.py` | The Paxa HTTP client (policy check on every call, https host allowlist, key only in the header, no redirects) |
@@ -68,17 +69,23 @@ The backend has these endpoints (`backend/src/medx_backend/api/voice.py`, `docs/
 
 ### Extraction rules (R24 B4: never invent a value)
 
-The model sees the patient's turns numbered (`[P1]`, `[P2]`...; cut-off turns are labelled partial) and returns, per field, a status (`stated`, `none`, `uncertain`, `missing`) and, **for every value**, its own evidence: the turn number and the patient's exact words in that turn. Then the rules decide:
+The model sees the patient's turns numbered (`[P1]`, `[P2]`...; cut-off turns are labelled partial) and returns, per field, a status (`stated`, `none`, `uncertain`, `missing`) and, **for every value**, its own evidence: the turn number and the patient's exact words in that turn. Nothing is kept on the extractor's word alone. Two kinds of check decide (7 Dec 2026: meaning moved from word lists to a model).
+
+**String checks, only for grounding** (`intake.py`):
 - **One value, one quote.** Each list item and each medicine is checked on its own; one quote never authorizes a whole list. A list where only some values pass keeps those and is flagged `"<field>:uncertain"`.
 - **The quote must be in the turn it names**, and that turn must be finished (never a partial).
-- **Numbers and units come from the quote.** Every number in a value must appear in its quote (digits, Thai digits, Thai or English number words). The value's words must come from the quote too (85% of its letters, in runs of 2+). `raw_text` is the patient's quote. "I take metformin" gives `metformin` with no dose.
-- **Each medicine keeps only its own dose.** The dose is the first amount after the medicine's name, with its unit right after the number, before the next medicine the model listed or a clause boundary (punctuation, "and", "or", "but", "และ", "กับ", "แล้วก็", "แต่", "หรือ"...). The frequency must be said between the name and the next medicine. So "Metformin 250 mg and amoxicillin 500 mg" (or "เมตฟอร์มิน 250 มิลลิกรัม กับอะม็อกซีซิลลิน 500 มิลลิกรัม") never gives metformin 500 mg: metformin keeps its name only and the field is flagged.
-- **Hedges and negations stay uncertain.** "คิดว่า", "น่าจะ", "อาจจะ", "ไม่แน่ใจ", "มั้ง", "I think", "maybe"... around the quote, or "ไม่" / "not" right before it, make the value `uncertain` ("I think I'm allergic to penicillin" is never a definite allergy). Fixed phrases such as "ไม่สบาย" are not negations.
-- **`none` needs a field-wide "no" in the turn that answered that very question.** "ไม่มีค่ะ" to the symptoms question can't make allergies `none`. The whole answer must be the denial, in generic words only ("ไม่มี", "ไม่แพ้อะไร", "ไม่ได้ทานยาอะไร", "no allergies", "I don't take any medicines"). A denial of one item ("ไม่แพ้ penicillin ค่ะ แต่แพ้ amoxicillin", "No penicillin allergy, but I'm allergic to amoxicillin", "no fever") is never `none`: the allergy stated in the same answer is kept if the model lists it, and otherwise the field stays `uncertain`.
-- **The dialogue wins over the model.** A slot answered unsure stays `uncertain`, even if a silence followed the re-ask; a slot the patient said anything to is never relabelled `missing`; a slot with only silence keeps `missing`, and a model claim there is downgraded.
+- **Numbers and units come from the quote.** Every number in a value must appear in its quote (digits, Thai digits, Thai or English number words), and the value's words must come from it (85% of its letters, in runs of 2+). A dose's numbers and unit too. `raw_text` is the patient's quote. "I take metformin" gives `metformin` with no dose.
+- **`none` must be quoted from the turn that answered that very question.** "ไม่มีค่ะ" to the symptoms question can't make allergies `none`.
+
+**The meaning check** (`meaning.py`): every value that passed grounding becomes a claim, a plain statement with its evidence ("The patient is allergic to: aspirin", turn 1, "I am not allergic to aspirin"). A second Gateway call reads the whole conversation (staff questions included) and answers each claim `affirmed`, `denied`, `unsure` or `not_said`. **Only `affirmed` keeps a value.** This is where negation and its scope ("not allergic to aspirin, but allergic to penicillin"), hedges ("คิดว่าแพ้...", "I think..."), someone else's history ("ลูกสาวแพ้..."), which medicine a dose or frequency belongs to (each is its own claim: "Metformin 250 mg and amoxicillin 500 mg" never gives metformin 500 mg if the check says so) and whether a "no" denies the whole field (`none`) or one item are decided. No word list decides these.
+- The check uses `MEDX_VOICE_MEANING_CHECK_PROVIDER` if set, else the extraction Provider. A second model makes one model's misreading less likely to get through. The Gateway applies the session's data policy to it, so a `local_only` session can't send it to an external Provider.
+- If the check fails (Gateway error, or no valid verdict for every claim after the Gateway's one repair), nothing is affirmed: proposed values are left out, their fields are `uncertain`, and `meaning_check_failed` is in `missing_fields`. The nurse still gets the transcript.
+- A slot with only silence can't be `stated` or `none`; a slot the patient answered at all is never relabelled `missing`.
 - `uncertain` and `missing` fields stay empty and are listed in `missing_fields` as `"<field>:uncertain"` or `"<field>"`.
 
-A malformed reply (after the Gateway's one repair) or any Gateway error saves the transcript with every field empty and listed in `missing_fields`, plus `extraction_failed` (and `extraction_timeout` when the deadline ran out). The session still completes, so the nurse gets the transcript.
+The dialogue still uses a short word list ("ไม่แน่ใจ", "จำไม่ได้"...) to decide whether to re-ask during the call; that only changes the next question, never what is recorded.
+
+A malformed extraction reply (after the Gateway's one repair) or any Gateway error saves the transcript with every field empty and listed in `missing_fields`, plus `extraction_failed` (and `extraction_timeout` when the deadline ran out). The session still completes, so the nurse gets the transcript.
 
 ### ASR correction (7 Dec 2026)
 
@@ -92,7 +99,7 @@ Before extraction, one Gateway call (`asr_correction`, same Provider and policy 
 
 Extraction reads the corrected copy. **The saved transcript and utterances stay as heard**, because Red-flag reads them and no model output may reach it (AGENTS.md hard rule 3). Kept fixes go in `IntakeFields.asr_corrections` (contract 1.13.0), and the nurse's intake panel lists them under "Names corrected from speech recognition. Confirm with the patient". The step is limited to `min(MEDX_VOICE_ASR_CORRECTION_MAX_S, MEDX_VOICE_ASR_CORRECTION_SHARE × extraction budget)`; out of time or on any model problem, extraction reads the transcript as heard. Typed sessions (`MEDX_VOICE_STT=text`) skip it.
 
-The rules cut down wrong fixes but cannot rule out a model mapping an English word to a drug that sounds like it; that is why every correction is shown to the nurse. On the 7 Dec 2026 POC clips, the rules alone (with a stand-in proposer) raised the drug and allergen names that pass the extraction rule from 35/50 to 47/50 for Pathumma, with no number or negation changed. It has not run with a live model yet.
+The rules cut down wrong fixes but cannot rule out a model mapping an English word to a drug that sounds like it; that is why every correction is shown to the nurse. On the 7 Dec 2026 POC clips, the rules alone (with a stand-in proposer) raised the drug and allergen names that pass the extraction rule from 35/50 to 47/50 for Pathumma, with no number or negation changed. In a live run through OpenRouter on the same clips (Qwen3.8-27B, Pathumma, with the meaning check), medicine and allergy were both right on 9 → 20 of 27 clips, and no kept fix named a drug that wasn't said; see [the ASR notes](../docs/voice-asr-notes.md).
 
 **Transcript.** Each patient line keeps the normalised text (terms.py) and, if normalisation changed it, the ASR's original next to it, so a reviewer can audit every term substitution: `patient: แพ้ penicillin ค่ะ [ASR: แพ้เพนิซิลลินค่ะ]` in `ClinicalText.text`. `utterances[]` hold the normalised text (partials prefixed `[partial]`).
 
@@ -156,7 +163,7 @@ docker compose --profile voice up --build voice
 
 The worker checks its configuration at startup (`dev`, `start`): LiveKit keys, the service token and the STT backend (e.g. `typhoon` without the `asr` extra stops here, not on the first call). In compose it gets only the variables listed in the `voice` service, never the whole `.env`.
 
-The worker reads `MEDX_GATEWAY_*` for extraction, like the Gateway (see [gateway/README.md](../gateway/README.md)). `MEDX_VOICE_EXTRACTION_PROVIDER` names the Provider (default `qwen3.5-9b`); for `local_only` sessions it must be an own-model Provider whose base URL is on `MEDX_GATEWAY_LOCAL_ONLY_ALLOWLIST`.
+The worker reads `MEDX_GATEWAY_*` for extraction, like the Gateway (see [gateway/README.md](../gateway/README.md)). `MEDX_VOICE_EXTRACTION_PROVIDER` names the Provider (default `qwen3.5-9b`), and `MEDX_VOICE_MEANING_CHECK_PROVIDER` the one for the meaning check (default: the same); for `local_only` sessions both must be own-model Providers whose base URL is on `MEDX_GATEWAY_LOCAL_ONLY_ALLOWLIST`.
 
 ## Speech to text
 
@@ -173,17 +180,19 @@ The worker reads `MEDX_GATEWAY_*` for extraction, like the Gateway (see [gateway
 
 STT events carry the ASR's own text. The session applies `terms.py` (ซีที, เอ็กซ์เรย์, เอ็มอาร์ไอ, อีซีจี, พาราเซตามอล... back to English, R32 section 4) and keeps the original next to it. Add terms there as the role-play scripts find them.
 
-### Typhoon on CPU (laptop)
+### Pathumma (or Typhoon) on CPU (laptop)
+
+Pathumma (`nectec/Pathumma-stt-th-fastconformer-rnnt-large`, CC-BY-4.0) is the ASR pick since 7 Dec 2026 (R32, [voice ASR notes](../docs/voice-asr-notes.md)): it writes English drug names in Latin script, where Typhoon ASR Realtime writes them as Thai-script noise. Both are NeMo FastConformer RNN-T models and run through the same code; `MEDX_VOICE_STT=typhoon` still selects Typhoon.
 
 ```bash
 cd voice
 uv sync --extra asr          # NeMo + torch; large download (packages, not weights)
-MEDX_VOICE_STT=typhoon uv run medx-voice dev     # CPU is the default; every GPU is hidden
+MEDX_VOICE_STT=pathumma uv run medx-voice dev    # CPU is the default; every GPU is hidden
 ```
 
-The weights (about 0.5 GB) download from Hugging Face into `HF_HOME` on the first load; in compose they go to the `voice-models` volume. To use a downloaded `.nemo` file instead, set `MEDX_VOICE_TYPHOON_MODEL=/path/to/model.nemo`.
+The weights (about 0.45 GB) download from Hugging Face into `HF_HOME` on the first load; in compose they go to the `voice-models` volume. Pathumma's repo holds a bare `.nemo` file that NeMo's `from_pretrained` can't load by id, so the worker downloads the repo's single `.nemo` file with `huggingface_hub` and restores from it. To use a downloaded `.nemo` file instead, set `MEDX_VOICE_PATHUMMA_MODEL` (or `MEDX_VOICE_TYPHOON_MODEL`) to its path.
 
-### Typhoon on the GPU server
+### On the GPU server
 
 Read `modelharbor-server/AGENTS.md` and `AGENT-HANDOFF.md` (shared project folder) first. **GPU 3 (`GPU-ee119897-9e3d-7c79-98dc-b21213969a90`) is off-limits under all circumstances**; use only GPU 0, 1 or 2, selected by its full physical UUID after checking it is free. CPU is enough for this model, so prefer CPU unless latency needs a GPU.
 
@@ -192,14 +201,14 @@ Read `modelharbor-server/AGENTS.md` and `AGENT-HANDOFF.md` (shared project folde
 nvidia-smi --query-gpu=index,uuid,memory.used --format=csv,noheader
 # Pick ONE allowed GPU (0, 1 or 2) by its full UUID; never GPU 3, never all GPUs.
 cd voice && ~/.local/bin/uv sync --extra asr
-MEDX_VOICE_STT=typhoon MEDX_VOICE_TYPHOON_DEVICE=cuda MEDX_VOICE_CUDA_UUID=<full UUID of GPU 0, 1 or 2> \
+MEDX_VOICE_STT=pathumma MEDX_VOICE_TYPHOON_DEVICE=cuda MEDX_VOICE_CUDA_UUID=<full UUID of GPU 0, 1 or 2> \
   MEDX_LIVEKIT_URL=... MEDX_VOICE_BACKEND_URL=... MEDX_VOICE_LOCAL_ONLY_ALLOWLIST=<both of those URLs> \
   ~/.local/bin/uv run medx-voice start
 ```
 
 What the worker enforces (`speech.check_gpu_selection`, `speech.verify_cuda_device`):
 - CPU is the default, and on CPU it sets `CUDA_VISIBLE_DEVICES=""` so no GPU is visible at all.
-- `MEDX_VOICE_TYPHOON_DEVICE` is `cpu` or `cuda`; ordinals (`cuda:1`) are refused.
+- `MEDX_VOICE_TYPHOON_DEVICE` (the device for either NeMo model) is `cpu` or `cuda`; ordinals (`cuda:1`) are refused.
 - For `cuda`, `MEDX_VOICE_CUDA_UUID` must be one full UUID (`GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`). Ordinals (`3`), prefixes, lists and GPU 3's UUID are refused, and so is a `CUDA_VISIBLE_DEVICES` already set to anything else.
 - It then reads the GPUs' current physical indices with `nvidia-smi --query-gpu=index,uuid --format=csv,noheader` (read-only; at startup and again before setting `CUDA_VISIBLE_DEVICES`). The selected UUID must be listed exactly once, at index 0, 1 or 2. Index 3 is refused whatever its UUID, so a swapped card in slot 3 is still protected. No `nvidia-smi`, or an error from it, refuses too.
 - Before torch is imported it sets `CUDA_VISIBLE_DEVICES` to that UUID. Then, before NeMo loads anything, it checks through torch that exactly one device is visible and that its UUID is the one selected; otherwise it stops.
@@ -241,11 +250,13 @@ All optional unless marked. Names only; never commit values. An empty value coun
 | `MEDX_VOICE_MAX_TURNS`, `MEDX_VOICE_TIME_BUDGET_S` | 12, 480 | Conversation limits |
 | `MEDX_VOICE_TURN_TIMEOUT_S`, `MEDX_VOICE_JOIN_TIMEOUT_S`, `MEDX_VOICE_REJOIN_GRACE_S`, `MEDX_VOICE_EXPIRY_MARGIN_S` | 25, 120, 15, 20 | Waits, in seconds |
 | `MEDX_VOICE_EXTRACTION_PROVIDER` | `qwen3.5-9b` | Gateway Provider for extraction (and question help) |
+| `MEDX_VOICE_MEANING_CHECK_PROVIDER` | (the extraction Provider) | Gateway Provider for the meaning check (`meaning.py`) |
 | `MEDX_VOICE_EXTRACTION_SAVE_RESERVE_S`, `MEDX_VOICE_EXTRACTION_FALLBACK_S` | 20, 90 | Extraction stops this long before the backend's `extracting_deadline`; the deadline assumed (from `extracting`) if it can't be read |
 | `MEDX_VOICE_ASR_CORRECTION`, `MEDX_VOICE_ASR_CORRECTION_MAX_S`, `MEDX_VOICE_ASR_CORRECTION_SHARE` | `true`, 15, 0.3 | ASR correction before extraction, and its time limit |
 | `MEDX_VOICE_QUESTION_HELP` | `false` | Let the model pick the next remaining question |
-| `MEDX_VOICE_STT` | `text` | `text`, `typhoon`, `openthai` or `paxa` |
-| `MEDX_VOICE_TYPHOON_MODEL`, `MEDX_VOICE_TYPHOON_DEVICE` | `typhoon-ai/typhoon-asr-realtime`, `cpu` | Device `cpu` or `cuda` |
+| `MEDX_VOICE_STT` | `text` | `text`, `pathumma` (the ASR pick), `typhoon`, `openthai` or `paxa` |
+| `MEDX_VOICE_PATHUMMA_MODEL` | `nectec/Pathumma-stt-th-fastconformer-rnnt-large` | Hub id or a local `.nemo` path |
+| `MEDX_VOICE_TYPHOON_MODEL`, `MEDX_VOICE_TYPHOON_DEVICE` | `typhoon-ai/typhoon-asr-realtime`, `cpu` | Device `cpu` or `cuda`, for either NeMo model |
 | `MEDX_VOICE_CUDA_UUID` | none | Full physical UUID of GPU 0, 1 or 2 for `cuda`. Never GPU 3 |
 | `MEDX_VOICE_OPENTHAI_URL`, `MEDX_VOICE_OPENTHAI_LATENCY_MS` | `ws://127.0.0.1:18081/v1/live`, 560 | |
 | `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST` | empty (compose: `ws://localhost:7880,http://livekit:7880,ws://127.0.0.1:7880,http://backend:8000`) | Comma-separated base URLs of machines we control, read by the worker and the backend. A `local_only` session needs the worker's LiveKit URLs and `MEDX_VOICE_BACKEND_URL` here, the backend's `MEDX_LIVEKIT_URL` and server API URL, and a network ASR (OpenThai) too. Empty: every `local_only` session is refused |
@@ -261,7 +272,7 @@ All optional unless marked. Names only; never commit values. An empty value coun
 ## Docker
 
 - `voice/Dockerfile` copies explicit paths only (`voice/src`, `voice/prompts`, the lock files), never the whole folder. `.dockerignore` excludes every `.env*` file at any depth.
-- The base image has no local ASR, and its default STT is `text`. Build with `MEDX_VOICE_EXTRAS=asr` and set `MEDX_VOICE_STT=typhoon` for Typhoon.
+- The base image has no local ASR, and its default STT is `text`. Build with `MEDX_VOICE_EXTRAS=asr` and set `MEDX_VOICE_STT=pathumma` (or `typhoon`).
 - The compose `voice` service gets an explicit list of variables (compose fills them from `.env`; one with no value is passed only if set), never `env_file: .env`.
 
 ## Review findings, 18 Nov 2026

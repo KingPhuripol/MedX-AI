@@ -21,7 +21,9 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 REPO_ROOT = Path(__file__).resolve().parents[3]
 VOICE_ROOT = Path(__file__).resolve().parents[2]
 
-SttProvider = Literal["text", "typhoon", "openthai", "paxa"]
+SttProvider = Literal["text", "pathumma", "typhoon", "openthai", "paxa"]
+NEMO_STT = frozenset({"pathumma", "typhoon"})
+"""STT choices that run a NeMo model in this process (the asr extra)."""
 TtsProvider = Literal["auto", "paxa", "prompts", "text"]
 
 
@@ -72,6 +74,9 @@ class VoiceSettings(BaseSettings):
     """Extraction budget when the backend's deadline can't be read (it is read from the session record)."""
     extraction_provider: str = "qwen3.5-9b"
     """Gateway Provider name for extraction. Must be an own_model Provider for local_only sessions."""
+    meaning_check_provider: str | None = None
+    """Provider for the meaning check (meaning.py); None: the extraction Provider. A different model makes one
+    model's misreading less likely to get through. Same data-policy rules as extraction."""
     asr_correction: bool = True
     """Let the model correct misheard medicine and test names before extraction (correction.py). ASR only."""
     asr_correction_share: float = Field(default=0.3, gt=0, lt=1)
@@ -83,11 +88,15 @@ class VoiceSettings(BaseSettings):
 
     # ---------------------------------------------------------------- STT
     stt: SttProvider = "text"
-    """text (default): no ASR, the patient's answers arrive as typed data messages. typhoon needs the asr extra."""
+    """text (default): no ASR, the patient's answers arrive as typed data messages. pathumma (the ASR pick, R32) and
+    typhoon run a NeMo model in this process and need the asr extra."""
+    pathumma_model: str = "nectec/Pathumma-stt-th-fastconformer-rnnt-large"
+    """Hugging Face id or a local .nemo path, for stt=pathumma."""
     typhoon_model: str = "typhoon-ai/typhoon-asr-realtime"
-    """Hugging Face id (formerly scb10x/typhoon-asr-realtime), or a local .nemo path."""
+    """Hugging Face id (formerly scb10x/typhoon-asr-realtime), or a local .nemo path, for stt=typhoon."""
     typhoon_device: Literal["cpu", "cuda"] = "cpu"
-    """cpu (default), or cuda with `cuda_uuid` naming one allowed GPU. Ordinals such as cuda:1 are refused."""
+    """The device for either NeMo model (pathumma or typhoon): cpu (default), or cuda with `cuda_uuid` naming one
+    allowed GPU. Ordinals such as cuda:1 are refused."""
     cuda_uuid: str | None = None
     """MEDX_VOICE_CUDA_UUID: the full physical UUID (GPU-xxxxxxxx-xxxx-...) of GPU 0, 1 or 2. Never GPU 3."""
     openthai_url: str = "ws://127.0.0.1:18081/v1/live"
@@ -146,3 +155,8 @@ class LiveKitSettings(BaseSettings):
     url: str = "ws://localhost:7880"
     api_key: SecretStr | None = None
     api_secret: SecretStr | None = None
+
+
+def nemo_model(settings: VoiceSettings) -> str:
+    """The NeMo model for the configured STT (pathumma or typhoon)."""
+    return settings.pathumma_model if settings.stt == "pathumma" else settings.typhoon_model

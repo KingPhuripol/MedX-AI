@@ -214,13 +214,30 @@ def completion(content: str) -> dict:
 
 
 class FakeModel:
-    """Replies from a list (one per request, the last one repeats). Records every request."""
+    """Replies from a list (one per request, the last one repeats). Records every request.
 
-    def __init__(self, replies: list[str]) -> None:
+    The meaning check (meaning.py) is answered apart from the list: `affirmed` for every statement unless
+    `verdicts` says otherwise for its id, or `check_reply` (raw text) replaces the whole answer. Its requests are
+    in `checks`; `requests` holds only the others."""
+
+    def __init__(self, replies: list[str], verdicts: dict[str, str] | None = None,
+                 check_reply: str | None = None) -> None:
         self.replies = replies
+        self.verdicts = verdicts or {}
+        self.check_reply = check_reply
         self.requests: list[httpx.Request] = []
+        self.checks: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        fmt = (body.get("response_format") or {}).get("json_schema") or {}
+        if fmt.get("name") == "voice_meaning_check":
+            self.checks.append(request)
+            if self.check_reply is not None:
+                return httpx.Response(200, json=completion(self.check_reply))
+            ids = fmt["schema"]["properties"]["verdicts"]["items"]["properties"]["id"]["enum"]
+            verdicts = [{"id": i, "verdict": self.verdicts.get(i, "affirmed")} for i in ids]
+            return httpx.Response(200, json=completion(json.dumps({"verdicts": verdicts})))
         self.requests.append(request)
         return httpx.Response(200, json=completion(self.replies[min(len(self.requests), len(self.replies)) - 1]))
 

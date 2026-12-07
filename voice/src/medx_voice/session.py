@@ -549,17 +549,26 @@ class IntakeSession:
             return IntakeResult(timed_out, False, {})
         deadline = asyncio.get_running_loop().time() + budget
         corrected = await self._correct(budget)
-        try:
-            async with asyncio.timeout_at(deadline):
-                result = await extract(self.gateway, self.settings.extraction_provider, corrected.said,
-                                       policy=self.info.data_policy, session_id=self.info.session_id,
-                                       unsure=self.dialogue.unsure_slots(),
-                                       unanswered=self.dialogue.unanswered_slots(), language=self.info.language)
-            return _with_corrections(result, corrected)
-        except TimeoutError:
-            log.warning("session %s: %s after %.0f s; saving the transcript", self.info.session_id,
-                        EXTRACTION_TIMEOUT, budget)
-            return _with_corrections(IntakeResult(timed_out, False, {}), corrected)
+        extracted: list[IntakeResult] = []  # the fail-closed result once extraction is in (intake.extract)
+        task = asyncio.create_task(extract(
+            self.gateway, self.settings.extraction_provider, corrected.said, policy=self.info.data_policy,
+            session_id=self.info.session_id, unanswered=self.dialogue.unanswered_slots(), language=self.info.language,
+            check_provider=self.settings.meaning_check_provider, deadline=deadline, fallback=extracted))
+        loop = asyncio.get_running_loop()
+        done, _ = await asyncio.wait({task}, timeout=max(0.0, deadline - loop.time()))
+        if task in done:
+            return _with_corrections(task.result(), corrected)
+        # Out of time. Cancel without waiting: the Gateway's shielded cleanup (call log) may take longer, and the
+        # save must not wait for it. The task finishes on its own; its outcome is consumed so nothing is logged
+        # as unretrieved.
+        task.cancel()
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        if extracted:
+            log.warning("session %s: the meaning check ran out of time; nothing affirmed", self.info.session_id)
+            return _with_corrections(extracted[0], corrected)
+        log.warning("session %s: %s after %.0f s; saving the transcript", self.info.session_id,
+                    EXTRACTION_TIMEOUT, budget)
+        return _with_corrections(IntakeResult(timed_out, False, {}), corrected)
 
     async def _correct(self, budget: float) -> Corrected:
         """ASR correction (correction.py) before extraction, only when an ASR was used, within

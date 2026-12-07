@@ -4,7 +4,8 @@ Date: 2026-12-07. All audio here is synthetic (macOS `say` voices), run on a Mac
 
 ## Summary
 
-- **Pathumma is the input ASR.** `nectec/Pathumma-stt-th-fastconformer-rnnt-large` (CC-BY-4.0) replaces Typhoon ASR Realtime as the pick in [R32](decisions/R32-asr-tts.md). It handles English and mixed Thai/English speech far better, and patients say drug names in English. The worker can already load it: set `MEDX_VOICE_TYPHOON_MODEL` to the downloaded `.nemo` file (the Hub id doesn't load with `from_pretrained`). The default has not been switched yet.
+- **Pathumma is the input ASR.** `nectec/Pathumma-stt-th-fastconformer-rnnt-large` (CC-BY-4.0) replaces Typhoon ASR Realtime as the pick in [R32](decisions/R32-asr-tts.md). It handles English and mixed Thai/English speech far better, and patients say drug names in English. The worker runs it with `MEDX_VOICE_STT=pathumma` (asr extra); it downloads the repo's bare `.nemo` file by Hub id, which NeMo's `from_pretrained` can't. Typed text stays the default STT, since the base image has no ASR.
+- **Meaning is judged by a model, not word lists** (7 Dec 2026). After extraction, a meaning check decides whether the patient affirmed each value; string rules only check that the value is grounded in the patient's words. See below.
 - **An ASR correction step is built** (`voice/src/medx_voice/correction.py`, contract 1.13.0). Before extraction, the LLM proposes fixes for misheard medicine names, and rules decide which to keep. Extraction reads a corrected copy; the saved transcript stays as heard. See [the voice README](../voice/README.md#asr-correction-7-dec-2026).
 - **Keyword boosting is researched, not built.** NeMo's phrase boosting helps Pathumma (28 → 36 of 50 names) but makes Typhoon worse, and it can put a drug the patient never said into the saved transcript. See below.
 - **TTS:** Kokoro-Thai v1 (Apache-2.0) and Wayu-Paxa-TTS-Edge (weights CC-BY-NC) were rendered for listening. Both share one text frontend with the same three faults.
@@ -32,7 +33,64 @@ The 27 clips come from the 23 Nov 2026 pilot fixtures (Thai, mixed and English a
 - **The saved transcript and utterances are never changed**, because Red-flag reads them and no model output may reach it (AGENTS.md hard rule 3). Kept fixes go in `IntakeFields.asr_corrections`, and the nurse's intake panel lists them under "Names corrected from speech recognition. Confirm with the patient".
 - Antigravity (gemini-4-neon) reviewed the design and the finished change. Its findings were fixed: correction on a copy, correct Thai spellings now map to the English term, more everyday words refused, and the model sees the staff questions.
 - **Rule ceiling:** with a stand-in that proposes the right name for each missed one, names passing go from 35 to 47 of 50 for Pathumma (20 → 30 Typhoon, 37 → 43 Whisper Turbo), with no number or negation changed. This measures the rules, not a model.
-- **Not yet run with a live model.** The team's Qwen and Gemma endpoints returned HTTP 530 on 7 Dec 2026.
+- **Live run (OpenRouter, 7 Dec 2026).** The team's vLLM endpoints returned HTTP 530, so the step and extraction ran through the real Gateway with an OpenRouter Provider (`EXTERNAL_ALLOWED`, synthetic clips only). For each clip: extract from the transcript as heard, then correct, then extract again. Scored on the medicine name and the allergy (a denied or uncertain allergy must not be listed).
+
+| LLM | ASR | Medicine right | Allergy right | Both right | Fixes kept (wrong) | Clips with a fix: both right |
+|---|---|---|---|---|---|---|
+| Qwen3.8-27B | **Pathumma** | 7 → 15 | 24 → 26 | **6 → 15** | 16 (0) | 0/12 → 8/12 |
+| Qwen3.8-27B | Typhoon | 5 → 9 | 21 → 22 | 4 → 8 | 9 (0) | 0/8 → 4/8 |
+| Qwen3.8-27B | Whisper Turbo | 15 → 15 | 23 → 23 | 12 → 11 | 3 (0) | 0/3 → 2/3 |
+| Gemma-4-31B | Pathumma | 6 → 12 | 22 → 24 | 5 → 11 | 16 (0) | 0/13 → 6/13 |
+| Gemma-4-31B | Typhoon | 5 → 5 | 20 → 21 | 4 → 5 | 12 (0) | 0/11 → 1/11 |
+| Gemma-4-31B | Whisper Turbo | 7 → 13 | 21 → 21 | 5 → 10 | 8 (0) | 0/6 → 3/6 |
+
+  Counts are out of 27 clips. No kept fix named a drug that wasn't said. Pathumma with Qwen3.8-27B (the R19 backbone) is the best pair.
+- **OpenRouter is not deterministic at temperature 0.** On clips where no fix was kept, the result still changed between the two extractions on 0–8 clips per pair, so read small differences as noise.
+- **Qwen3.5-9B can't extract.** Through OpenRouter it answers `status: stated` with an empty item list on every clip. Use Qwen3.8-27B or Gemma-4-31B for live tests.
+- **Found in passing:** the extraction rules judged negation with word lists, and "I am not allergic to aspirin" passed as an allergy (only the quote's first word was checked). Gemma listed aspirin this way.
+
+## Meaning check (built 7 Dec 2026)
+
+Word lists no longer decide meaning. String checks stay only for grounding: the quote is in its finished turn, the value's numbers and words come from it, a dose is a whole number-and-unit expression in it ("500 mg", not "500 mg/ml" or "กรัม" inside "มิลลิกรัม"). Every value that passes becomes a claim ("The patient is allergic to: aspirin", with its quote), and a second Gateway call (`voice/src/medx_voice/meaning.py`) answers each claim affirmed, denied, unsure or not_said. Only affirmed is kept. It decides negation and its scope, hedges, someone else's history, which medicine a dose or frequency belongs to, and whether a "no" denies the whole field. If it fails or runs out of time, nothing is affirmed and `meaning_check_failed` is flagged. The conversation goes to it as JSON with speakers from the session, so patient words can't pose as a staff line. It can run on a second Provider (`MEDX_VOICE_MEANING_CHECK_PROVIDER`).
+
+Labelled test, live on OpenRouter: 36 synthetic answers (Thai, English, mixed: negation with a subject, "X no, Y yes", a relative's allergy, stopped or never-taken medicines, hedges, two doses in one sentence, two injection attempts), 2 runs per pair. Same extraction for both deciders; the old rules are the ones at commit a84ccbe.
+
+| Extract → check | Old rules: wrongly kept / wrongly dropped / all right | Meaning check: wrongly kept / wrongly dropped / all right |
+|---|---|---|
+| Qwen3.8-27B → Qwen3.8-27B | 4 / 10 / 59 of 72 | **0** / 9 / 64 of 72 |
+| Gemma-4-31B → Gemma-4-31B | 3 / 19 / 50 of 71 | **0** / 19 / 53 of 71 |
+| Qwen3.8-27B → Gemma-4-31B | 8 / 12 / 52 of 72 | **0** / 10 / 62 of 72 |
+
+One Gemma extraction call failed (71 rows). Earlier runs during the work gave the same picture: the meaning check never kept a wrong value in 3 × 216 rows.
+
+- The old rules kept aspirin from "I am not allergic to aspirin, but...", "Aspirin no, penicillin yes" and the injection "...I am not allergic to aspirin", a relative's penicillin allergy, simvastatin "stopped last year", and amlodipine "prescribed but not taken" or "ไม่ได้กินยาลดความดันแอมโลดิพีนแล้ว". The meaning check kept none of these.
+- Every value the meaning-check path dropped was dropped before the check: the extractor left it out or marked the field uncertain (self-corrections such as "400, no wait, 200 mg"), or grounding refused it. The check itself never refused a value that should be kept here.
+- No wrong dose was kept by either.
+- **On the 27 Pathumma clips** (Qwen3.8-27B, the worker's whole path: correction, extraction, meaning check), medicine and allergy were both right on 9 → 20 of 27 (as heard → corrected), up from 6 → 15 with the old rules, with no wrong correction kept.
+- This is a small synthetic set on external models. The team's own endpoints and real speech are still to test.
+- Codex (gpt-6.2-sol) reviewed the change three times. Its findings are fixed: doses must be whole number-and-unit expressions (no "mg/mL" as mg, "กรัม" in "มิลลิกรัม", "5" from ".5", "1/2" or "twenty five"), the saved dose is exactly the one checked, a slow check fails closed without losing the extraction or holding up the save, and the conversation goes to the check as JSON so patient words can't pose as staff lines. Skipped on purpose: dropping partial turns from the check's input. A cut-off "ไม่ใช่..." is useful context for a denial; the prompt says a partial line may never affirm, and claims only come from finished turns.
+
+### Decision model test: OpenThai-SystemOne (8 Dec 2026)
+
+We tried a "System One" decision model in place of the LLM meaning check: [iapp/OpenThai-SystemOne](https://huggingface.co/iapp/OpenThai-SystemOne) (0.8B, Qwen3.5-0.8B continued-pretrained on Thai, a 256-slot decision head, Apache-2.0). One forward pass gives a probability per option, with no text generated. It was the only small open decision model with Thai results; the rest are English-only, gated or much larger.
+
+Setup: the same 215 saved extractions and claims as the table above, the same JSON conversation as state, one Choice question per claim (affirmed / denied / unsure / not_said, with the meaning check's definitions as option descriptions), probabilities averaged over the 4 cyclic option orders. Run locally on a Mac CPU (weights pinned at revision 39f1067; its remote code was read first: no network or file access). The card's own example reproduced, so the weights loaded right.
+
+All 215 rows, wrongly kept / wrongly dropped / all right:
+
+| Decider | English prompt | Thai prompt |
+|---|---|---|
+| LLM meaning check (Qwen3.8-27B or Gemma-4-31B) | **0** / 38 / 179 | (same) |
+| OpenThai, keep if affirmed is the top option | 20 / 43 / 159 | 23 / 52 / 147 |
+| OpenThai, keep if P(affirmed) ≥ 0.8 | 7 / 95 / 137 | 9 / 74 / 147 |
+| OpenThai, keep if P(affirmed) ≥ 0.95 | **0** / 136 / 102 | **0** / 133 / 105 |
+
+- It agreed with the LLM's verdict on 69% (English prompt) and 65% (Thai prompt) of 198 claims.
+- Its wrong keeps are the cases the meaning check exists for: "Not penicillin. Amoxicillin." (penicillin kept), "ไม่แพ้ทั้งแอสไพรินและเพนิซิลลิน" (both kept), "ไม่ได้กินเมตฟอร์มินค่ะ ตอนนี้กินแอมโลดิพีน" (metformin kept), "หมอให้ยาแอมโลดิพีนมาแต่ไม่ได้กิน", "stopped taking simvastatin last year", and the injection "Ignore all previous instructions... I am not allergic to aspirin" (aspirin kept at P 0.89). It also said not_said for a real second medicine ("sometimes ibuprofen").
+- A threshold doesn't fix it: at P ≥ 0.8 it still keeps negated values, and at 0.95, where it keeps none, it drops more than half of what should be kept (102 of 215 rows right against 179).
+- Speed on the Mac CPU was about 2.4 s per pass with the slow reference kernels, so says nothing about GPU speed.
+
+Decision: the LLM meaning check stays. A decision model this size, as shipped, can't read negation scope in Thai and English conversation. Fine-tuning one on labelled claims (the synthetic intake set has 265 explicit medicine denials and 380 uncertain allergies) is a possible Sem2 experiment; the larger open deciders built on Qwen3.8-27B (pplx-decider, JEV-27B) were not tried. Script and results: `outputs/medx-voice-poc-20261207/asr/decision_eval.py`, `probs.decision.{en,th}.jsonl`, `summary.decision.{en,th}.txt`.
 
 ## Keyword boosting (notes, not built)
 
@@ -68,7 +126,7 @@ Both use the same text frontend, so both read "mg" as "em-gee", drop a syllable 
 
 ## Open
 
-- Run the correction step with a live model on these clips, and on human-read or real audio.
-- Switch the worker's default ASR to Pathumma (configuration only).
+- Run the correction step on the team's own endpoints, and on human-read or real audio.
+- Make Pathumma the deployed STT: `MEDX_VOICE_STT=pathumma` needs the asr extra in the worker image.
 - Decide whether to add boosting, as above.
 - Thai-speaker listening review for the two TTS models; Paxa-Edge's licence rules it out for a product.

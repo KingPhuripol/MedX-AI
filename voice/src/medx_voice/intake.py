@@ -12,17 +12,21 @@ runner). Next-question selection is rules first:
 **Extraction.** After the conversation, the transcript goes through the Model Gateway (`structured()`, guided
 JSON, the Gateway enforces the session's data policy) to an `Extraction`. The model sees the patient's turns
 numbered (`[P1]`, `[P2]`...) and returns, per field, a status (`stated`, `none`, `uncertain`, `missing`) and
-**per value** its own evidence: the patient turn number and a verbatim quote from that turn. Then rules, not
-the model, decide what is kept (R24 B4, "never invent a value"):
-- each value needs its own evidence, in the turn it names. One quote never authorizes a whole list;
-- the quote must be in that turn, which must be a finished turn (a partial, cut-off turn never counts);
-- every number in a value must appear in its quote (digits, Thai digits or number words), and the value's
-  words must come from the quote. A medicine's dose and unit are kept only if the quote states them, so
-  "I take metformin" gives `metformin` with no dose. `raw_text` is the patient's quote;
-- hedged or negated evidence ("คิดว่าแพ้...", "I think I'm allergic to...", "ไม่ได้แพ้...") is `uncertain`;
-- `none` ("no allergies") needs a negative answer in the turn that answered that very question;
-- a slot the patient answered unsure stays `uncertain` whatever the model says, even if a silence followed;
-  a slot the patient answered at all is never relabelled `missing`;
+**per value** its own evidence: the patient turn number and a verbatim quote from that turn. Nothing is kept on
+the extractor's word alone (R24 B4, "never invent a value"). Two kinds of check decide:
+- **String checks (grounding), for what strings can check.** Each value needs its own evidence; one quote
+  never authorizes a whole list. The quote must be in the turn it names, and that turn must be finished (a
+  partial, cut-off turn never counts). Every number in a value must appear in its quote (digits, Thai digits or
+  number words), and the value's words must come from the quote; a medicine's dose numbers and unit too.
+  `raw_text` is the patient's quote. `none` must be quoted from the turn that answered that very question.
+- **The meaning check (meaning.py), for what only meaning can decide.** Every value that passed grounding
+  becomes a claim (a plain statement about the patient, with its evidence), and a second Gateway call answers
+  each: affirmed, denied, unsure or not said. Only `affirmed` keeps the value. This judges negation and its
+  scope ("not allergic to aspirin, but allergic to penicillin"), hedging ("คิดว่าแพ้...", "I think..."),
+  which medicine a dose or frequency belongs to (each is its own claim), and whether a "no" denies the whole
+  field (`none`) or one item. No word lists decide these. If the check fails, nothing is affirmed.
+- a slot with only silence keeps no `stated`/`none` value; a slot the patient answered at all is never
+  relabelled `missing`;
 - `uncertain` and `missing` fields stay empty and are listed in `IntakeFields.missing_fields`
   (`"<field>"` for missing, `"<field>:uncertain"` for uncertain). A list where only some values passed keeps
   those values and is flagged `"<field>:uncertain"` too. Nothing is invented.
@@ -40,10 +44,13 @@ saved as the ClinicalText with every field empty and listed in `missing_fields`,
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Literal, Protocol
 
@@ -54,6 +61,7 @@ from medx_gateway.validation import schema_names
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .backend_client import safe_code
+from .meaning import MEANING_CHECK_FAILED, Checked, Claim, Verdict, check
 from .tts import Line
 
 log = logging.getLogger("medx_voice.intake")
@@ -237,6 +245,24 @@ def transcript_for_model(said: list[Said]) -> str:
     return "\n".join(lines)
 
 
+def turns_for_model(said: list[Said]) -> list[dict[str, Any]]:
+    """The conversation as data, one entry per line, with the speaker from the session (never from the words):
+    a patient who says "เจ้าหน้าที่: ..." is still the patient."""
+    who = {Speaker.AGENT: "assistant", Speaker.PATIENT: "patient", Speaker.NURSE: "nurse",
+           Speaker.RELATIVE: "relative"}
+    out: list[dict[str, Any]] = []
+    n = 0
+    for s in said:
+        entry: dict[str, Any] = {"speaker": who[s.speaker], "text": s.text}
+        if s.speaker is Speaker.PATIENT and s.text.strip():
+            n += 1
+            entry["turn"] = n
+            if s.partial:
+                entry["partial"] = True
+        out.append(entry)
+    return out
+
+
 # ---------------------------------------------------------------- extraction schema (model reply)
 
 FieldStatus = Literal["stated", "none", "uncertain", "missing"]
@@ -413,169 +439,141 @@ def value_supported(value: str, quote: str) -> bool:
     return bool(value.strip()) and numbers_supported(value, quote) and _coverage(value, quote) >= 0.85
 
 
-_UNIT_ALIASES: dict[str, tuple[str, ...]] = {
-    "mg": ("mg", "มก", "มิลลิกรัม"), "g": ("กรัม",), "mcg": ("mcg", "ไมโครกรัม"), "ml": ("ml", "มล", "มิลลิลิตร", "ซีซี", "cc"),
-    "tab": ("เม็ด", "tab", "tablet"), "tablet": ("เม็ด", "tablet"), "เม็ด": ("เม็ด", "tab", "tablet"),
-    "unit": ("unit", "ยูนิต", "หน่วย"), "units": ("unit", "ยูนิต", "หน่วย"),
-}
+# Unit words, by unit. Every spelling in a group means the same unit. Units we don't use for doses (kg, mg/ml)
+# are listed so that "กรัม" in "กิโลกรัม" or "mg" in "mg/ml" can't be read as g or mg.
+_UNIT_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("mg", "mgs", "มก", "มก.", "มิลลิกรัม", "milligram", "milligrams"),
+    ("g", "gm", "gram", "grams", "กรัม"),
+    ("mcg", "µg", "ug", "microgram", "micrograms", "ไมโครกรัม"),
+    ("ml", "มล", "มล.", "มิลลิลิตร", "ซีซี", "cc", "milliliter", "milliliters", "millilitre", "millilitres"),
+    ("tab", "tabs", "tablet", "tablets", "เม็ด"),
+    ("unit", "units", "iu", "ยูนิต", "หน่วย"),
+    ("kg", "กิโลกรัม", "กิโล", "kilogram", "kilograms"),
+    ("mg/ml",), ("mg/kg", "มิลลิกรัมต่อกิโลกรัม"), ("mcg/kg",), ("mg/day",),
+)
+_UNIT_GROUP = {a: frozenset(g) for g in _UNIT_GROUPS for a in g}
+_KNOWN_UNITS = sorted(_UNIT_GROUP, key=len, reverse=True)
+_THAI_GAP = re.compile(r"(?<=[฀-๿])\s+(?=[฀-๿])")
+_AMOUNT_DIGITS = re.compile(r"(?<![\d.,/])(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?!\s*/\s*\d)")
+_ASCII_LETTER = re.compile(r"[a-z/]")
+_PER = re.compile(r"\s*(?:/|per\b|ต่อ)")
+# A number word right before an amount makes it part of a larger number ("twenty five", "สองพันห้าร้อย",
+# "สองจุดห้า"): not a whole amount, so it grounds nothing.
+_WORD_BEFORE_EN = re.compile(r"(?:\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|"
+                             r"and|point|\w+teen)|[\d.])[\s-]*$")
+_WORD_BEFORE_TH = re.compile(rf"(?:พัน|หมื่น|แสน|ล้าน|จุด|ร้อย|สิบ|{_U}|[\d.])\s*$")
 
 
-def unit_supported(unit: str, quote: str) -> bool:
-    q = _squash(quote)
-    aliases = _UNIT_ALIASES.get(unit.strip().lower(), ())
-    return any(_squash(a) in q for a in aliases) or _coverage(unit, quote) >= 0.85
+def _amounts(text: str) -> list[tuple[int, int, float]]:
+    """(start, end, value) of every amount in the text: digits (a leading "." too), Thai number words, English
+    number words. The text is already lowercased with Thai digits translated (same length)."""
+    found: list[tuple[int, int, float]] = []
+    for m in _AMOUNT_DIGITS.finditer(text):
+        digits = m.group(0).replace(",", "")
+        if digits and digits != ".":
+            found.append((m.start(), m.end(), float(digits)))
+    for m in _TH_NUMBER.finditer(text):
+        if m.group(0) and not _WORD_BEFORE_TH.search(text, 0, m.start()):
+            value = 0
+            if m.group("h"):
+                value += _TH_UNITS.get(m.group("hd") or "หนึ่ง", 1) * 100
+            if m.group("t"):
+                value += _TH_UNITS.get(m.group("td") or "หนึ่ง", 1) * 10
+            if m.group("u"):
+                value += _TH_UNITS[m.group("u")]
+            found.append((m.start(), m.end(), float(value)))
+    found += [(m.start(), m.end(), float(_EN_VALUES[m.group(1).lower()])) for m in _EN_NUMBER.finditer(text)
+              if not _WORD_BEFORE_EN.search(text, 0, m.start())]
+    return found
 
 
+def _unit_at(text: str, i: int, extra: str | None) -> tuple[str, int] | None:
+    """The whole unit word starting at `i` (after spaces), longest first, and where it ends, or None. A Latin
+    unit must end before any Latin letter, and no unit may be followed by "/", "per" or "ต่อ" (a compound unit
+    such as "mg / mL" is not mg)."""
+    while i < len(text) and text[i].isspace():
+        i += 1
+    for u in ([extra] if extra else []) + _KNOWN_UNITS:
+        end = i + len(u)
+        if (text.startswith(u, i) and (not u.isascii() or end == len(text) or not _ASCII_LETTER.match(text[end]))
+                and not _PER.match(text, end)):
+            return u, end
+    return None
+
+
+def _dose_text(text: str) -> str:
+    return _THAI_GAP.sub("", text.lower()).translate(_THAI_DIGITS)
+
+
+def dose_said(quote: str, value: float, unit: str, after: str = "") -> bool:
+    """The quote says this whole amount with this whole unit right after it ("500 mg", "ห้าร้อยมิลลิกรัม", ".5 mg"):
+    not "500 mg/ml", not "500 กิโลกรัม" for g, not 5 out of ".5", "1/2" or "twenty five". `after` is the rest of
+    the turn, so a quote cut off at "500 mg" of "500 mg/mL" is still read as mg/mL. Which medicine the dose
+    belongs to is for the meaning check."""
+    u = unit.strip().lower()
+    if not u:
+        return False
+    group = _UNIT_GROUP.get(u, frozenset({u}))
+    text = _dose_text(quote)
+    full = text + _dose_text(after)
+    extra = None if u in _UNIT_GROUP else u
+    for start, end, v in _amounts(full):
+        if start >= len(text) or abs(v - value) >= 1e-9:
+            continue
+        found = _unit_at(full, end, extra)
+        if found is not None and found[0] in group and found[1] <= len(text):
+            return True
+    return False
+
+
+def _number_text(value: float) -> str:
+    """The dose as stated in the claim and saved: the exact value, never rounded or in e-notation."""
+    text = format(Decimal(repr(float(value))), "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+# Hedge and negation words. Not used to judge meaning (the meaning check does that, meaning.py); correction.py uses
+# them to keep a name fix away from any word that could change what the patient said.
 _HEDGE_TH = re.compile(r"คิดว่า|น่าจะ|อาจจะ|อาจ(?!ารย์)|ไม่แน่ใจ|ไม่ค่อยแน่ใจ|มั้ง|มั๊ง|เหมือนจะ|หรือเปล่า|รึเปล่า|"
                        r"จำไม่ได้|ไม่รู้|ไม่ทราบ|สงสัยว่า")
 _HEDGE_EN = re.compile(r"\b(?:i think|i guess|maybe|probably|perhaps|might|not sure|unsure|i don'?t know|"
                        r"i'?m not certain|possibly)\b", re.IGNORECASE)
-_NEG_EXEMPT = re.compile(r"ไม่สบาย|ไม่หาย|ไม่ดีขึ้น|ไม่ออก|ไม่ค่อยดี|ไม่ไหว|ไม่อยาก")
 _NEG_EN = re.compile(r"\b(?:no|not|never|none|nothing|without|don'?t|doesn'?t|didn'?t|isn'?t|aren'?t|"
                      r"haven'?t|hasn'?t)\b", re.IGNORECASE)
-_CLAUSE_END = re.compile(r"[.,;!?]")
 
 
-def _hedged(before: str, quote: str, after: str) -> bool:
-    th = _squash(before)[-20:] + _squash(quote) + _squash(after)[:8]
-    en = before[-40:] + quote + after[:15]
-    return bool(_HEDGE_TH.search(th) or _HEDGE_EN.search(en))
+# ---------------------------------------------------------------- statements for the meaning check
 
-
-def _negated(before: str, quote: str) -> bool:
-    """A negation right before the value or at the start of the quote ("ไม่ได้แพ้ ...", "not allergic to ...")."""
-    th = _NEG_EXEMPT.sub("", _squash(before)[-8:] + "|" + _squash(quote))
-    head, _, q = th.partition("|")
-    if "ไม่" in head[-6:] or q.startswith("ไม่"):
-        return True
-    clause = _CLAUSE_END.split(before)[-1][-30:]
-    return bool(_NEG_EN.search(clause) or _NEG_EN.match(quote.strip()))
-
-
-def _says_none(quote: str) -> bool:
-    return "ไม่" in _NEG_EXEMPT.sub("", _squash(quote)) or bool(_NEG_EN.search(quote))
-
-
-# Words that may make up a field-wide "no" ("ไม่แพ้อะไรค่ะ", "ไม่มีโรคประจำตัว", "no, I don't have any allergies").
-# Anything else left in the answer (a drug, a food, a symptom: "ไม่แพ้ penicillin", "no fever") makes the denial
-# scoped to that item, so it can't be `none` for the whole field.
-_DENIAL_TH = sorted({
-    "ไม่", "ได้", "เคย", "มี", "แพ้", "ยา", "อาหาร", "อะไร", "เลย", "ทาน", "กิน", "ใช้", "ประจำ", "ตัวไหน", "ตัว",
-    "ใดๆ", "ใด", "ไหน", "ค่ะ", "คะ", "ค่า", "ครับ", "คับ", "นะ", "จ้ะ", "จ้า", "จ๊ะ", "เจ้าค่ะ", "ทั้ง", "และ",
-    "หรือ", "อยู่", "ตอนนี้", "ปัจจุบัน", "อาการ", "อื่น", "ร่วม", "ด้วย", "โรค", "เป็น", "ผ่าตัด", "มาก่อน", "ก่อน",
-    "อย่าง", "ชนิด", "ที่", "ซื้อ", "เอง", "ประวัติ", "ค่ะคุณหมอ", "คุณหมอ", "หมอ", "คุณพยาบาล", "พยาบาล", "ๆ",
-}, key=len, reverse=True)
-_DENIAL_TH_WORDS = re.compile("|".join(re.escape(w) for w in _DENIAL_TH))
-_DENIAL_EN = frozenset({
-    "no", "none", "nope", "nothing", "not", "never", "don't", "dont", "do", "i", "i'm", "im", "am", "have", "has",
-    "haven't", "havent", "i've", "ive", "been", "ever", "had", "any", "anything", "at", "all", "allergies",
-    "allergy", "allergic", "to", "known", "drug", "drugs", "medicine", "medicines", "medication", "medications",
-    "meds", "pills", "food", "foods", "take", "taking", "currently", "now", "on", "really", "thanks", "thank", "you",
-    "other", "symptoms", "symptom", "else", "past", "history", "illness", "illnesses", "condition", "conditions",
-    "disease", "diseases", "surgery", "surgeries", "operation", "operations", "regular", "regularly", "of", "the",
-    "a", "and", "or", "that", "there", "is", "are", "aren't", "isn't", "nothing's", "kind", "sort",
-})
-_EN_WORD = re.compile(r"[a-z]+(?:'[a-z]+)?")
-_ASCII = re.compile(r"[\x00-\x7f]")
-
-
-def field_wide_denial(text: str) -> bool:
-    """A "no" for the whole field: a negation and nothing but generic words ("ไม่มีค่ะ", "ไม่แพ้อะไร",
-    "no allergies"). "ไม่แพ้ penicillin ค่ะ" or "No penicillin allergy, but ..." deny one item only."""
-    if not text.strip() or _HEDGE_TH.search(_squash(text)) or _HEDGE_EN.search(text):
-        return False
-    lower = text.lower().replace("’", "'")
-    words = _EN_WORD.findall(lower)
-    if any(w not in _DENIAL_EN for w in words):
-        return False
-    thai = _ASCII.sub("", _squash(lower))
-    if _DENIAL_TH_WORDS.sub("", thai).strip(" ๆ"):
-        return False
-    return "ไม่" in thai or any(w in ("no", "none", "nope", "nothing", "not", "never", "don't", "dont",
-                                      "haven't", "havent") for w in words)
-
-
-# ---------------------------------------------------------------- one medicine and its own dose
-
-_MED_BREAK = re.compile(r"(?<!\d)[.,]|[.,](?!\d)|[;!?\n]|\b(?:and|plus|also|then|or|but|as well as)\b|"
-                        r"และ|กับ|แล้วก็|แล้ว|ส่วน|รวมถึง|อีกตัว|อีกอย่าง|แต่|หรือ", re.IGNORECASE)
-_TH_NUMBER_WORD = re.compile(rf"(?:(?:{_U})?ร้อย)?(?:(?:{_U}|ยี่)?สิบ)?(?:{_U})?")
-
-
-def _squash_map(text: str) -> tuple[str, list[int]]:
-    """The text without spaces, lowercased, and each kept character's index in the original."""
-    chars: list[str] = []
-    index: list[int] = []
-    for i, c in enumerate(text):
-        if not c.isspace():
-            chars.append(c.lower())
-            index.append(i)
-    return "".join(chars), index
-
-
-def _name_span(quote: str, name: str) -> tuple[int, int] | None:
-    """Where the medicine's name is in the quote: the whole name, else its longest run of 3+ letters."""
-    span = _locate(quote, name)
-    if span is not None:
-        return span
-    squashed, index = _squash_map(quote)
-    letters = _NOT_LETTERS.sub("", name).lower()
-    for size in range(len(letters), 2, -1):
-        for i in range(len(letters) - size + 1):
-            k = squashed.find(letters[i:i + size])
-            if k >= 0:
-                return index[k], index[k + size - 1] + 1
-    return None
-
-
-def _number_at(text: str, start: int, end: int) -> tuple[float, int] | None:
-    """The first number in text[start:end] (digits, Thai digits, Thai or English number words) and its end."""
-    text = text.translate(_THAI_DIGITS)
-    found: list[tuple[int, int, float]] = []
-    if (m := _DIGITS.search(text, start, end)) and (digits := m.group(0).rstrip(",").replace(",", "")):
-        found.append((m.start(), m.start() + len(m.group(0).rstrip(",")), float(digits)))
-    for m in _TH_NUMBER_WORD.finditer(text, start, end):
-        if m.group(0):
-            value = numbers(m.group(0))
-            if value:
-                found.append((m.start(), m.end(), max(value)))
-            break
-    if (m := _EN_NUMBER.search(text, start, end)):
-        found.append((m.start(), m.end(), float(_EN_VALUES[m.group(1).lower()])))
-    if not found:
-        return None
-    _, end_at, value = min(found, key=lambda f: (f[0], -f[1]))
-    return value, end_at
-
-
-def _unit_follows(unit: str, after: str) -> bool:
-    """The dose unit comes right after the number ("500 mg", "ห้าร้อยมิลลิกรัม", "1 เม็ด")."""
-    head = _squash(after)[:24]
-    aliases = (*_UNIT_ALIASES.get(unit.strip().lower(), ()), unit)
-    return any(a.strip() and head.startswith(_squash(a)) for a in aliases)
-
-
-def _dose_said(quote: str, name: tuple[int, int], others: list[int], value: float, unit: str) -> bool:
-    """B4 attribution: the dose is the first amount after this medicine's name, with its unit right after it,
-    before the next medicine's name or a clause boundary ("metformin 250 mg and amoxicillin 500 mg" never gives
-    metformin 500 mg)."""
-    end = name[1]
-    stop = min([o for o in others if o >= end] + [len(quote)])
-    brk = _MED_BREAK.search(quote, end, stop)
-    if brk is not None:
-        stop = brk.start()
-    found = _number_at(quote, end, stop)
-    if found is None:
-        return False
-    said, number_end = found
-    return abs(said - value) < 1e-9 and _unit_follows(unit, quote[number_end:stop])
+_TEXT_STATEMENT = {
+    Slot.CHIEF_COMPLAINT: "The patient's main complaint today is",
+    Slot.ONSET: "The problem started, or has lasted,",
+    Slot.SEVERITY: "The patient rates the severity now as",
+}
+_LIST_STATEMENT = {
+    Slot.SYMPTOMS: "The patient has this symptom now",
+    Slot.ALLERGIES: "The patient is allergic to",
+    Slot.PAST_HISTORY: "The patient has, or had, this illness or surgery",
+}
+_NONE_STATEMENT = {
+    Slot.SYMPTOMS: "The patient has no other symptoms at all.",
+    Slot.ALLERGIES: "The patient has no drug or food allergies at all.",
+    Slot.MEDICATIONS: "The patient takes no medicines at all.",
+    Slot.PAST_HISTORY: "The patient has no past illnesses or surgeries at all.",
+}
 
 
 @dataclass
 class _Rules:
+    """String checks (grounding) plus the meaning check's verdicts.
+
+    With `verdicts` None it collects the claims to check instead: every grounded value counts as affirmed for
+    now, so a medicine's dose and frequency are collected too. The same code then decides with the verdicts, so
+    what was asked and what is decided can't drift apart."""
+
     turns: list[Said]
-    unsure: set[Slot]
     unanswered: set[Slot]
+    verdicts: Mapping[str, Verdict] | None = None
+    claims: list[Claim] = field(default_factory=list)
 
     def quote(self, ev: Evidence | None) -> tuple[str, str, str, Said] | None:
         """(before, quote, after, turn) if the quote is in the finished patient turn it names."""
@@ -590,29 +588,26 @@ class _Rules:
         s, e = span
         return turn.text[:s], turn.text[s:e], turn.text[e:], turn
 
-    def definite(self, ev: Evidence | None) -> str | None:
-        """The quote, if it is grounded and neither hedged nor negated."""
+    def grounded_quote(self, ev: Evidence | None, value: str | None) -> str | None:
+        """The quote, if it is in its finished turn and the value's numbers and words come from it."""
         found = self.quote(ev)
-        if found is None:
+        if found is None or not value or not value_supported(value, found[1]):
             return None
-        before, quote, after, _ = found
-        if _hedged(before, quote, after) or _negated(before, quote):
-            return None
-        return quote
+        return found[1]
 
-    def supports(self, ev: Evidence | None, value: str | None) -> bool:
-        quote = self.definite(ev)
-        return quote is not None and value is not None and value_supported(value, quote)
+    def affirmed(self, claim_id: str, statement: str, ev: Evidence) -> bool:
+        if self.verdicts is None:
+            self.claims.append(Claim(claim_id, statement, ev.turn, ev.quote))
+            return True
+        return self.verdicts.get(claim_id) is Verdict.AFFIRMED
 
     def none_ok(self, ev: Evidence | None, slot: Slot) -> bool:
-        """'None' needs a field-wide "no" in the turn that answered this very question. The whole turn must be
-        that denial: "ไม่แพ้ penicillin แต่แพ้ amoxicillin" denies one item and is never `none`."""
+        """'None' needs its evidence in the turn that answered this very question, and the meaning check must
+        agree that the patient denied the whole field ("ไม่แพ้ penicillin แต่แพ้ amoxicillin" denies one item)."""
         found = self.quote(ev)
-        if found is None:
+        if found is None or ev is None or found[3].slot is not slot:
             return False
-        before, quote, after, turn = found
-        return (turn.slot is slot and _says_none(quote) and not _hedged(before, quote, after)
-                and field_wide_denial(turn.text))
+        return self.affirmed(f"{slot.value}.none", _NONE_STATEMENT[slot], ev)
 
     def answered(self, slot: Slot) -> bool:
         return any(t.slot is slot for t in self.turns)
@@ -639,8 +634,9 @@ def failed_fields(reason: str = EXTRACTION_FAILED) -> IntakeFields:
 
 def _text(rules: _Rules, slot: Slot, f: TextField) -> tuple[str, str | None]:
     if f.status == "stated":
-        if f.value and rules.supports(f.evidence, f.value):
-            return "stated", f.value.strip()
+        if (f.evidence is not None and rules.grounded_quote(f.evidence, f.value) is not None
+                and rules.affirmed(slot.value, f"{_TEXT_STATEMENT[slot]}: {f.value}", f.evidence)):
+            return "stated", (f.value or "").strip()
         return "uncertain", None
     if f.status == "none":
         return "uncertain", None  # a text field can't be "none"; let the nurse ask
@@ -649,7 +645,9 @@ def _text(rules: _Rules, slot: Slot, f: TextField) -> tuple[str, str | None]:
 
 def _list(rules: _Rules, slot: Slot, f: ListField) -> tuple[str, list[str]]:
     if f.status == "stated":
-        kept = [i.value.strip() for i in f.items if rules.supports(i.evidence, i.value)]
+        kept = [i.value.strip() for n, i in enumerate(f.items)
+                if rules.grounded_quote(i.evidence, i.value) is not None
+                and rules.affirmed(f"{slot.value}.{n}", f"{_LIST_STATEMENT[slot]}: {i.value}", i.evidence)]
         if not kept:
             return "uncertain", []
         return ("stated" if len(kept) == len(f.items) else "partly_stated"), kept
@@ -658,33 +656,33 @@ def _list(rules: _Rules, slot: Slot, f: ListField) -> tuple[str, list[str]]:
     return f.status, []
 
 
-def _med(rules: _Rules, m: MedItem, names: list[str]) -> tuple[MedicationEntry | None, bool]:
-    """The entry with only what the quote states, and whether everything the model said was supported.
+def _med(rules: _Rules, n: int, m: MedItem) -> tuple[MedicationEntry | None, bool]:
+    """The entry with only what the patient affirmed, and whether everything the model said was kept.
 
-    The dose and unit must belong to this medicine: the first amount after its name, unit right after, before
-    the next medicine (`names`: every medicine the model listed) or a clause boundary. The frequency must be
-    said between this name and the next medicine's name."""
-    quote = rules.definite(m.evidence)
-    if quote is None or not value_supported(m.name, quote):
+    The name, the dose and the frequency are separate claims: the dose's numbers and unit must be in the quote,
+    and the meaning check decides whether they are this medicine's ("metformin 250 mg and amoxicillin 500 mg"
+    never gives metformin 500 mg)."""
+    quote = rules.grounded_quote(m.evidence, m.name)
+    found = rules.quote(m.evidence)
+    after = found[2] if found else ""
+    if quote is None or not rules.affirmed(f"medications.{n}", f"The patient currently takes: {m.name}",
+                                           m.evidence):
         return None, False
-    span = _name_span(quote, m.name)
-    if span is None:
-        return None, False
-    others = [s[0] for n in names if _squash(n) != _squash(m.name) and (s := _name_span(quote, n)) is not None
-              and s[0] >= span[1]]
     clean = True
     dose_value: float | None = None
     dose_unit: str | None = None
     if m.dose_value is not None or m.dose_unit:
-        if (m.dose_value is not None and m.dose_unit and unit_supported(m.dose_unit, quote)
-                and _dose_said(quote, span, others, m.dose_value, m.dose_unit)):
-            dose_value, dose_unit = m.dose_value, m.dose_unit.strip()
+        unit = (m.dose_unit or "").strip()
+        dose = f"{_number_text(m.dose_value)} {unit}" if m.dose_value is not None else ""
+        if (m.dose_value is not None and unit and dose_said(quote, m.dose_value, unit, after)
+                and rules.affirmed(f"medications.{n}.dose", f"The patient's dose of {m.name} is {dose}", m.evidence)):
+            dose_value, dose_unit = m.dose_value, unit  # exactly the pair the meaning check affirmed
         else:
             clean = False  # never a dose or unit the patient didn't say for this medicine
     frequency: str | None = None
     if m.frequency:
-        own = quote[span[0]:min(others + [len(quote)])]
-        if value_supported(m.frequency, own):
+        if value_supported(m.frequency, quote) and rules.affirmed(
+                f"medications.{n}.frequency", f"The patient takes {m.name}: {m.frequency}", m.evidence):
             frequency = m.frequency.strip()
         else:
             clean = False
@@ -694,8 +692,7 @@ def _med(rules: _Rules, m: MedItem, names: list[str]) -> tuple[MedicationEntry |
 
 def _meds(rules: _Rules, f: MedsField) -> tuple[str, list[MedicationEntry]]:
     if f.status == "stated":
-        names = [m.name for m in f.items]
-        results = [_med(rules, m, names) for m in f.items]
+        results = [_med(rules, n, m) for n, m in enumerate(f.items)]
         kept = [e for e, _ in results if e is not None]
         if not kept:
             return "uncertain", []
@@ -706,10 +703,7 @@ def _meds(rules: _Rules, f: MedsField) -> tuple[str, list[MedicationEntry]]:
     return f.status, []
 
 
-def to_intake(ext: Extraction, said: list[Said], unsure: set[Slot],
-              unanswered: set[Slot] | None = None) -> tuple[IntakeFields, dict[str, str]]:
-    """Apply the rules (module docstring). Returns the fields and each field's final status."""
-    rules = _Rules(patient_turns(said), set(unsure), set(unanswered or ()))
+def _decide(ext: Extraction, rules: _Rules) -> tuple[IntakeFields, dict[str, str]]:
     decided: dict[Slot, tuple[str, Any]] = {
         Slot.CHIEF_COMPLAINT: _text(rules, Slot.CHIEF_COMPLAINT, ext.chief_complaint),
         Slot.ONSET: _text(rules, Slot.ONSET, ext.onset),
@@ -724,10 +718,8 @@ def to_intake(ext: Extraction, said: list[Said], unsure: set[Slot],
     values: dict[Slot, Any] = {}
     for slot in ORDER:
         status, value = decided[slot]
-        if slot in rules.unsure:
-            status = "uncertain"  # an unsure answer stays uncertain, whatever the model says
-        elif slot in rules.unanswered and status in ("stated", "partly_stated", "none"):
-            status = "uncertain"
+        if slot in rules.unanswered and status in ("stated", "partly_stated", "none"):
+            status = "uncertain"  # only silence was heard for this question
         elif status == "missing" and rules.answered(slot):
             status = "uncertain"  # the patient said something to this question: not "missing"
         if status in ("uncertain", "missing"):
@@ -745,6 +737,20 @@ def to_intake(ext: Extraction, said: list[Said], unsure: set[Slot],
                           allergies=values[Slot.ALLERGIES] or [], medications=values[Slot.MEDICATIONS] or [],
                           past_history=values[Slot.PAST_HISTORY] or [], missing_fields=missing)
     return fields, statuses
+
+
+def claims_for(ext: Extraction, said: list[Said], unanswered: set[Slot] | None = None) -> list[Claim]:
+    """The grounded values to send to the meaning check, one claim each."""
+    rules = _Rules(patient_turns(said), set(unanswered or ()))
+    _decide(ext, rules)
+    return rules.claims
+
+
+def to_intake(ext: Extraction, said: list[Said], verdicts: Mapping[str, Verdict],
+              unanswered: set[Slot] | None = None) -> tuple[IntakeFields, dict[str, str]]:
+    """Apply the rules and the meaning check's verdicts (module docstring). Returns the fields and each field's
+    final status. A value is kept only if it is grounded and its claim was `affirmed`."""
+    return _decide(ext, _Rules(patient_turns(said), set(unanswered or ()), dict(verdicts)))
 
 
 # ---------------------------------------------------------------- Gateway calls
@@ -782,15 +788,25 @@ def _validator(raw: str) -> tuple[Extraction | None, Any]:
 
 
 async def extract(gateway: StructuredGateway, provider: str, said: list[Said], *,
-                  policy: DataPolicy, session_id: str, unsure: set[Slot], unanswered: set[Slot] | None = None,
-                  language: str = "th") -> IntakeResult:
-    """Transcript -> IntakeFields through the Gateway. Never raises for a model or Gateway problem."""
+                  policy: DataPolicy, session_id: str, unanswered: set[Slot] | None = None,
+                  language: str = "th", check_provider: str | None = None,
+                  deadline: float | None = None, fallback: list[IntakeResult] | None = None) -> IntakeResult:
+    """Transcript -> IntakeFields through the Gateway: extraction, then the meaning check (meaning.py) on the
+    grounded values, by `check_provider` (default: the same Provider). Never raises for a model or Gateway
+    problem. If the meaning check fails, nothing is affirmed: every proposed value is left out, the fields are
+    `uncertain` and `meaning_check_failed` is in `missing_fields`.
+
+    `deadline` (event loop time) is when the caller stops waiting. The check stops `CHECK_MARGIN_S` before it,
+    so a slow check fails closed here instead of losing the extraction to the caller's timeout. If the caller's
+    timeout still wins (Gateway cleanup can outlast the margin), `fallback` already holds that fail-closed result:
+    it is appended as soon as the extraction is in, before the check starts."""
     if not patient_turns(said):
         return IntakeResult(failed_fields("no_patient_speech"), False, {})
     ids: list[str] = []
+    transcript = transcript_for_model(said)
     messages = [
         {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": f"Language: {language}\nConversation:\n{transcript_for_model(said)}"},
+        {"role": "user", "content": f"Language: {language}\nConversation:\n{transcript}"},
     ]
     try:
         r = await gateway.structured(
@@ -799,16 +815,53 @@ async def extract(gateway: StructuredGateway, provider: str, said: list[Said], *
             prompt_revision=PROMPT_REVISION,
         )
         ext = r.value if isinstance(r.value, Extraction) else Extraction.model_validate(r.value)
-        fields, statuses = to_intake(ext, said, unsure, unanswered)
+        claims = claims_for(ext, said, unanswered)
     except (GatewayError, ValidationError, TypeError, ValueError) as e:
         # Codes and types only: never the model's or the patient's words.
         log.warning("extraction failed for %s: %s %s", session_id, type(e).__name__,
                     safe_code(getattr(e, "code", None)) or "")
         return IntakeResult(failed_fields(), False, {}, call_ids=ids)
     usage = getattr(r, "usage", None)
-    return IntakeResult(fields, True, statuses, call_ids=ids,
-                        tokens_in=getattr(usage, "prompt_tokens", None),
-                        tokens_out=getattr(usage, "completion_tokens", None), model=provider)
+    tokens = (getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None))
+    if fallback is not None:
+        closed, closed_statuses = to_intake(ext, said, {}, unanswered)
+        closed = closed.model_copy(update={"missing_fields": [*closed.missing_fields, MEANING_CHECK_FAILED]})
+        fallback.append(IntakeResult(closed, True, closed_statuses, call_ids=list(ids), tokens_in=tokens[0],
+                                     tokens_out=tokens[1], model=provider))
+    checked = await _check_in_time(gateway, check_provider or provider, said, claims, policy=policy,
+                                   session_id=session_id, language=language, deadline=deadline)
+    fields, statuses = to_intake(ext, said, checked.verdicts, unanswered)
+    if not checked.ok:
+        fields = fields.model_copy(update={"missing_fields": [*fields.missing_fields, MEANING_CHECK_FAILED]})
+
+    def plus(a: int | None, b: int | None) -> int | None:
+        return None if a is None and b is None else (a or 0) + (b or 0)
+
+    return IntakeResult(fields, True, statuses, call_ids=[*ids, *checked.call_ids],
+                        tokens_in=plus(tokens[0], checked.tokens_in), tokens_out=plus(tokens[1], checked.tokens_out),
+                        model=provider)
+
+
+CHECK_MARGIN_S = 2.0
+
+
+async def _check_in_time(gateway: StructuredGateway, provider: str, said: list[Said], claims: list[Claim], *,
+                         policy: DataPolicy, session_id: str, language: str, deadline: float | None) -> Checked:
+    call = check(gateway, provider, turns_for_model(said), claims, policy=policy, session_id=session_id,
+                 language=language)
+    if deadline is None or not claims:
+        return await call
+    left = deadline - asyncio.get_running_loop().time() - CHECK_MARGIN_S
+    if left <= 0:
+        call.close()
+        log.warning("meaning check for %s: no time left", session_id)
+        return Checked({}, False)
+    try:
+        async with asyncio.timeout(left):
+            return await call
+    except TimeoutError:
+        log.warning("meaning check for %s ran out of time", session_id)
+        return Checked({}, False)
 
 
 async def suggest_next(gateway: StructuredGateway, provider: str, said: list[Said],
