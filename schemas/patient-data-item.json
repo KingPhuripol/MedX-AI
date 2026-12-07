@@ -288,6 +288,39 @@
       "title": "AllergyStatus",
       "type": "string"
     },
+    "AsrCorrection": {
+      "additionalProperties": false,
+      "description": "One misheard medicine or test name the Voice Agent corrected before extraction.",
+      "properties": {
+        "turn": {
+          "description": "Patient turn number (1-based, patient turns only).",
+          "minimum": 1,
+          "title": "Turn",
+          "type": "integer"
+        },
+        "heard": {
+          "description": "What the ASR wrote.",
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Heard",
+          "type": "string"
+        },
+        "term": {
+          "description": "The term from the Voice Agent's closed list.",
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Term",
+          "type": "string"
+        }
+      },
+      "required": [
+        "turn",
+        "heard",
+        "term"
+      ],
+      "title": "AsrCorrection",
+      "type": "object"
+    },
     "CTVolume": {
       "additionalProperties": false,
       "properties": {
@@ -2275,6 +2308,15 @@
             "type": "string"
           },
           "title": "Missing Fields",
+          "type": "array"
+        },
+        "asr_corrections": {
+          "description": "Misheard names corrected before extraction. Values built on them are suggestions for staff to confirm, not the patient's exact words.",
+          "items": {
+            "$ref": "#/$defs/AsrCorrection"
+          },
+          "maxItems": 50,
+          "title": "Asr Corrections",
           "type": "array"
         }
       },

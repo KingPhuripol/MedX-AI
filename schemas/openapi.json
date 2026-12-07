@@ -3,7 +3,7 @@
   "info": {
     "title": "MedX Backend API",
     "description": "Draft contract (Sem1 R53) between the Clinical Dashboard, Voice Agent and Backend. All times are ISO 8601 with timezone. Data items use the shared types from medx_contracts.",
-    "version": "1.12.0"
+    "version": "1.13.0"
   },
   "paths": {
     "/auth/login": {
@@ -2927,6 +2927,39 @@
         ],
         "title": "AllergyStatus"
       },
+      "AsrCorrection": {
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Turn",
+            "description": "Patient turn number (1-based, patient turns only)."
+          },
+          "heard": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Heard",
+            "description": "What the ASR wrote."
+          },
+          "term": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Term",
+            "description": "The term from the Voice Agent's closed list."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "turn",
+          "heard",
+          "term"
+        ],
+        "title": "AsrCorrection",
+        "description": "One misheard medicine or test name the Voice Agent corrected before extraction."
+      },
       "Body_upload_file_patients__patient_id__files_post": {
         "properties": {
           "file": {
@@ -5813,6 +5846,15 @@
             "type": "array",
             "title": "Missing Fields",
             "description": "Fields the agent could not obtain by the end of the conversation."
+          },
+          "asr_corrections": {
+            "items": {
+              "$ref": "#/components/schemas/AsrCorrection"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Asr Corrections",
+            "description": "Misheard names corrected before extraction. Values built on them are suggestions for staff to confirm, not the patient's exact words."
           }
         },
         "additionalProperties": false,

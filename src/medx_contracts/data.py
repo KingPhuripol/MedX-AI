@@ -96,6 +96,14 @@ class Utterance(Contract):
     end_s: float | None = Field(default=None, ge=0)
 
 
+class AsrCorrection(Contract):
+    """One misheard medicine or test name the Voice Agent corrected before extraction."""
+
+    turn: int = Field(ge=1, description="Patient turn number (1-based, patient turns only).")
+    heard: str = Field(min_length=1, max_length=200, description="What the ASR wrote.")
+    term: str = Field(min_length=1, max_length=120, description="The term from the Voice Agent's closed list.")
+
+
 class IntakeFields(Contract):
     """Key fields extracted from the intake conversation (Voice Agent output contract)."""
 
@@ -107,6 +115,11 @@ class IntakeFields(Contract):
     past_history: list[str] = Field(default_factory=list)
     missing_fields: list[str] = Field(
         default_factory=list, description="Fields the agent could not obtain by the end of the conversation."
+    )
+    asr_corrections: list[AsrCorrection] = Field(
+        default_factory=list, max_length=50, exclude_if=lambda value: not value,
+        description="Misheard names corrected before extraction. Values built on them are suggestions for staff "
+                    "to confirm, not the patient's exact words.",
     )
 
 

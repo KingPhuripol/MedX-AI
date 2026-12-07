@@ -72,6 +72,12 @@ class VoiceSettings(BaseSettings):
     """Extraction budget when the backend's deadline can't be read (it is read from the session record)."""
     extraction_provider: str = "qwen3.5-9b"
     """Gateway Provider name for extraction. Must be an own_model Provider for local_only sessions."""
+    asr_correction: bool = True
+    """Let the model correct misheard medicine and test names before extraction (correction.py). ASR only."""
+    asr_correction_share: float = Field(default=0.3, gt=0, lt=1)
+    """Most of the extraction budget the correction may use; extraction gets the rest."""
+    asr_correction_max_s: float = Field(default=15.0, gt=0)
+    """And never longer than this."""
     question_help: bool = False
     """Let the model pick the next question among the remaining ones (rules still decide what is asked)."""
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Contract 1.13.0
+
+- `IntakeFields` takes an optional `asr_corrections` list of `AsrCorrection` (`turn`, `heard`, `term`): misheard medicine names the Voice Agent corrected before extraction. A value built on one is a suggestion for staff to confirm, not the patient's exact words. The saved transcript and utterances stay as the ASR heard them.
+- The list is left out of the JSON when empty, so intake items saved before 1.13.0 keep their hashes.
+
 ## Contract 1.12.0
 
 - `Vitals` takes optional `supplemental_oxygen` and `consciousness` (ACVPU), the two NEWS2 inputs it lacked.

@@ -181,13 +181,20 @@ export function IntakeDetails({ transcript }: { transcript?: Schema<"ClinicalTex
     { label: t("Reported medications", "ยาที่ผู้ป่วยแจ้ง"), value: extracted.medications?.map((item) => item.name).join(", ") },
     { label: t("Past history", "ประวัติสุขภาพ"), value: extracted.past_history?.join(", ") },
   ].filter(({ value }) => value);
-  if (!details.length && !extracted.missing_fields?.length) return null;
+  const corrections = extracted.asr_corrections ?? [];
+  if (!details.length && !extracted.missing_fields?.length && !corrections.length) return null;
 
   return <section className="panel stack" aria-labelledby="intake-details-title">
     <div className={styles.heading}><h2 id="intake-details-title">{t("Details extracted from the transcript", "ข้อมูลที่สรุปจากบทสนทนา")}</h2></div>
     {!!details.length && <dl className={styles.measurements}>
       {details.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd lang={transcript.language}>{value}</dd></div>)}
     </dl>}
+    {!!corrections.length && <div className="notice" role="note">
+      <p>{t("Names corrected from speech recognition. Confirm with the patient:", "ชื่อยาที่ระบบแก้จากการถอดเสียง โปรดยืนยันกับผู้ป่วย:")}</p>
+      <ul>{corrections.map((c, i) => <li key={`${c.turn}-${i}`}>
+        <span lang={transcript.language}>“{c.heard}”</span> → <strong>{c.term}</strong>
+      </li>)}</ul>
+    </div>}
     {!!extracted.missing_fields?.length && <p className="muted">{t("Missing information", "ข้อมูลที่ยังขาด")} · {extracted.missing_fields.join(", ")}</p>}
   </section>;
 }

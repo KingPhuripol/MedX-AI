@@ -13,6 +13,7 @@ from .common import (
 from .data import (
     AllergyHistory,
     AllergyStatus,
+    AsrCorrection,
     ClinicalText,
     ConfirmedResult,
     Consciousness,

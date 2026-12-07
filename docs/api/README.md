@@ -3,7 +3,7 @@
 The [Clinical Front Door walkthrough](../clinical-front-door-walkthrough.md) follows a nurse, doctor and pharmacist through a synthetic visit and identifies each API call, event and model-backed step.
 
 For people who build the Clinical Dashboard and the Voice Agent. The current contract is
-**v1.12.0**. See [home medication review and screening](../tmt-reconciliation.md)
+**v1.13.0**. See [home medication review and screening](../tmt-reconciliation.md)
 for the catalogue and medication screening endpoints.
 
 - The contract is the source of truth for types: `src/medx_contracts/api.py` and the exported [`schemas/openapi.json`](../../schemas/openapi.json). Generate frontend types from it; don't copy them from here.

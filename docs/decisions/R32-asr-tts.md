@@ -4,6 +4,8 @@ Date: 2026-11-12. Basis: published evidence only, no benchmark run. Anything mar
 
 ## 1. Decision
 
+**Update 2026-12-07: the STT pick is superseded.** Pathumma (`nectec/Pathumma-stt-th-fastconformer-rnnt-large`, CC-BY-4.0, local) is now the input ASR: on synthetic clips it was far better than Typhoon ASR Realtime on English and mixed speech (WER 16% vs 98% on English). The worker also has an LLM correction step for misheard drug names. Wayu-Paxa-TTS-Edge's weights turned out to be CC-BY-NC, so it can't be the product TTS; Kokoro-Thai v1 (Apache-2.0) is the local candidate. See [voice ASR notes](../voice-asr-notes.md).
+
 | | Now (dev, no GPU, synthetic role-play) | Later (hospital audio, local) |
 |---|---|---|
 | **STT pick** | **Typhoon ASR Realtime** (local, CPU is enough). Bootstrap with **Paxa STT Lite** API only if the Typhoon wrapper is not ready in week 1 | Typhoon ASR Realtime, local |
@@ -66,7 +68,7 @@ Run STT (Typhoon Realtime, Whisper Turbo) and TTS (Wayu Edge vs Paxa) on them. P
 
 ## 4. Risks / open points
 
-- Code-switching: Typhoon ASR Realtime may write "CT" or "X-ray" in Thai script. Plan a term map in the extraction step; the paper has no medical evaluation.
+- Code-switching (confirmed 2026-12-07, see [voice ASR notes](../voice-asr-notes.md)): Typhoon ASR Realtime may write "CT" or "X-ray" in Thai script. Plan a term map in the extraction step; the paper has no medical evaluation.
 - Typhoon ASR Realtime has no LiveKit plugin or OpenAI-compatible server that I found, and streaming chunk latency is not published. Wrapper effort and latency are unverified. Paxa STT Lite is the stopgap.
 - Paxa is a young, beta, research-preview API: no benchmarks, no licence, no retention or enterprise terms stated. The project rule needs enterprise terms for external speech services, so confirm with Paxa before any non-synthetic use.
 - Wayu-Paxa-TTS-Edge weights, licence and streaming support are unconfirmed; if they fail, the local TTS path is open (OmniVoice is non-commercial). Check first.

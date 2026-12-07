@@ -618,6 +618,27 @@ export interface components {
          * @enum {string}
          */
         AllergyStatus: "present" | "confirmed_none" | "unknown";
+        /**
+         * AsrCorrection
+         * @description One misheard medicine or test name the Voice Agent corrected before extraction.
+         */
+        AsrCorrection: {
+            /**
+             * Turn
+             * @description Patient turn number (1-based, patient turns only).
+             */
+            turn: number;
+            /**
+             * Heard
+             * @description What the ASR wrote.
+             */
+            heard: string;
+            /**
+             * Term
+             * @description The term from the Voice Agent's closed list.
+             */
+            term: string;
+        };
         /** Body_upload_file_patients__patient_id__files_post */
         Body_upload_file_patients__patient_id__files_post: {
             /** File */
@@ -1696,6 +1717,11 @@ export interface components {
              * @description Fields the agent could not obtain by the end of the conversation.
              */
             missing_fields?: string[];
+            /**
+             * Asr Corrections
+             * @description Misheard names corrected before extraction. Values built on them are suggestions for staff to confirm, not the patient's exact words.
+             */
+            asr_corrections?: components["schemas"]["AsrCorrection"][];
         };
         /** ItemCreated */
         ItemCreated: {

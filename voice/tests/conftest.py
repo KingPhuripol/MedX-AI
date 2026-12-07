@@ -70,7 +70,7 @@ def settings(**kw: Any) -> VoiceSettings:
     base: dict[str, Any] = {
         "turn_timeout_s": 0.3, "rejoin_grace_s": 0.0, "join_timeout_s": 0.5, "expiry_margin_s": 0.0,
         "time_budget_s": 10.0, "max_turns": 12, "extraction_provider": OWN, "http_backoff_s": 0.0,
-        "tts": "text", "stt": "typhoon",
+        "tts": "text", "stt": "typhoon", "asr_correction": False,  # test_correction.py turns it on
     }
     base.update(kw)
     return VoiceSettings(**base)

@@ -870,7 +870,7 @@ def test_contract_1_1_0_additions():
     from medx_contracts.api import build_app
     from medx_contracts.common import CONTRACT_VERSION
 
-    assert CONTRACT_VERSION == "1.12.0"
+    assert CONTRACT_VERSION == "1.13.0"
     spec = build_app().openapi()
     assert spec["info"]["version"] == CONTRACT_VERSION
     download = spec["paths"]["/patients/{patient_id}/files/{sha256}"]["get"]
@@ -1082,3 +1082,15 @@ def test_contract_1_12_0_encounter_diagnosis():
     ):
         with pytest.raises(ValidationError):
             EncounterDiagnosis(**bad)
+
+
+def test_contract_1_13_0_asr_corrections_are_optional_and_keep_old_hashes():
+    """IntakeFields.asr_corrections stays out of the JSON when empty, so intake items from before keep their hashes."""
+    from medx_contracts.data import AsrCorrection, IntakeFields
+
+    assert set(IntakeFields().model_dump(mode="json")) == {
+        "chief_complaint", "onset", "symptoms", "allergies", "medications", "past_history", "missing_fields"}
+    fixed = IntakeFields(asr_corrections=[AsrCorrection(turn=2, heard="med foreman", term="metformin")])
+    assert fixed.model_dump(mode="json")["asr_corrections"] == [{"turn": 2, "heard": "med foreman", "term": "metformin"}]
+    with pytest.raises(ValidationError):
+        AsrCorrection(turn=0, heard="x", term="metformin")

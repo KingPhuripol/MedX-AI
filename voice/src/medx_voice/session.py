@@ -39,7 +39,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Protocol
@@ -57,6 +57,7 @@ from .backend_client import (
     safe_code,
 )
 from .config import VoiceSettings
+from .correction import Corrected, correct, to_contract
 from .intake import (
     CLOSING,
     GREETING,
@@ -74,6 +75,19 @@ from .terms import normalize_keeping_original
 from .tts import Line
 
 log = logging.getLogger("medx_voice.session")
+
+
+def _with_corrections(result: IntakeResult, corrected: Corrected) -> IntakeResult:
+    """The result with the ASR corrections in its IntakeFields (kept even if extraction failed), the correction
+    call's ids, and its tokens added to the usage."""
+    def plus(a: int | None, b: int | None) -> int | None:
+        return None if a is None and b is None else (a or 0) + (b or 0)
+    fields = result.fields
+    if corrected.corrections:
+        fields = fields.model_copy(update={"asr_corrections": to_contract(corrected.corrections)})
+    return replace(result, fields=fields, call_ids=[*corrected.call_ids, *result.call_ids],
+                   tokens_in=plus(corrected.tokens_in, result.tokens_in),
+                   tokens_out=plus(corrected.tokens_out, result.tokens_out), model=result.model or corrected.model)
 
 CLOSE_LINE_TIMEOUT_S = 8.0
 SUGGEST_TIMEOUT_S = 3.0
@@ -533,16 +547,37 @@ class IntakeSession:
             log.warning("session %s: %s before it started; saving the transcript", self.info.session_id,
                         EXTRACTION_TIMEOUT)
             return IntakeResult(timed_out, False, {})
+        deadline = asyncio.get_running_loop().time() + budget
+        corrected = await self._correct(budget)
         try:
-            async with asyncio.timeout(budget):
-                return await extract(self.gateway, self.settings.extraction_provider, self.said,
-                                     policy=self.info.data_policy, session_id=self.info.session_id,
-                                     unsure=self.dialogue.unsure_slots(),
-                                     unanswered=self.dialogue.unanswered_slots(), language=self.info.language)
+            async with asyncio.timeout_at(deadline):
+                result = await extract(self.gateway, self.settings.extraction_provider, corrected.said,
+                                       policy=self.info.data_policy, session_id=self.info.session_id,
+                                       unsure=self.dialogue.unsure_slots(),
+                                       unanswered=self.dialogue.unanswered_slots(), language=self.info.language)
+            return _with_corrections(result, corrected)
         except TimeoutError:
             log.warning("session %s: %s after %.0f s; saving the transcript", self.info.session_id,
                         EXTRACTION_TIMEOUT, budget)
-            return IntakeResult(timed_out, False, {})
+            return _with_corrections(IntakeResult(timed_out, False, {}), corrected)
+
+    async def _correct(self, budget: float) -> Corrected:
+        """ASR correction (correction.py) before extraction, only when an ASR was used, within
+        min(`asr_correction_max_s`, `asr_correction_share` of the extraction budget). It returns a corrected copy
+        for extraction only: `self.said`, and so the saved transcript and utterances Red-flag reads, stay as heard.
+        Out of time or failed, extraction reads the transcript as heard."""
+        as_heard = Corrected(self.said, [], [])
+        if not self.settings.asr_correction or self.settings.stt == "text" or self.gateway is None:
+            return as_heard
+        limit = min(self.settings.asr_correction_max_s, budget * self.settings.asr_correction_share)
+        try:
+            async with asyncio.timeout(limit):
+                return await correct(self.gateway, self.settings.extraction_provider, self.said,
+                                     policy=self.info.data_policy, session_id=self.info.session_id)
+        except TimeoutError:
+            log.warning("session %s: asr correction ran out of time; extracting from the transcript as heard",
+                        self.info.session_id)
+            return as_heard
 
     async def finalize(self) -> Outcome:
         """Extract, then one atomic finalize on the backend. Repeating it is safe and does nothing new."""

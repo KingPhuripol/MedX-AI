@@ -29,6 +29,8 @@ The Voice Agent (S1-R33) runs the patient intake conversation in a LiveKit room,
 | `tts.py` | Paxa TTS (streamed MP3 decoded with PyAV), pre-recorded prompt files, text-only; `Speaker` tries them in order |
 | `paxa.py` | The Paxa HTTP client (policy check on every call, https host allowlist, key only in the header, no redirects) |
 | `terms.py` | Thai-script English terms back to English (CT, X-ray, MRI, ECG, paracetamol...), keeping the original |
+| `correction.py` | ASR correction before extraction: the model proposes fixes for misheard medicine names, rules decide, and extraction reads a corrected copy |
+| `vocabulary.py` | The names correction may write: terms.py's list plus about 90 common drugs and allergens, with Thai spellings we wrote (not from TMT) |
 | `prompts/` | `manifest.json` (one entry per fixed line of the script) and `audio/` (git-ignored; no audio is committed) |
 
 ## Backend endpoints
@@ -77,6 +79,20 @@ The model sees the patient's turns numbered (`[P1]`, `[P2]`...; cut-off turns ar
 - `uncertain` and `missing` fields stay empty and are listed in `missing_fields` as `"<field>:uncertain"` or `"<field>"`.
 
 A malformed reply (after the Gateway's one repair) or any Gateway error saves the transcript with every field empty and listed in `missing_fields`, plus `extraction_failed` (and `extraction_timeout` when the deadline ran out). The session still completes, so the nurse gets the transcript.
+
+### ASR correction (7 Dec 2026)
+
+Before extraction, one Gateway call (`asr_correction`, same Provider and policy as extraction, no repair) asks the model which medicine names the ASR got wrong ("med foreman", "เพนนิซินลิน"), as (turn, heard, term) with the term from `vocabulary.py`. The model sees the whole transcript, staff questions included. Rules in `correction.py` then accept a fix only if:
+
+- the turn is finished and does not answer onset or severity;
+- `heard` is in the turn on word (or Thai syllable) boundaries, in one script, and does not already contain the English term;
+- `heard` has no digits, number words, negations or hedges, and is not only everyday English words ("morning", "kidney");
+- `heard` is close to the term by spelling and sound (Latin) or by folded Thai spelling, of similar length, and closer than to any other term by a margin. Terms with a short sound key (codeine, sulfa) also need a close spelling;
+- the corrected turn has the same numbers and negations as the turn as heard.
+
+Extraction reads the corrected copy. **The saved transcript and utterances stay as heard**, because Red-flag reads them and no model output may reach it (AGENTS.md hard rule 3). Kept fixes go in `IntakeFields.asr_corrections` (contract 1.13.0), and the nurse's intake panel lists them under "Names corrected from speech recognition. Confirm with the patient". The step is limited to `min(MEDX_VOICE_ASR_CORRECTION_MAX_S, MEDX_VOICE_ASR_CORRECTION_SHARE × extraction budget)`; out of time or on any model problem, extraction reads the transcript as heard. Typed sessions (`MEDX_VOICE_STT=text`) skip it.
+
+The rules cut down wrong fixes but cannot rule out a model mapping an English word to a drug that sounds like it; that is why every correction is shown to the nurse. On the 7 Dec 2026 POC clips, the rules alone (with a stand-in proposer) raised the drug and allergen names that pass the extraction rule from 35/50 to 47/50 for Pathumma, with no number or negation changed. It has not run with a live model yet.
 
 **Transcript.** Each patient line keeps the normalised text (terms.py) and, if normalisation changed it, the ASR's original next to it, so a reviewer can audit every term substitution: `patient: แพ้ penicillin ค่ะ [ASR: แพ้เพนิซิลลินค่ะ]` in `ClinicalText.text`. `utterances[]` hold the normalised text (partials prefixed `[partial]`).
 
@@ -226,6 +242,7 @@ All optional unless marked. Names only; never commit values. An empty value coun
 | `MEDX_VOICE_TURN_TIMEOUT_S`, `MEDX_VOICE_JOIN_TIMEOUT_S`, `MEDX_VOICE_REJOIN_GRACE_S`, `MEDX_VOICE_EXPIRY_MARGIN_S` | 25, 120, 15, 20 | Waits, in seconds |
 | `MEDX_VOICE_EXTRACTION_PROVIDER` | `qwen3.5-9b` | Gateway Provider for extraction (and question help) |
 | `MEDX_VOICE_EXTRACTION_SAVE_RESERVE_S`, `MEDX_VOICE_EXTRACTION_FALLBACK_S` | 20, 90 | Extraction stops this long before the backend's `extracting_deadline`; the deadline assumed (from `extracting`) if it can't be read |
+| `MEDX_VOICE_ASR_CORRECTION`, `MEDX_VOICE_ASR_CORRECTION_MAX_S`, `MEDX_VOICE_ASR_CORRECTION_SHARE` | `true`, 15, 0.3 | ASR correction before extraction, and its time limit |
 | `MEDX_VOICE_QUESTION_HELP` | `false` | Let the model pick the next remaining question |
 | `MEDX_VOICE_STT` | `text` | `text`, `typhoon`, `openthai` or `paxa` |
 | `MEDX_VOICE_TYPHOON_MODEL`, `MEDX_VOICE_TYPHOON_DEVICE` | `typhoon-ai/typhoon-asr-realtime`, `cpu` | Device `cpu` or `cuda` |
