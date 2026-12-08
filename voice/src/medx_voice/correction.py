@@ -57,7 +57,7 @@ from .vocabulary import VOCABULARY
 
 log = logging.getLogger("medx_voice.correction")
 
-PROMPT_REVISION = "asr-correction-2"
+PROMPT_REVISION = "asr-correction-3"
 LATIN_MIN = 0.45
 """Least spelling similarity of a Latin span to the English term (squashed, lower case). On 32 synthetic clips
 (7 Dec 2026) real ASR errors scored 0.48-0.92."""
@@ -127,8 +127,11 @@ SYSTEM = (
     "'med foreman' for metformin) or in Thai script (e.g. 'เพนิซินลิน' for penicillin). For each such mistake, "
     "give the turn number, the exact misheard words copied from that turn, and the correct term from the list. "
     "Copy only the misheard name itself. Only fix a medicine name. Never change numbers, doses, units, "
-    "'no'/'not'/'ไม่', or any other word. If a name is already correct, or you are not sure which term was "
-    "meant, leave it out. Reply with JSON only; an empty list is a good answer.\n\nTerms: " + ", ".join(TERMS)
+    "'no'/'not'/'ไม่', or any other word. Propose a fix whenever a word in a patient turn sounds like a listed "
+    "term, even if it is also an ordinary Thai or English word (e.g. 'เมฆ' in 'เมฆฟอมิล' for metformin): rules check "
+    "every fix and the nurse confirms it. Leave a name out only if it is already correct or could be two different "
+    "terms. Reply with JSON only; an empty list is a good answer when no name was misheard.\n\nTerms: "
+    + ", ".join(TERMS)
 )
 
 
