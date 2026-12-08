@@ -161,7 +161,7 @@ cd voice && MEDX_VOICE_BACKEND_URL=http://localhost:8000 \
 docker compose --profile voice up --build voice
 ```
 
-The worker checks its configuration at startup (`dev`, `start`): LiveKit keys, the service token and the STT backend (e.g. `typhoon` without the `asr` extra stops here, not on the first call). In compose it gets only the variables listed in the `voice` service, never the whole `.env`.
+The worker checks its configuration at startup (`dev`, `start`): LiveKit keys, the service token and the STT backend (e.g. `visai` without `MEDX_VOICE_VISAI_API_KEY`, or `typhoon` without the `asr` extra, stops here, not on the first call). In compose it gets only the variables listed in the `voice` service, never the whole `.env`.
 
 The worker reads `MEDX_GATEWAY_*` for extraction, like the Gateway (see [gateway/README.md](../gateway/README.md)). `MEDX_VOICE_EXTRACTION_PROVIDER` names the Provider (default `qwen3.5-9b`), and `MEDX_VOICE_MEANING_CHECK_PROVIDER` the one for the meaning check (default: the same); for `local_only` sessions both must be own-model Providers whose base URL is on `MEDX_GATEWAY_LOCAL_ONLY_ALLOWLIST`.
 
@@ -169,10 +169,14 @@ The worker reads `MEDX_GATEWAY_*` for extraction, like the Gateway (see [gateway
 
 | `MEDX_VOICE_STT` | Model | Where it runs | Notes |
 |---|---|---|---|
-| `text` (default) | none | The patient's client sends typed answers as data messages on topic `medx.patient_text` (`{"text": "..."}`), from the speaker identity only | Works in the base image; nothing leaves the worker |
+| `visai` (default) | VISAI OpenSpeech offline (`VISAI-AI/visai-openspeech-offline-flash-preview`), 337M FastConformer encoder with a CTC head and an attention decoder, CC-BY-SA-4.0, ONNX | VISAI's own inference server (Apache-2.0) on a machine we control: the compose service `visai-asr` (`MEDX_VOICE_VISAI_URL`, default `http://127.0.0.1:18082`; compose `http://visai-asr:8000`) | Needs `MEDX_VOICE_VISAI_API_KEY`. `local_only` sessions need the URL on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`. No extra in the worker image |
+| `text` | none | The patient's client sends typed answers as data messages on topic `medx.patient_text` (`{"text": "..."}`), from the speaker identity only | Nothing leaves the worker |
+| `pathumma` | Pathumma (`nectec/Pathumma-stt-th-fastconformer-rnnt-large`), 114M FastConformer-Transducer, CC-BY-4.0 | In the worker process, like Typhoon | The pick from 7 to 8 Dec 2026. Needs the `asr` extra |
 | `typhoon` | Typhoon ASR Realtime (`typhoon-ai/typhoon-asr-realtime`, formerly `scb10x/...`), 114M FastConformer-Transducer, CC-BY-4.0 | In the worker process, CPU (default) or one GPU by UUID | Needs `uv sync --extra asr` (NeMo 2.7.3 + torch). Imported lazily |
 | `openthai` | `iapp/OpenThai2.0-ASR-Streaming`, 0.64B cache-aware streaming FastConformer-RNNT, OpenMDW-1.1 | Its reference server on a machine we control (`MEDX_VOICE_OPENTHAI_URL`, default `ws://127.0.0.1:18081/v1/live`) | `local_only` sessions need the URL on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`. About 6.5 GB RAM on CPU |
 | `paxa` | Paxa STT Lite (`paxa-stt-lite-v1-preview`), per utterance | Paxa's API | `external_allowed` sessions only; needs `PAXA_API_KEY` |
+
+**VISAI (the pick since 8 Dec 2026).** On the 27 synthetic clips it found 39 of 50 drug and allergen names against Pathumma's 28, with 2% CER on Thai and mixed speech and 6% WER on English ([voice ASR notes](../docs/voice-asr-notes.md)). It is a separate server rather than in-process because the model is 3.3 GB (fp32 ONNX): one server serves every session, instead of each job process loading it. The worker is its client (`VisaiTranscriber`): `ChunkedSTT` cuts each utterance, and it goes to `POST /v1/transcribe` as WAV with `mode=decoder&decode=beam&lang=auto` (the card's Performance setup) and a Bearer key. `lang=auto` because `lang=th` made the decoder write English speech in Thai script. `MEDX_VOICE_VISAI_MODE=ctc` is the fastest setup (Flash) but found only 23 of 50 names. Redirects are refused and no proxy is used. The model's licence is CC-BY-SA-4.0: using it in a service is fine with credit ("VISAI OpenSpeech by VISAI AI"); a model fine-tuned from it must be shared under the same licence.
 
 **Why Typhoon in-process.** Of the two local options in the brief (in-process, or a small ASR service the worker calls), in-process is simpler and keeps audio on our machines just as well: there is no extra container, port or protocol, and the audio never leaves the worker process. The model is small enough for CPU, and LiveKit Agents' `prewarm` loads it once per job process (a load failure stops the process; there is no silent fallback). LiveKit Agents would keep up to 4 warm processes in production, each loading Typhoon, so the worker sets `MEDX_VOICE_NUM_IDLE_PROCESSES` (default 1) and reports its load as running sessions / `MEDX_VOICE_MAX_JOBS` (default 2, full at 1.0). Its model card shows only file transcription, so `ChunkedSTT` streams it: an energy VAD (20 ms frames, RMS threshold `MEDX_VOICE_VAD_THRESHOLD`) cuts utterances at `MEDX_VOICE_ENDPOINT_SILENCE_S` of silence; the open utterance is re-transcribed every `MEDX_VOICE_PARTIAL_INTERVAL_S` for partials and once more for the final. Re-transcribing costs more CPU than true streaming; if that is too slow, OpenThai's server or NeMo cache-aware streaming is the next step.
 
@@ -182,7 +186,7 @@ STT events carry the ASR's own text. The session applies `terms.py` (ซีท�
 
 ### Pathumma (or Typhoon) on CPU (laptop)
 
-Pathumma (`nectec/Pathumma-stt-th-fastconformer-rnnt-large`, CC-BY-4.0) is the ASR pick since 7 Dec 2026 (R32, [voice ASR notes](../docs/voice-asr-notes.md)): it writes English drug names in Latin script, where Typhoon ASR Realtime writes them as Thai-script noise. Both are NeMo FastConformer RNN-T models and run through the same code; `MEDX_VOICE_STT=typhoon` still selects Typhoon.
+Pathumma (`nectec/Pathumma-stt-th-fastconformer-rnnt-large`, CC-BY-4.0) was the ASR pick from 7 Dec 2026 until VISAI replaced it on 8 Dec (R32, [voice ASR notes](../docs/voice-asr-notes.md)). It still runs in process for a machine without the VISAI server: it writes English drug names in Latin script, where Typhoon ASR Realtime writes them as Thai-script noise. Both are NeMo FastConformer RNN-T models and run through the same code; `MEDX_VOICE_STT=typhoon` still selects Typhoon.
 
 ```bash
 cd voice
@@ -254,12 +258,14 @@ All optional unless marked. Names only; never commit values. An empty value coun
 | `MEDX_VOICE_EXTRACTION_SAVE_RESERVE_S`, `MEDX_VOICE_EXTRACTION_FALLBACK_S` | 20, 90 | Extraction stops this long before the backend's `extracting_deadline`; the deadline assumed (from `extracting`) if it can't be read |
 | `MEDX_VOICE_ASR_CORRECTION`, `MEDX_VOICE_ASR_CORRECTION_MAX_S`, `MEDX_VOICE_ASR_CORRECTION_SHARE` | `true`, 15, 0.3 | ASR correction before extraction, and its time limit |
 | `MEDX_VOICE_QUESTION_HELP` | `false` | Let the model pick the next remaining question |
-| `MEDX_VOICE_STT` | `text` | `text`, `pathumma` (the ASR pick), `typhoon`, `openthai` or `paxa` |
+| `MEDX_VOICE_STT` | `visai` | `visai` (the ASR pick), `text`, `pathumma`, `typhoon`, `openthai` or `paxa` |
+| `MEDX_VOICE_VISAI_URL`, `MEDX_VOICE_VISAI_API_KEY` | `http://127.0.0.1:18082` (compose: `http://visai-asr:8000`), none | The VISAI server and its key (the server's `SPEECH_API_KEY`; compose gives both services the same one) |
+| `MEDX_VOICE_VISAI_MODE`, `MEDX_VOICE_VISAI_DECODE`, `MEDX_VOICE_VISAI_LANG` | `decoder`, `beam`, `auto` | `ctc` (Flash) or `decoder`; `beam` (Performance) or `greedy` (Normal) |
 | `MEDX_VOICE_PATHUMMA_MODEL` | `nectec/Pathumma-stt-th-fastconformer-rnnt-large` | Hub id or a local `.nemo` path |
 | `MEDX_VOICE_TYPHOON_MODEL`, `MEDX_VOICE_TYPHOON_DEVICE` | `typhoon-ai/typhoon-asr-realtime`, `cpu` | Device `cpu` or `cuda`, for either NeMo model |
 | `MEDX_VOICE_CUDA_UUID` | none | Full physical UUID of GPU 0, 1 or 2 for `cuda`. Never GPU 3 |
 | `MEDX_VOICE_OPENTHAI_URL`, `MEDX_VOICE_OPENTHAI_LATENCY_MS` | `ws://127.0.0.1:18081/v1/live`, 560 | |
-| `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST` | empty (compose: `ws://localhost:7880,http://livekit:7880,ws://127.0.0.1:7880,http://backend:8000`) | Comma-separated base URLs of machines we control, read by the worker and the backend. A `local_only` session needs the worker's LiveKit URLs and `MEDX_VOICE_BACKEND_URL` here, the backend's `MEDX_LIVEKIT_URL` and server API URL, and a network ASR (OpenThai) too. Empty: every `local_only` session is refused |
+| `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST` | empty (compose: `ws://localhost:7880,http://livekit:7880,ws://127.0.0.1:7880,http://backend:8000,http://visai-asr:8000`) | Comma-separated base URLs of machines we control, read by the worker and the backend. A `local_only` session needs the worker's LiveKit URLs and `MEDX_VOICE_BACKEND_URL` here, the backend's `MEDX_LIVEKIT_URL` and server API URL, and a network ASR (VISAI, OpenThai) too. Empty: every `local_only` session is refused |
 | `MEDX_VOICE_VAD_THRESHOLD`, `MEDX_VOICE_ENDPOINT_SILENCE_S`, `MEDX_VOICE_PARTIAL_INTERVAL_S`, `MEDX_VOICE_TURN_SILENCE_S` | 0.015, 0.8, 0.6, 1.5 | Chunked STT and turn taking |
 | `MEDX_VOICE_TTS` | `auto` | See above |
 | `PAXA_API_KEY` | none | Paxa; synthetic `external_allowed` sessions only |
@@ -272,7 +278,7 @@ All optional unless marked. Names only; never commit values. An empty value coun
 ## Docker
 
 - `voice/Dockerfile` copies explicit paths only (`voice/src`, `voice/prompts`, the lock files), never the whole folder. `.dockerignore` excludes every `.env*` file at any depth.
-- The base image has no local ASR, and its default STT is `text`. Build with `MEDX_VOICE_EXTRAS=asr` and set `MEDX_VOICE_STT=pathumma` (or `typhoon`).
+- The base image has no local ASR model. Its default STT is `visai`, a client of the `visai-asr` service, which `docker compose --profile voice up` starts too (it downloads the model on first start, about 3.3 GB). Set `MEDX_VOICE_VISAI_API_KEY` in `.env`. For an in-process model, build with `MEDX_VOICE_EXTRAS=asr` and set `MEDX_VOICE_STT=pathumma` (or `typhoon`).
 - The compose `voice` service gets an explicit list of variables (compose fills them from `.env`; one with no value is passed only if set), never `env_file: .env`.
 
 ## Review findings, 18 Nov 2026

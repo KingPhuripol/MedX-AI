@@ -1,6 +1,6 @@
 # Voice Agent worker image. Build from the repo root, because the contract (../) and the Gateway (../gateway)
 # are path dependencies:
-#   docker build -f voice/Dockerfile .                                  # base worker (no local ASR; STT "text")
+#   docker build -f voice/Dockerfile .                                  # base worker (STT "visai": the visai-asr service)
 #   docker build -f voice/Dockerfile --build-arg VOICE_EXTRAS=asr .     # with Typhoon ASR (NeMo + torch, large)
 # No model weights are baked in: Typhoon downloads on first load into the cache volume (see voice/README.md).
 FROM ghcr.io/astral-sh/uv:0.11.26 AS uv
@@ -35,8 +35,9 @@ COPY voice/prompts /app/voice/prompts
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev ${VOICE_EXTRAS:+--extra ${VOICE_EXTRAS}}
 
-# The default STT is typed text, which needs no ASR. With the asr extra, set MEDX_VOICE_STT=pathumma (CPU by
-# default). The worker checks the configured STT at startup and refuses to start if it can't work.
+# The default STT is visai, a client of the visai-asr compose service: no model in this image. With the asr extra,
+# MEDX_VOICE_STT=pathumma runs a model in process (CPU by default). The worker checks the configured STT at startup
+# and refuses to start if it can't work.
 ENV PATH="/app/voice/.venv/bin:$PATH" \
     HF_HOME=/home/medx/.cache/huggingface
 RUN useradd --create-home --uid 10001 medx && install -d -o medx -g medx /home/medx/.cache /home/medx/var

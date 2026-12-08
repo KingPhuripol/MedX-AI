@@ -1,4 +1,5 @@
-"""STT and TTS: the Paxa data-policy rule, TTS fallbacks, MP3 decoding, chunked streaming, the OpenThai client."""
+"""STT and TTS: the Paxa data-policy rule, TTS fallbacks, MP3 decoding, chunked streaming, the OpenThai and VISAI
+clients."""
 
 from __future__ import annotations
 
@@ -34,6 +35,8 @@ from medx_voice.speech import (
     SttUnavailable,
     TypedInput,
     TyphoonTranscriber,
+    VisaiError,
+    VisaiTranscriber,
     check_gpu_selection,
     check_stt_ready,
     make_stt,
@@ -353,6 +356,83 @@ async def test_openthai_checks_the_allowlist_again_before_streaming():
         await collect(stt.stream(audio(tone(0.1)), language="th"))
 
 
+VISAI_KEY = SecretStr("visai-test-key-not-real")
+VISAI_URL = "http://127.0.0.1:18082"
+
+
+def visai_http(handler: Callable[[httpx.Request], httpx.Response]) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False)
+
+
+async def test_visai_client_posts_each_utterance_as_wav_with_the_configured_setup():
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"text": "กินพาราเซตามอล", "windows": 1})
+
+    t = VisaiTranscriber(VISAI_URL + "/", api_key=VISAI_KEY, allowlist=[VISAI_URL], http=visai_http(handler))
+    assert await t.transcribe(tone(0.2), language="th") == "กินพาราเซตามอล"
+    request = seen[0]
+    assert str(request.url).startswith("http://127.0.0.1:18082/v1/transcribe?")
+    assert dict(request.url.params) == {"mode": "decoder", "decode": "beam", "lang": "auto"}
+    assert request.headers["authorization"] == "Bearer visai-test-key-not-real"
+    with wave.open(io.BytesIO(request.content)) as w:
+        assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (SAMPLE_RATE, 1, 2)
+        assert w.readframes(w.getnframes()) == tone(0.2)
+    assert t.name == "visai-decoder-beam" and t.external is False
+
+    ctc = VisaiTranscriber(VISAI_URL, api_key=VISAI_KEY, allowlist=[VISAI_URL], mode="ctc", http=visai_http(handler))
+    await ctc.transcribe(tone(0.2), language="th")
+    assert dict(seen[1].url.params) == {"mode": "ctc"}  # the server refuses decoder-only options for ctc
+
+
+async def test_visai_errors_never_carry_the_reply_or_follow_a_redirect():
+    replies = iter([httpx.Response(500, text="secret transcript"), httpx.Response(200, json={"nope": 1}),
+                    httpx.Response(200, json={"text": 5}),
+                    httpx.Response(307, headers={"Location": "http://evil.test/v1/transcribe"})])
+    t = VisaiTranscriber(VISAI_URL, api_key=VISAI_KEY, allowlist=[VISAI_URL],
+                         http=visai_http(lambda request: next(replies)))
+    with pytest.raises(VisaiError, match="HTTP 500") as e:
+        await t.transcribe(tone(0.1), language="th")
+    assert "secret" not in str(e.value)
+    with pytest.raises(VisaiError, match="no text"):
+        await t.transcribe(tone(0.1), language="th")
+    with pytest.raises(VisaiError, match="not a string"):
+        await t.transcribe(tone(0.1), language="th")
+    with pytest.raises(VisaiError, match="HTTP 307"):
+        await t.transcribe(tone(0.1), language="th")
+    with pytest.raises(ValueError, match="redirects"):
+        VisaiTranscriber(VISAI_URL, api_key=VISAI_KEY, allowlist=[VISAI_URL],
+                         http=httpx.AsyncClient(follow_redirects=True))
+
+
+async def test_visai_gets_local_only_audio_only_from_an_allowlisted_url():
+    with pytest.raises(NetworkAsrRefused):
+        VisaiTranscriber(VISAI_URL, api_key=VISAI_KEY)                                  # empty allowlist
+    with pytest.raises(NetworkAsrRefused):
+        VisaiTranscriber(VISAI_URL, api_key=VISAI_KEY, allowlist=["http://127.0.0.1:18083"])
+    with pytest.raises(NetworkAsrRefused):
+        VisaiTranscriber("ws://127.0.0.1:18082", api_key=VISAI_KEY, policy=DataPolicy.EXTERNAL_ALLOWED)
+    VisaiTranscriber("https://asr.example.test", api_key=VISAI_KEY, policy=DataPolicy.EXTERNAL_ALLOWED)
+
+    t = VisaiTranscriber(VISAI_URL, api_key=VISAI_KEY, allowlist=[VISAI_URL],
+                         http=visai_http(lambda request: pytest.fail("must not send")))
+    t._allowlist = ()  # e.g. a bug that reuses a client with another configuration
+    with pytest.raises(NetworkAsrRefused):
+        await t.transcribe(tone(0.1), language="th")
+
+    s = settings(stt="visai", visai_url=VISAI_URL, visai_api_key="k")
+    with pytest.raises(SttUnavailable) as e:
+        make_stt(s, LOCAL)
+    assert e.value.code == "stt_not_allowed"
+    ok = settings(stt="visai", visai_url=VISAI_URL, visai_api_key="k", local_only_allowlist=VISAI_URL)
+    stt = make_stt(ok, LOCAL)
+    assert isinstance(stt, ChunkedSTT) and isinstance(stt.transcriber, VisaiTranscriber)
+    with pytest.raises(SttUnavailable, match="VISAI_API_KEY"):
+        make_stt(settings(stt="visai", local_only_allowlist=VISAI_URL), LOCAL)
+
+
 def test_websocket_redirects_are_refused():
     from websockets.datastructures import Headers
     from websockets.exceptions import InvalidStatus
@@ -416,13 +496,18 @@ async def test_paxa_redirect_is_an_error_not_followed():
 # ---------------------------------------------------------------- the default STT and startup checks
 
 
-def test_default_stt_is_typed_text_and_needs_no_asr_extra():
+def test_default_stt_is_visai_and_needs_no_asr_extra():
     from medx_voice.config import VoiceSettings
 
     s = VoiceSettings()
-    assert s.stt == "text" and s.typhoon_device == "cpu" and s.local_only_allowlist == []
-    check_stt_ready(s)  # nothing to import, nothing to reach
-    assert isinstance(make_stt(s, LOCAL), TypedInput)
+    assert s.stt == "visai" and (s.visai_mode, s.visai_decode, s.visai_lang) == ("decoder", "beam", "auto")
+    assert s.typhoon_device == "cpu" and s.local_only_allowlist == []
+    with pytest.raises(SttUnavailable, match="VISAI_API_KEY"):
+        check_stt_ready(s)  # fails at startup, not on the first patient
+    keyed = VoiceSettings(visai_api_key="k", local_only_allowlist="http://127.0.0.1:18082")
+    check_stt_ready(keyed)  # nothing to import, nothing to reach until a session
+    assert isinstance(make_stt(keyed, LOCAL).transcriber, VisaiTranscriber)
+    assert isinstance(make_stt(VoiceSettings(stt="text"), LOCAL), TypedInput)
     assert "nemo" not in sys.modules and "torch" not in sys.modules
 
 
@@ -434,6 +519,11 @@ def test_startup_check_fails_loudly_for_a_missing_backend():
         check_stt_ready(settings(stt="paxa"))
     with pytest.raises(SttUnavailable, match="ws://"):
         check_stt_ready(settings(stt="openthai", openthai_url="http://127.0.0.1:18081/v1/live"))
+    with pytest.raises(SttUnavailable, match="VISAI_API_KEY"):
+        check_stt_ready(settings(stt="visai"))
+    with pytest.raises(SttUnavailable, match="http://"):
+        check_stt_ready(settings(stt="visai", visai_url="ws://127.0.0.1:18082", visai_api_key="k"))
+    check_stt_ready(settings(stt="visai", visai_api_key="k"))  # not on the allowlist: a warning, not fatal
     present = lambda name: object()
     with pytest.raises(GpuSelectionError):
         check_stt_ready(settings(stt="typhoon", typhoon_device="cuda", cuda_uuid="0"), find_spec=present)

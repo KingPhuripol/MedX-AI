@@ -146,6 +146,6 @@ jobs:
           if ! curl -fsS --max-time 4 --retry 20 --retry-all-errors --retry-delay 1 "$MEDX_BACKEND_URL/health/ready" \
             || ! curl -fsS --max-time 4 --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:3015/login > /dev/null \
             || ! npm --prefix frontend run test:e2e; then
-            tail -100 "$RUNNER_TEMP/medx-backend.log" "$RUNNER_TEMP/medx-frontend.log"
+            tail -n 100 "$RUNNER_TEMP/medx-backend.log" "$RUNNER_TEMP/medx-frontend.log"
             exit 1
           fi

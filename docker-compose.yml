@@ -10,8 +10,8 @@ name: medx
 # MEDX_VOICE_LOCAL_ONLY_ALLOWLIST: base URLs of machines we control. The backend and the voice worker read the same
 # list: a local_only session runs only if the backend's two LiveKit URLs (the browser's ws://localhost:7880 and its
 # server API URL http://livekit:7880) and the worker's (ws://127.0.0.1:7880, http://backend:8000) are all on it.
-# If you set it in .env, keep all four (plus any ASR server).
-x-local-only-allowlist: &local_only_allowlist ${MEDX_VOICE_LOCAL_ONLY_ALLOWLIST:-ws://localhost:7880,http://livekit:7880,ws://127.0.0.1:7880,http://backend:8000}
+# If you set it in .env, keep all four plus the ASR server (http://visai-asr:8000 by default).
+x-local-only-allowlist: &local_only_allowlist ${MEDX_VOICE_LOCAL_ONLY_ALLOWLIST:-ws://localhost:7880,http://livekit:7880,ws://127.0.0.1:7880,http://backend:8000,http://visai-asr:8000}
 
 x-gateway-environment: &gateway_environment
   MEDX_GATEWAY_PROVIDERS_FILE: /etc/medx/providers.json
@@ -179,9 +179,10 @@ services:
   # dispatched jobs. It gets only the variables listed here, never the whole .env: compose reads .env to fill
   # them in, and a variable with no value below is passed only if it is set. Needs MEDX_VOICE_SERVICE_TOKEN (a
   # voice_agent service account, see voice/README.md) and the LiveKit pair; MEDX_GATEWAY_* for extraction.
-  # PAXA_API_KEY is optional and only used for synthetic external_allowed sessions. The base image has no local
-  # ASR and defaults to typed text (MEDX_VOICE_STT=text); build with MEDX_VOICE_EXTRAS=asr and set
-  # MEDX_VOICE_STT=pathumma (the ASR pick) or typhoon, or set MEDX_VOICE_STT=openthai with MEDX_VOICE_LOCAL_ONLY_ALLOWLIST.
+  # PAXA_API_KEY is optional and only used for synthetic external_allowed sessions. Speech-to-text defaults to
+  # VISAI OpenSpeech (MEDX_VOICE_STT=visai, the ASR pick): the visai-asr service below, reached with
+  # MEDX_VOICE_VISAI_API_KEY, which both services read. MEDX_VOICE_STT=text takes typed answers instead; pathumma or
+  # typhoon need an image built with MEDX_VOICE_EXTRAS=asr; openthai needs its URL on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST.
   # local_only sessions run only if the LiveKit URL and the backend URL below are on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST
   # (the shared list at the top of this file). MEDX_VOICE_NUM_IDLE_PROCESSES (1) and MEDX_VOICE_MAX_JOBS (2) bound
   # how many job processes load the NeMo ASR model.
@@ -209,6 +210,11 @@ services:
       MEDX_VOICE_TYPHOON_MODEL:
       MEDX_VOICE_TYPHOON_DEVICE:
       MEDX_VOICE_CUDA_UUID:
+      MEDX_VOICE_VISAI_URL: ${MEDX_VOICE_VISAI_URL:-http://visai-asr:8000}
+      MEDX_VOICE_VISAI_API_KEY:
+      MEDX_VOICE_VISAI_MODE:
+      MEDX_VOICE_VISAI_DECODE:
+      MEDX_VOICE_VISAI_LANG:
       MEDX_VOICE_OPENTHAI_URL:
       MEDX_VOICE_LOCAL_ONLY_ALLOWLIST: *local_only_allowlist
       MEDX_VOICE_NUM_IDLE_PROCESSES:
@@ -229,8 +235,28 @@ services:
       backend:
         condition: service_healthy
 
+  # VISAI OpenSpeech inference server (Apache-2.0), the voice worker's speech-to-text (R32). Built from VISAI's
+  # repository at a pinned commit; on first start it downloads the offline model (CC-BY-SA-4.0, about 3.3 GB) at a
+  # pinned revision into visai-models. CPU, fp32. Its API key is MEDX_VOICE_VISAI_API_KEY (pick any long random
+  # string; the worker sends it as a Bearer token). Not published on the host: only the worker reaches it.
+  visai-asr:
+    profiles: ["voice"]
+    build:
+      context: https://github.com/visai-ai/visai-openspeech-inference-server.git#b8267a63330d70d369c2fe6846fece6ea7aa8eac
+      dockerfile: Dockerfile.cpu
+    environment:
+      SPEECH_API_KEY: ${MEDX_VOICE_VISAI_API_KEY:-}
+      MODEL_REPO: VISAI-AI/visai-openspeech-offline-flash-preview
+      MODEL_REVISION: 4c049bb13b5a85accd25cfb3bef8c29aa7a926a8
+      MODES: decoder,ctc
+      DECODES: greedy,beam
+      PRECISIONS: fp32
+    volumes:
+      - visai-models:/models
+
 volumes:
   postgres-data:
   s3-data:
   voice-models:
   voice-calls:
+  visai-models:

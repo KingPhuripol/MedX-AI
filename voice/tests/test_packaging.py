@@ -45,7 +45,7 @@ def test_compose_livekit_ships_no_usable_keys_and_binds_locally():
 
 
 def test_empty_secret_variables_count_as_unset(monkeypatch):
-    for name in ("PAXA_API_KEY", "MEDX_VOICE_SERVICE_TOKEN", "MEDX_VOICE_CUDA_UUID"):
+    for name in ("PAXA_API_KEY", "MEDX_VOICE_SERVICE_TOKEN", "MEDX_VOICE_CUDA_UUID", "MEDX_VOICE_VISAI_API_KEY"):
         monkeypatch.setenv(name, "")
     s = VoiceSettings()
-    assert s.paxa_api_key is None and s.service_token is None and s.cuda_uuid is None
+    assert s.paxa_api_key is None and s.service_token is None and s.cuda_uuid is None and s.visai_api_key is None

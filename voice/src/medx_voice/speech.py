@@ -1,9 +1,16 @@
-"""Speech to text: one small protocol and three adapters (R32).
+"""Speech to text: one small protocol and its adapters (R32).
 
 Audio in is 16-bit little-endian mono PCM at 16 kHz (`SAMPLE_RATE`); the LiveKit transport resamples to it.
 Events out are partials (the open utterance so far, may change) and finals (one finished utterance).
 
 Adapters:
+- `visai` (default, the ASR pick, R32, 8 Dec 2026): VISAI OpenSpeech offline (`VISAI-AI/visai-openspeech-offline-flash-preview`,
+  337M FastConformer encoder with a CTC head and an attention decoder, CC-BY-SA-4.0, ONNX). It runs in VISAI's own
+  inference server (`github.com/visai-ai/visai-openspeech-inference-server`, Apache-2.0) on a machine we control,
+  so the 3.3 GB model loads once for every session rather than in each job process. This adapter is its client:
+  each utterance cut by `ChunkedSTT` goes to `POST /v1/transcribe` as WAV. Default setup: attention decoder with
+  beam search and automatic language (the card's Performance setup); forcing `lang=th` made it write English speech
+  in Thai script.
 - `typhoon`: Typhoon ASR Realtime (`typhoon-ai/typhoon-asr-realtime`, formerly `scb10x/...`), a 114M NeMo
   FastConformer-Transducer, **in the worker process** behind the `asr` extra. CPU is enough. Picked over a
   separate ASR service because it is the simpler of the two that keeps audio on our machines: no extra
@@ -19,7 +26,7 @@ Adapters:
 - `paxa`: Paxa STT Lite (`POST /v1/stt`) per utterance behind the same VAD, as R32's bootstrap. External,
   so only for synthetic `external_allowed` sessions; `make_stt` and the client both refuse otherwise.
 
-- `text` (default): no ASR at all; the patient's answers arrive as typed data messages (`TypedInput`).
+- `text`: no ASR at all; the patient's answers arrive as typed data messages (`TypedInput`).
 
 Events carry the ASR's own text. `normalize_terms` (terms.py) is applied later, by the session, which keeps
 the original next to the normalised text so a reviewer can audit every term substitution.
@@ -43,11 +50,13 @@ from collections.abc import AsyncIterable, AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
+import httpx
 from medx_contracts.common import DataPolicy
 from medx_gateway.registry import base_url_allowed
+from pydantic import SecretStr
 
 from .config import NEMO_STT, VoiceSettings, nemo_model
-from .paxa import PaxaClient, check_base_url
+from .paxa import PaxaClient, check_base_url, pcm_to_wav
 from .policy import SessionRecord, require_external
 
 log = logging.getLogger("medx_voice.speech")
@@ -366,11 +375,12 @@ class NetworkAsrRefused(PermissionError):
     """A network ASR may not receive this session's audio (local_only and not on the allowlist)."""
 
 
-def check_network_asr(url: str, policy: DataPolicy, allowlist: list[str] | tuple[str, ...]) -> None:
+def check_network_asr(url: str, policy: DataPolicy, allowlist: list[str] | tuple[str, ...],
+                      schemes: tuple[str, ...] = ("ws", "wss")) -> None:
     """local_only audio goes to a network ASR only if its URL is on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST (fail closed)."""
     scheme = url.split(":", 1)[0].lower()
-    if scheme not in ("ws", "wss"):
-        raise NetworkAsrRefused("the network ASR URL must be ws:// or wss://")
+    if scheme not in schemes:
+        raise NetworkAsrRefused(f"the network ASR URL must be {' or '.join(f'{x}://' for x in schemes)}")
     if policy is DataPolicy.LOCAL_ONLY and not base_url_allowed(url, list(allowlist)):
         raise NetworkAsrRefused("refused: local_only audio and the ASR URL is not on "
                                 "MEDX_VOICE_LOCAL_ONLY_ALLOWLIST")
@@ -475,6 +485,57 @@ def _parse_live(raw: str | bytes) -> tuple[str, str]:
     return kind, text if isinstance(text, str) else ""
 
 
+# ---------------------------------------------------------------- (e) VISAI OpenSpeech, local server
+
+
+class VisaiError(RuntimeError):
+    """A VISAI ASR call failed. The message holds the HTTP status or error type only, never audio or text."""
+
+
+class VisaiTranscriber:
+    """Client of the VISAI OpenSpeech inference server: `POST /v1/transcribe` with one finished utterance as WAV,
+    `{"text": ...}` back. Streamed by `ChunkedSTT`.
+
+    The server must run on a machine we control: for a local_only session its URL must be on
+    MEDX_VOICE_LOCAL_ONLY_ALLOWLIST (checked here, on construction and before every request). Redirects are
+    refused and no proxy is used, so the audio and the key go to the checked URL or nowhere. The session's
+    language is not passed on: `lang` comes from the settings (auto by default)."""
+
+    external = False
+
+    def __init__(self, url: str, *, api_key: SecretStr, policy: DataPolicy = DataPolicy.LOCAL_ONLY,
+                 allowlist: list[str] | tuple[str, ...] = (), mode: str = "decoder", decode: str = "beam",
+                 lang: str = "auto", timeout_s: float = 20.0, http: httpx.AsyncClient | None = None) -> None:
+        self.url = url.rstrip("/")
+        self._policy = policy
+        self._allowlist = tuple(allowlist)
+        check_network_asr(self.url, policy, self._allowlist, schemes=("http", "https"))
+        if http is not None and http.follow_redirects:
+            raise ValueError("the VISAI client must not follow redirects")
+        self._key = api_key
+        self._params = {"mode": mode} | ({"decode": decode, "lang": lang} if mode == "decoder" else {})
+        self.name = f"visai-{mode}" + (f"-{decode}" if mode == "decoder" else "")
+        self._http = http or httpx.AsyncClient(timeout=timeout_s, follow_redirects=False, trust_env=False)
+
+    async def transcribe(self, pcm: bytes, *, language: str) -> str:
+        check_network_asr(self.url, self._policy, self._allowlist, schemes=("http", "https"))
+        headers = {"Authorization": f"Bearer {self._key.get_secret_value()}", "Content-Type": "audio/wav"}
+        try:
+            r = await self._http.post(f"{self.url}/v1/transcribe", params=self._params, headers=headers,
+                                      content=pcm_to_wav(pcm, SAMPLE_RATE), follow_redirects=False)
+        except httpx.HTTPError as e:
+            raise VisaiError(f"VISAI ASR request failed: {type(e).__name__}") from None
+        if r.status_code != 200:
+            raise VisaiError(f"VISAI ASR answered HTTP {r.status_code}")
+        try:
+            text = r.json()["text"]
+        except (ValueError, KeyError, TypeError):
+            raise VisaiError("VISAI ASR reply has no text") from None
+        if not isinstance(text, str):
+            raise VisaiError("VISAI ASR reply text is not a string")
+        return text
+
+
 # ---------------------------------------------------------------- (c) Paxa STT Lite, synthetic sessions only
 
 
@@ -497,7 +558,7 @@ class PaxaTranscriber:
 
 class TypedInput:
     """No speech recognition: the patient speaker's answers arrive as typed data messages (topic
-    `medx.patient_text`). The default in the base image, which has no local ASR. Nothing leaves the worker."""
+    `medx.patient_text`). Nothing leaves the worker."""
 
     name = "typed-text"
     external = False
@@ -528,6 +589,15 @@ def check_stt_ready(settings: VoiceSettings, *, find_spec: Callable[[str], Any] 
                                    os.environ.get("CUDA_VISIBLE_DEVICES"))
         if uuid:
             physical_gpu_index(uuid, gpu_query)
+    elif settings.stt == "visai":
+        if not settings.visai_url.lower().startswith(("http://", "https://")):
+            raise SttUnavailable("stt_bad_url", "MEDX_VOICE_VISAI_URL must be http:// or https://")
+        if settings.visai_api_key is None or not settings.visai_api_key.get_secret_value():
+            raise SttUnavailable("stt_missing", "MEDX_VOICE_STT=visai needs MEDX_VOICE_VISAI_API_KEY (the server's "
+                                                "SPEECH_API_KEY)")
+        if not base_url_allowed(settings.visai_url, settings.local_only_allowlist):
+            log.warning("MEDX_VOICE_VISAI_URL is not on MEDX_VOICE_LOCAL_ONLY_ALLOWLIST: local_only sessions "
+                        "will be refused speech-to-text")
     elif settings.stt == "openthai":
         if not settings.openthai_url.lower().startswith(("ws://", "wss://")):
             raise SttUnavailable("stt_bad_url", "MEDX_VOICE_OPENTHAI_URL must be ws:// or wss://")
@@ -556,6 +626,17 @@ def make_stt(settings: VoiceSettings, session: SessionRecord, *, paxa: PaxaClien
             raise SttUnavailable("stt_missing", "MEDX_VOICE_STT=paxa needs PAXA_API_KEY")
         return ChunkedSTT(PaxaTranscriber(paxa, model=settings.paxa_stt_model, policy=session.data_policy),
                           partials=False, **vad)
+    if settings.stt == "visai":
+        if settings.visai_api_key is None:
+            raise SttUnavailable("stt_missing", "MEDX_VOICE_STT=visai needs MEDX_VOICE_VISAI_API_KEY")
+        try:
+            return ChunkedSTT(VisaiTranscriber(settings.visai_url, api_key=settings.visai_api_key,
+                                               policy=session.data_policy, allowlist=settings.local_only_allowlist,
+                                               mode=settings.visai_mode, decode=settings.visai_decode,
+                                               lang=settings.visai_lang, timeout_s=settings.visai_timeout_s),
+                              **vad)
+        except NetworkAsrRefused as e:
+            raise SttUnavailable("stt_not_allowed", str(e)) from None
     if settings.stt == "openthai":
         try:
             return OpenThaiStreamingSTT(settings.openthai_url, policy=session.data_policy,

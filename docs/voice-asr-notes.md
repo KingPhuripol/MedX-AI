@@ -1,10 +1,11 @@
-# Voice ASR notes: Pathumma, ASR correction and keyword boosting
+# Voice ASR notes: VISAI, Pathumma, ASR correction and keyword boosting
 
 Date: 2026-12-07. All audio here is synthetic (macOS `say` voices), run on a MacBook CPU. The runs, scripts and per-clip text are in the [POC folder](../../outputs/medx-voice-poc-20261207/README.md) beside this checkout, not in git. Results are System Evaluation on 27 clips; no real patient audio was used.
 
 ## Summary
 
-- **Pathumma is the input ASR.** `nectec/Pathumma-stt-th-fastconformer-rnnt-large` (CC-BY-4.0) replaces Typhoon ASR Realtime as the pick in [R32](decisions/R32-asr-tts.md). It handles English and mixed Thai/English speech far better, and patients say drug names in English. The worker runs it with `MEDX_VOICE_STT=pathumma` (asr extra); it downloads the repo's bare `.nemo` file by Hub id, which NeMo's `from_pretrained` can't. Typed text stays the default STT, since the base image has no ASR.
+- **VISAI OpenSpeech is the input ASR (8 Dec 2026).** It replaces Pathumma: on the same 27 clips it found 39 of 50 drug and allergen names against Pathumma's 28. The worker is a client of VISAI's inference server and uses it by default (`MEDX_VOICE_STT=visai`). See "VISAI OpenSpeech" below.
+- **Pathumma was the input ASR from 7 Dec 2026.** `nectec/Pathumma-stt-th-fastconformer-rnnt-large` (CC-BY-4.0) replaces Typhoon ASR Realtime as the pick in [R32](decisions/R32-asr-tts.md). It handles English and mixed Thai/English speech far better, and patients say drug names in English. The worker runs it with `MEDX_VOICE_STT=pathumma` (asr extra); it downloads the repo's bare `.nemo` file by Hub id, which NeMo's `from_pretrained` can't. Typed text stays the default STT, since the base image has no ASR.
 - **Meaning is judged by a model, not word lists** (7 Dec 2026). After extraction, a meaning check decides whether the patient affirmed each value; string rules only check that the value is grounded in the patient's words. See below.
 - **An ASR correction step is built** (`voice/src/medx_voice/correction.py`, contract 1.13.0). Before extraction, the LLM proposes fixes for misheard medicine names, and rules decide which to keep. Extraction reads a corrected copy; the saved transcript stays as heard. See [the voice README](../voice/README.md#asr-correction-7-dec-2026).
 - **Keyword boosting is researched, not built.** NeMo's phrase boosting helps Pathumma (28 → 36 of 50 names) but makes Typhoon worse, and it can put a drug the patient never said into the saved transcript. See below.
@@ -24,6 +25,28 @@ The 27 clips come from the 23 Nov 2026 pilot fixtures (Thai, mixed and English a
 - **Pathumma** writes English in Latin script and numbers as digits. Its Thai CER is overstated: digits and Latin drug names are correct but count as errors against Thai-word references.
 - **Whisper Turbo** is best on pure Thai but drops English segments silently (a whole dose disappeared in one clip), loops on 2 clips and is about 4× slower on CPU.
 - **All three misspell drug names** ("เพนิซินลิน", "แอมโลดิพิน", "med foreman", "asprin"). The ones seen were added to `terms.py`, so later "before" numbers are fitted to these clips.
+
+## VISAI OpenSpeech (8 Dec 2026, the pick)
+
+[VISAI-AI/visai-openspeech-offline-flash-preview](https://huggingface.co/VISAI-AI/visai-openspeech-offline-flash-preview): a 337M FastConformer encoder with a CTC head and a 6-layer attention decoder, trained by VISAI on about 71k hours of Thai, English and Chinese. ONNX, CC-BY-SA-4.0. It is the top open-weights row (4th of 52, behind three APIs) on VISAI and Paxa Labs' Thai ASR leaderboard (6 Dec 2026). The card reports a Thai CER index of 15.6, against 16.6 for Pathumma's 0.6B RNNT and 18.9 for the 114M Pathumma we used. Those numbers are the vendor's own, and its training data includes the train splits of some test sets.
+
+Same 27 clips and scoring as the table above, run on the Mac CPU through VISAI's inference server code (fp32), model revision `4c049bb`. "Names" is the drug or allergen name found after the current `terms.py`; that list already holds misspellings seen from Pathumma and Typhoon, so their numbers are a little fitted.
+
+| ASR | Thai CER | Mixed CER | English WER | Names | CPU RTF |
+|---|---|---|---|---|---|
+| Pathumma | 11% | 16% | 16% | 28/50 | 0.060 |
+| Typhoon Whisper Turbo | 4% | 72% | 61% | 37/50 | 0.246 |
+| VISAI Flash (CTC) | 4% | 8% | 12% | 23/50 | 0.040 |
+| VISAI Performance, `lang=th` | 2% | 2% | 13% | 40/50 | 0.071 |
+| **VISAI Performance, automatic language** | **2%** | **2%** | **6%** | **39/50** | 0.103 |
+
+- **Forcing Thai is wrong for this model.** With `lang=th` the decoder wrote English speech in Thai script ("ไอเทคไอวิวโพรฟฟิน...") and, in greedy mode, turned one English clip into an unrelated Thai sentence ("ฉันไม่ได้บอก"). Automatic language fixed both, so the worker sends `lang=auto`.
+- **Flash is fast but loses English drug names** ("metform and", "aspir"): 23 of 50.
+- **Through the worker's full path** (ASR correction, extraction and the meaning check; Qwen3.8-27B on OpenRouter, like the Pathumma run above): medicine and allergy both right on **15 → 24 of 27** clips (as heard → corrected), against Pathumma's 9 → 20. Correction kept 7 fixes, none wrong.
+- **Misses left:** "amlodipine" ("amlotopine", "แอมโลดอะพิน"), "ibuprofen" in English ("i view profan"), and everything in the noisy mixed clip.
+- **How it runs:** VISAI's inference server (`github.com/visai-ai/visai-openspeech-inference-server`, Apache-2.0, pinned commit `b8267a6`) is the compose service `visai-asr`; the worker posts each utterance to it (`MEDX_VOICE_STT=visai`, the default). The server keeps the 3.3 GB model loaded once for every session. Checked end to end on the Mac: the worker's client and VAD against the real server gave the same text as the benchmark.
+- **Licence:** CC-BY-SA-4.0. Using it in a service is fine with credit; a model fine-tuned from it must be shared under the same licence. Worth knowing before we fine-tune it on hospital speech.
+- **Not tested yet:** GPU speed, real or human-read audio, word boosting (the server has it; the boosting risk below applies), and the separate streaming model.
 
 ## ASR correction step (built)
 
@@ -127,6 +150,6 @@ Both use the same text frontend, so both read "mg" as "em-gee", drop a syllable 
 ## Open
 
 - Run the correction step on the team's own endpoints, and on human-read or real audio.
-- Make Pathumma the deployed STT: `MEDX_VOICE_STT=pathumma` needs the asr extra in the worker image.
+- Run VISAI on a GPU (GPUs 0–2 only) and on human-read or real audio; time the server under several sessions.
 - Decide whether to add boosting, as above.
 - Thai-speaker listening review for the two TTS models; Paxa-Edge's licence rules it out for a product.

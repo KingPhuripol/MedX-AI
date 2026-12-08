@@ -4,6 +4,8 @@ Date: 2026-11-12. Basis: published evidence only, no benchmark run. Anything mar
 
 ## 1. Decision
 
+**Update 2026-12-08: the STT pick is VISAI OpenSpeech.** `VISAI-AI/visai-openspeech-offline-flash-preview` (337M FastConformer encoder with a CTC head and an attention decoder, CC-BY-SA-4.0, ONNX; the top open-weights model on VISAI and Paxa Labs' Thai ASR leaderboard, 6 Dec 2026) replaces Pathumma. On the same 27 synthetic clips (decoder, beam 4, automatic language) it found 39 of 50 drug and allergen names against Pathumma's 28, with 2% CER on Thai and mixed speech and 6% WER on English. It runs in VISAI's own inference server (Apache-2.0) on a machine we control, and the worker is its client (`MEDX_VOICE_STT=visai`, now the default). CC-BY-SA-4.0 lets us use it in a service with credit; a model fine-tuned from it must be shared under the same licence. See [voice ASR notes](../voice-asr-notes.md).
+
 **Update 2026-12-07: the STT pick is superseded.** Pathumma (`nectec/Pathumma-stt-th-fastconformer-rnnt-large`, CC-BY-4.0, local) is now the input ASR: on synthetic clips it was far better than Typhoon ASR Realtime on English and mixed speech (WER 16% vs 98% on English). The worker also has an LLM correction step for misheard drug names. Wayu-Paxa-TTS-Edge's weights turned out to be CC-BY-NC, so it can't be the product TTS; Kokoro-Thai v1 (Apache-2.0) is the local candidate. See [voice ASR notes](../voice-asr-notes.md).
 
 | | Now (dev, no GPU, synthetic role-play) | Later (hospital audio, local) |

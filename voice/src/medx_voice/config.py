@@ -21,7 +21,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 REPO_ROOT = Path(__file__).resolve().parents[3]
 VOICE_ROOT = Path(__file__).resolve().parents[2]
 
-SttProvider = Literal["text", "pathumma", "typhoon", "openthai", "paxa"]
+SttProvider = Literal["text", "visai", "pathumma", "typhoon", "openthai", "paxa"]
 NEMO_STT = frozenset({"pathumma", "typhoon"})
 """STT choices that run a NeMo model in this process (the asr extra)."""
 TtsProvider = Literal["auto", "paxa", "prompts", "text"]
@@ -87,9 +87,21 @@ class VoiceSettings(BaseSettings):
     """Let the model pick the next question among the remaining ones (rules still decide what is asked)."""
 
     # ---------------------------------------------------------------- STT
-    stt: SttProvider = "text"
-    """text (default): no ASR, the patient's answers arrive as typed data messages. pathumma (the ASR pick, R32) and
-    typhoon run a NeMo model in this process and need the asr extra."""
+    stt: SttProvider = "visai"
+    """visai (default, the ASR pick, R32): a client of a VISAI OpenSpeech inference server we run; needs
+    MEDX_VOICE_VISAI_API_KEY and no extra in the worker. text: no ASR, the patient's answers arrive as typed data
+    messages. pathumma and typhoon run a NeMo model in this process and need the asr extra."""
+    visai_url: str = "http://127.0.0.1:18082"
+    """Base URL of the VISAI OpenSpeech inference server (POST /v1/transcribe), run on a machine we control."""
+    visai_api_key: SecretStr | None = None
+    """MEDX_VOICE_VISAI_API_KEY: the server's SPEECH_API_KEY, sent as a Bearer token."""
+    visai_mode: Literal["decoder", "ctc"] = "decoder"
+    """decoder (attention decoder) or ctc (Flash, fastest, weaker on English drug names)."""
+    visai_decode: Literal["beam", "greedy"] = "beam"
+    """decoder only: beam is the card's Performance setup, greedy its Normal setup."""
+    visai_lang: str = "auto"
+    """auto, or a language code. auto: lang=th made the decoder write English speech in Thai script."""
+    visai_timeout_s: float = Field(default=20.0, gt=0)
     pathumma_model: str = "nectec/Pathumma-stt-th-fastconformer-rnnt-large"
     """Hugging Face id or a local .nemo path, for stt=pathumma."""
     typhoon_model: str = "typhoon-ai/typhoon-asr-realtime"
@@ -103,7 +115,7 @@ class VoiceSettings(BaseSettings):
     """The OpenThai2.0-ASR-Streaming reference server, run on a machine we control."""
     local_only_allowlist: Annotated[list[str], NoDecode] = []
     """MEDX_VOICE_LOCAL_ONLY_ALLOWLIST: comma-separated base URLs of machines we control. A local_only session runs
-    only if its LiveKit URLs and the backend URL match, and a network ASR (OpenThai) gets its audio only if its URL
+    only if its LiveKit URLs and the backend URL match, and a network ASR (VISAI, OpenThai) gets its audio only if its URL
     matches. Empty: every local_only session is refused (fail closed)."""
     openthai_latency_ms: int = 560
     partial_interval_s: float = Field(default=0.6, gt=0)
@@ -131,7 +143,7 @@ class VoiceSettings(BaseSettings):
     paxa_voice: str = "nomyen"  # female, matching the prompts' female register (ดิฉัน / ค่ะ)
     paxa_stt_model: str = "paxa-stt-lite-v1-preview"
 
-    @field_validator("service_token", "paxa_api_key", "cuda_uuid", mode="before")
+    @field_validator("service_token", "paxa_api_key", "visai_api_key", "cuda_uuid", mode="before")
     @classmethod
     def _empty_is_unset(cls, v: object) -> object:
         """An empty variable (e.g. `PAXA_API_KEY=` in .env) means "not set", never an empty key."""
