@@ -34,9 +34,11 @@ from medx_voice.intake import (
     dose_said,
     grounded,
     numbers,
+    split_dose,
     to_intake,
     transcript_for_model,
     turns_for_model,
+    unit_as_said,
 )
 from medx_voice.meaning import MEANING_CHECK_FAILED, Verdict
 from medx_voice.session import Heard, Outcome
@@ -531,6 +533,46 @@ def test_each_dose_is_checked_against_its_own_medicine():
     fields, _ = decide(reply(medications=list_field("stated", [
         med("metformin", turn.text, value=250, unit="mg")])), words)
     assert doses(fields) == [("metformin", 250, "mg")]
+
+
+def test_a_quote_with_a_slip_is_read_from_the_patients_own_words():
+    """The model sometimes miscopies a Thai quote ("ฉันกืน" for "ฉันกิน", seen 2 of 6 runs on 8 Dec 2026). A copy
+    within two characters is re-anchored to the turn's own words, and every later check reads those."""
+    text = "ฉันกิน amlodipine ห้ามิลลิกรัมทุกเช้าค่ะ"
+    said = convo((Slot.MEDICATIONS, text))
+    (turn,) = [s for s in said if s.speaker is Speaker.PATIENT]
+    slip = "ฉันกืน amlodipine ห้ามิลลิกกรัมทุกเช้าค่ะ"
+    ext = reply(medications=list_field("stated", [med("amlodipine", slip, value=5, unit="mg")]))
+    claims = {c.id: c for c in claims_for(ext, said)}
+    assert claims["medications.0"].quote == turn.text  # the patient's words go to the meaning check, not the copy
+    fields, statuses = decide(ext, said)
+    assert doses(fields) == [("amlodipine", 5, "mg")] and statuses["medications"] == "stated"
+    assert fields.medications[0].raw_text == turn.text
+    # More than two characters different, or a word the patient didn't say, is still no evidence.
+    for quote in ("ไม่ได้กิน amlodipine", "ฉันกืนยา amlodipine ห้ามิลลิกกรัมทุกค่ำค่ะ"):
+        ext = reply(medications=list_field("stated", [med("amlodipine", quote)]))
+        assert claims_for(ext, said) == [] and decide(ext, said)[0].medications == [], quote
+
+
+def test_a_whole_spoken_dose_in_the_unit_is_split_and_still_checked():
+    """The extractor sometimes gives dose_unit "ห้ามิลลิกรัม" and no value (6 of 6 runs on 8 Dec 2026)."""
+    assert split_dose(None, "ห้ามิลลิกรัม") == (5, "มิลลิกรัม") and split_dose(None, "500 mg") == (500, "mg")
+    assert split_dose(None, "mg") == (None, "mg") and split_dose(5, "mg") == (5, "mg")
+    assert split_dose(None, "ห้าร้อยมิลลิกรัมสองเม็ด") == (None, "ห้าร้อยมิลลิกรัมสองเม็ด")  # two amounts: unchanged
+    text = "ฉันกิน amlodipine ห้ามิลลิกรัมทุกเช้าค่ะ"
+    said = convo((Slot.MEDICATIONS, text))
+    (turn,) = [s for s in said if s.speaker is Speaker.PATIENT]
+    ext = reply(medications=list_field("stated", [med("amlodipine", turn.text, unit="ห้ามิลลิกรัม")]))
+    assert {c.id: c.statement for c in claims_for(ext, said)}["medications.0.dose"] == \
+        "The patient's dose of amlodipine is 5 มิลลิกรัม"
+    assert doses(decide(ext, said)[0]) == [("amlodipine", 5, "มิลลิกรัม")]
+    # A unit the model misspelt is read as the word the patient said after that amount.
+    ext = reply(medications=list_field("stated", [med("amlodipine", turn.text, value=5, unit="มิลลิกกรัม")]))
+    assert doses(decide(ext, said)[0]) == [("amlodipine", 5, "มิลลิกรัม")]
+    assert unit_as_said("500 mg/mL", 500, "mgg") is None and unit_as_said("ห้ามิลลิกรัม", 5, "กรัม") is None
+    # A split dose the patient didn't say is refused like any other.
+    ext = reply(medications=list_field("stated", [med("amlodipine", turn.text, unit="สิบมิลลิกรัม")]))
+    assert doses(decide(ext, said)[0]) == [("amlodipine", None, None)]
 
 
 def test_frequency_is_its_own_claim():

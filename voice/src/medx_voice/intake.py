@@ -51,6 +51,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
+from difflib import SequenceMatcher
 from enum import StrEnum
 from typing import Any, Literal, Protocol
 
@@ -67,7 +68,7 @@ from .tts import Line
 log = logging.getLogger("medx_voice.intake")
 
 EXTRACTION_FAILED = "extraction_failed"
-PROMPT_REVISION = "voice-intake-2"
+PROMPT_REVISION = "voice-intake-3"
 
 
 class Slot(StrEnum):
@@ -373,6 +374,45 @@ def _locate(text: str, quote: str) -> tuple[int, int] | None:
     return index[k], index[k + len(q) - 1] + 1
 
 
+NEAR_MIN_CHARS = 8
+NEAR_MIN_RATIO = 0.9
+NEAR_MAX_EDITS = 2
+
+
+def _near(text: str, quote: str) -> tuple[int, int] | None:
+    """The span of `text` that `quote` copies with a slip or two (the model wrote "ฉันกืน" for "ฉันกิน"), or None.
+
+    Only for quotes of at least NEAR_MIN_CHARS characters, with at most NEAR_MAX_EDITS characters different and a
+    single best match. The caller then uses the turn's own words, never the model's copy, so every later check
+    (value, dose, the meaning check) reads what the patient said."""
+    chars: list[str] = []
+    index: list[int] = []
+    for i, c in enumerate(text):
+        if not c.isspace():
+            chars.append(c.lower())
+            index.append(i)
+    squashed, q = "".join(chars), _squash(quote)
+    if len(q) < NEAR_MIN_CHARS:
+        return None
+    best: tuple[float, int, int] | None = None
+    tie = False
+    for size in range(max(1, len(q) - NEAR_MAX_EDITS), len(q) + NEAR_MAX_EDITS + 1):
+        for k in range(len(squashed) - size + 1):
+            m = SequenceMatcher(None, q, squashed[k:k + size], autojunk=False)
+            edits = max(len(q), size) - sum(b.size for b in m.get_matching_blocks())
+            if edits > NEAR_MAX_EDITS:
+                continue
+            ratio = m.ratio()
+            if best is None or ratio > best[0]:
+                best, tie = (ratio, k, size), False
+            elif ratio == best[0] and (k, size) != best[1:] and not (abs(k - best[1]) <= NEAR_MAX_EDITS):
+                tie = True
+    if best is None or tie or best[0] < NEAR_MIN_RATIO:
+        return None
+    _, k, size = best
+    return index[k], index[k + size - 1] + 1
+
+
 _THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
 _TH_UNITS = {"หนึ่ง": 1, "เอ็ด": 1, "สอง": 2, "ยี่": 2, "สาม": 3, "สี่": 4, "ห้า": 5, "หก": 6, "เจ็ด": 7, "แปด": 8,
              "เก้า": 9}
@@ -526,6 +566,39 @@ def dose_said(quote: str, value: float, unit: str, after: str = "") -> bool:
     return False
 
 
+def unit_as_said(quote: str, value: float, unit: str, after: str = "") -> str | None:
+    """The unit word the quote has right after this amount, if the model's unit is a near-copy of it (it wrote
+    "มิลลิกกรัม" for "มิลลิกรัม"). The saved unit is then the patient's word, and dose_said checks it as usual."""
+    u = unit.strip().lower()
+    if not u:
+        return None
+    text = _dose_text(quote)
+    full = text + _dose_text(after)
+    for start, end, v in _amounts(full):
+        if start >= len(text) or abs(v - value) >= 1e-9:
+            continue
+        found = _unit_at(full, end, None)
+        if found is not None and found[1] <= len(text) and SequenceMatcher(None, u, found[0]).ratio() >= 0.85:
+            return found[0]
+    return None
+
+
+def split_dose(value: float | None, unit: str | None) -> tuple[float | None, str | None]:
+    """The extractor sometimes puts the whole spoken dose in the unit and no value ("ห้ามิลลิกรัม", "500 mg").
+    Split it into (5, "มิลลิกรัม") only when the unit is exactly one amount and one known unit; otherwise unchanged.
+    The pair is then checked against the quote like any other dose (dose_said) and by the meaning check."""
+    if value is not None or not unit:
+        return value, unit
+    text = _dose_text(unit.strip())
+    found = _amounts(text)
+    if len(found) != 1 or text[:found[0][0]].strip():
+        return value, unit
+    at = _unit_at(text, found[0][1], None)
+    if at is None or text[at[1]:].strip():
+        return value, unit
+    return found[0][2], at[0]
+
+
 def _number_text(value: float) -> str:
     """The dose as stated in the claim and saved: the exact value, never rounded or in e-notation."""
     text = format(Decimal(repr(float(value))), "f")
@@ -582,7 +655,7 @@ class _Rules:
         turn = self.turns[ev.turn - 1]
         if turn.partial:
             return None
-        span = _locate(turn.text, ev.quote)
+        span = _locate(turn.text, ev.quote) or _near(turn.text, ev.quote)
         if span is None:
             return None
         s, e = span
@@ -597,7 +670,8 @@ class _Rules:
 
     def affirmed(self, claim_id: str, statement: str, ev: Evidence) -> bool:
         if self.verdicts is None:
-            self.claims.append(Claim(claim_id, statement, ev.turn, ev.quote))
+            found = self.quote(ev)  # the turn's own words, also when the model's copy had a slip
+            self.claims.append(Claim(claim_id, statement, ev.turn, found[1] if found else ev.quote))
             return True
         return self.verdicts.get(claim_id) is Verdict.AFFIRMED
 
@@ -664,6 +738,7 @@ def _med(rules: _Rules, n: int, m: MedItem) -> tuple[MedicationEntry | None, boo
     never gives metformin 500 mg)."""
     quote = rules.grounded_quote(m.evidence, m.name)
     found = rules.quote(m.evidence)
+    m_value, m_unit = split_dose(m.dose_value, m.dose_unit)
     after = found[2] if found else ""
     if quote is None or not rules.affirmed(f"medications.{n}", f"The patient currently takes: {m.name}",
                                            m.evidence):
@@ -671,12 +746,14 @@ def _med(rules: _Rules, n: int, m: MedItem) -> tuple[MedicationEntry | None, boo
     clean = True
     dose_value: float | None = None
     dose_unit: str | None = None
-    if m.dose_value is not None or m.dose_unit:
-        unit = (m.dose_unit or "").strip()
-        dose = f"{_number_text(m.dose_value)} {unit}" if m.dose_value is not None else ""
-        if (m.dose_value is not None and unit and dose_said(quote, m.dose_value, unit, after)
+    if m_value is not None or m_unit:
+        unit = (m_unit or "").strip()
+        if m_value is not None and unit and not dose_said(quote, m_value, unit, after):
+            unit = unit_as_said(quote, m_value, unit, after) or unit
+        dose = f"{_number_text(m_value)} {unit}" if m_value is not None else ""
+        if (m_value is not None and unit and dose_said(quote, m_value, unit, after)
                 and rules.affirmed(f"medications.{n}.dose", f"The patient's dose of {m.name} is {dose}", m.evidence)):
-            dose_value, dose_unit = m.dose_value, unit  # exactly the pair the meaning check affirmed
+            dose_value, dose_unit = m_value, unit  # exactly the pair the meaning check affirmed
         else:
             clean = False  # never a dose or unit the patient didn't say for this medicine
     frequency: str | None = None
@@ -773,7 +850,9 @@ SYSTEM = (
     "'stated' (the patient said it), 'none' (the patient clearly said there is none, e.g. no drug allergy), "
     "'uncertain' (the patient was unsure or hedged, e.g. 'I think' / 'คิดว่า' / 'น่าจะ', contradicted themselves, "
     "or the words are unclear or cut off), 'missing' (not discussed). Every value (each list item, each "
-    "medicine) needs its own evidence: the turn number and the patient's exact words in that turn. For 'none', "
+    "medicine) needs its own evidence: the turn number and the patient's exact words in that turn, copied "
+    "character for character. For a medicine, dose_value is the number only, in digits (ห้า = 5, ห้าร้อย = 500, "
+    "two point five = 2.5), and dose_unit the unit only (mg, มิลลิกรัม, tablet). For 'none', "
     "give the patient's 'no' answer as evidence. A turn marked partial is cut off: never use it for 'stated' "
     "or 'none'. Keep values short, in the patient's language; keep English medical terms (CT, X-ray, MRI, ECG, "
     "drug names) in English. Severity is the patient's score or words, e.g. '7/10'. Reply with JSON only."

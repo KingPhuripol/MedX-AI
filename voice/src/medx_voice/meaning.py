@@ -35,7 +35,7 @@ from .backend_client import safe_code
 
 log = logging.getLogger("medx_voice.meaning")
 
-PROMPT_REVISION = "voice-meaning-check-2"
+PROMPT_REVISION = "voice-meaning-check-3"
 MEANING_CHECK_FAILED = "meaning_check_failed"
 
 
@@ -88,7 +88,9 @@ SYSTEM = (
     "A negation or hedge counts only if it applies to this statement: in 'ไม่มีไข้ แพ้ penicillin' the allergy is "
     "affirmed; in 'not allergic to aspirin, but allergic to penicillin' aspirin is denied and penicillin affirmed. "
     "A statement that the patient has none of something at all (no allergies, no medicines) is affirmed only if "
-    "the patient denies the whole category, not one item. Give exactly one verdict for every statement id. "
+    "the patient denies the whole category, not one item. Numbers and units may be spoken in Thai or English "
+    "words: 'ห้ามิลลิกรัม' says 5 mg, 'ห้าร้อย' 500, 'two point five' 2.5. Judge the amount, not how it is written. "
+    "Give exactly one verdict for every statement id. "
     "Reply with JSON only."
 )
 
