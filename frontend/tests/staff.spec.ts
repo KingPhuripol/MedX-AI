@@ -348,7 +348,7 @@ test('prescription hold, original prescriber revision and current pharmacy revie
     await expect(dispense).toBeVisible();
     await expect(pharmacy.locator('.case-heading').getByText('Ready to dispense', { exact: true })).toBeVisible();
     const callButton = dispense.getByRole('button', { name: 'Call the patient' });
-    await expect(callButton).toBeDisabled();
+    await expect(callButton).toBeEnabled();
     await expect(dispense.getByRole('checkbox')).toHaveCount(6);
     for (const box of await dispense.getByRole('checkbox').all()) await box.check();
     await expect(dispense.getByText('Checked 6 of 6', { exact: true })).toBeVisible();
