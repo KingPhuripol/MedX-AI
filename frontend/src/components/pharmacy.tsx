@@ -11,6 +11,7 @@ import { ReviewForm } from '@/components/review-form';
 import { useStaffName } from '@/components/staff-names';
 import { isActiveClinicalVisit } from '@/lib/medication-evidence';
 import { problemLabels, PrescriptionBatch, RevisionComparison, timeLabel, type LineProblem } from './pharmacy/prescriptions';
+import { DispenseSection } from './pharmacy/dispense';
 import { AlertList, ClinicalContext, evidenceLabeler, ScreeningOutput, ScreeningSummary } from './pharmacy/screening';
 import './pharmacy/pharmacy.css';
 
@@ -55,8 +56,8 @@ function ReviewReceipt({ action, reviewer, t }: { action: Action; reviewer: stri
 
 type Step = { title: string; detail: string; state: 'done' | 'current' | 'upcoming'; tone?: 'warn' };
 
-/** The design's three-step progress strip. Step 2 is this release's sign-off; dispensing by a second pharmacist
- * is not built, so the hand-over step is the one after the recorded review. */
+/** The design's three-step progress strip. Step 2 is the pharmacist's own sign-off: a second dispensing pharmacist
+ * is out of scope, so step 3 (call and hand over) is the dispense work that follows the recorded review. */
 function PharmacySteps({ steps, t }: { steps: Step[]; t: Translate }) {
   return <ol className="panel rx-steps" aria-label={t('Prescription progress', 'สถานะใบสั่งยา')}>
     {steps.map((step, index) => <li key={step.title} data-state={step.state} data-tone={step.tone} aria-current={step.state === 'current' ? 'step' : undefined}>
@@ -144,6 +145,8 @@ export function PharmacyPanel() {
   const currentReceipt = successReceipts.find((action) => action.graph_id === review?.graph_id);
   const priorReceipts = successReceipts.filter((action) => action.action_id !== currentReceipt?.action_id).reverse();
   const signed = successReceipts.some((action) => action.graph_id === checkpoint?.graph_id);
+  const dispensed = records.some((action) => action.kind === 'dispensed');
+  const calls = records.filter((action) => action.kind === 'patient_called').length;
   const staleText = t('This review changed. Reopen the action for the latest screening report.', 'ผลการทบทวนเปลี่ยนแปลง โปรดเปิดรายการใหม่เพื่อใช้ผลคัดกรองล่าสุด');
   const hasCurrentBasis = !!(currentGraphId && basis.data);
   const mayConfirm = !!(record && checkpoint && result && !signed && hasCurrentBasis);
@@ -276,8 +279,9 @@ export function PharmacyPanel() {
     { title: t('Review screening and sign', 'ทบทวนผลคัดกรองและลงนาม'),
       state: currentReceipt ? 'done' : reviewTarget || (mayConfirm && allReviewed && !problemKeys.length) ? 'current' : 'upcoming',
       detail: currentReceipt ? t('Review recorded', 'บันทึกผลทบทวนแล้ว') : t('Pharmacist · record the review', 'เภสัชกร · บันทึกผลทบทวน') },
-    { title: t('Call the patient and hand over', 'เรียกผู้ป่วยและส่งมอบยา'), state: currentReceipt ? 'current' : 'upcoming',
-      detail: currentReceipt ? t('Ready to hand over', 'พร้อมส่งมอบยา') : t('After the review is recorded', 'หลังบันทึกผลทบทวน') },
+    { title: t('Call the patient and hand over', 'เรียกผู้ป่วยและส่งมอบยา'), state: dispensed ? 'done' : currentReceipt ? 'current' : 'upcoming',
+      detail: dispensed ? t('Handed over', 'ส่งมอบยาแล้ว') : calls ? t(`Patient called · ${calls} ${calls === 1 ? 'call' : 'calls'}`, `เรียกผู้ป่วยแล้ว ${calls} ครั้ง`)
+        : currentReceipt ? t('Ready to hand over', 'พร้อมส่งมอบยา') : t('After the review is recorded', 'หลังบันทึกผลทบทวน') },
   ];
   const activity: { at: string; key: string; text: string; reason?: string }[] = [
     ...activeIds.concat([...orders.keys()].filter((id) => !activeIds.includes(id))).flatMap((id) => {
@@ -287,8 +291,10 @@ export function PharmacyPanel() {
     ...records.flatMap((action) => {
       const label = action.kind === 'hold_prescription' ? t('Returned to the doctor', 'ส่งกลับให้แพทย์แก้ไข')
         : action.kind === 'order_revised' ? t('Prescription revised', 'แก้ไขใบสั่งยาแล้ว')
-          : action.kind === 'pharmacy_review_recorded' ? t('Pharmacy review recorded', 'บันทึกผลทบทวนยาแล้ว') : undefined;
-      return label ? [{ at: action.created_at, key: action.action_id, text: `${label} · ${actorLabel(action.actor_id)}`, reason: action.kind === 'hold_prescription' ? action.reason : undefined }] : [];
+          : action.kind === 'pharmacy_review_recorded' ? t('Pharmacy review recorded', 'บันทึกผลทบทวนยาแล้ว')
+            : action.kind === 'patient_called' ? t('Patient called', 'เรียกผู้ป่วยแล้ว')
+              : action.kind === 'dispensed' ? t('Medicine handed over', 'ส่งมอบยาแล้ว') : undefined;
+      return label ? [{ at: action.created_at, key: action.action_id, text: `${label} · ${actorLabel(action.actor_id)}`, reason: action.kind === 'hold_prescription' || action.kind === 'patient_called' ? action.reason : undefined }] : [];
     }),
   ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const reviewButton = mayConfirm && record && checkpoint && <button className="btn btn-primary" type="button"
@@ -468,5 +474,6 @@ export function PharmacyPanel() {
         <div className="stack rx-details-body">{priorReceipts.map((action) => <ReviewReceipt key={action.action_id} action={action} reviewer={actorLabel(action.actor_id)} t={t} />)}</div>
       </details>}
     </section>
+    <DispenseSection />
   </div>;
 }

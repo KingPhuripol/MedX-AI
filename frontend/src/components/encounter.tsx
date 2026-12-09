@@ -12,6 +12,7 @@ import { DiagnosisList } from './diagnosis';
 import { DoctorPanel, MedicationContext, VisitVitals } from './doctor';
 import { NursePanel } from './nurse';
 import { PharmacyPanel } from './pharmacy';
+import { recipientLabel } from './pharmacy/dispense';
 import { useLocale } from './providers';
 import { OutputDetails, OutputLabel } from './review-form';
 import { useStaffName } from './staff-names';
@@ -25,6 +26,7 @@ const actionLabels: Record<string, [string, string]> = {
   nurse_handoff: ['Nurse handoff confirmed', 'ยืนยันส่งต่อโดยพยาบาล'], completed_no_medication: ['Completed without medication', 'เสร็จสิ้นโดยไม่สั่งยา'],
   hold_prescription: ['Sent for prescriber review', 'ส่งให้แพทย์ผู้สั่งยาทบทวน'], order_revised: ['Prescription revised', 'แก้ไขใบสั่งยาแล้ว'],
   pharmacy_review_recorded: ['Pharmacy review recorded', 'บันทึกการทบทวนยาแล้ว'], stage_retried: ['Processing retried', 'เริ่มประมวลผลใหม่'],
+  patient_called: ['Patient called', 'เรียกผู้ป่วยแล้ว'], dispensed: ['Medicine handed over', 'ส่งมอบยาแล้ว'],
 };
 const stageLabels = (stage: string, t: Translate) => stage === 't1' ? t('Intake review', 'ทบทวนการคัดกรอง') : stage === 't2' ? t('Results review', 'ทบทวนผลตรวจ') : t('Pharmacy review', 'ทบทวนการสั่งยา');
 const tabLabels: Record<View, [string, string]> = { work: ['Visit work', 'งานในเคส'], evidence: ['Clinical evidence', 'หลักฐานทางคลินิก'], history: ['Visit history', 'ประวัติเคส'] };
@@ -54,10 +56,13 @@ export function CaseHeading({ patient, workflow }: { patient: Schema<'Patient'>;
 function CaseStatus({ workflow, t }: { workflow: Schema<'EncounterWorkflow'>; t: Translate }) {
   const active = workflow.work_items.filter(work => work.status === 'open' || work.status === 'blocked');
   const closed = workflow.actions.some(action => action.kind === 'completed_no_medication' || action.kind === 'pharmacy_review_recorded');
+  const dispensed = workflow.actions.some(action => action.kind === 'dispensed');
   const kinds = new Set(active.map(work => work.kind));
   // A returned prescription leaves the pharmacy review blocked, so the open revision decides the label first.
   const [label, tone] = kinds.has('order_revision') ? [t('Prescription returned to doctor', 'ส่งกลับให้แพทย์แก้ไข'), 'badge-warm']
     : kinds.has('pharmacy_review') ? [t('Pharmacist reviewing', 'เภสัชกรกำลังตรวจ'), 'badge-info']
+      : kinds.has('dispense') ? [t('Ready to dispense', 'รอจ่ายยา'), 'badge-info']
+      : dispensed ? [t('Dispensed / completed', 'จ่ายยาแล้ว / เสร็จสิ้น'), 'badge-mint']
       : kinds.has('doctor_consult') || kinds.has('t2_review') ? [t('With the doctor', 'แพทย์กำลังตรวจ'), 'badge-info']
         : kinds.has('intake') || kinds.has('t1_review') ? [t('Nurse screening', 'พยาบาลกำลังคัดกรอง'), 'badge-info']
           : closed ? [t('Visit completed', 'เสร็จสิ้นแล้ว'), 'badge-mint']
@@ -357,6 +362,7 @@ function EncounterHistory({ workflow, timeline, id, pid, t, language }: { workfl
         <p className="muted">{staffName(action.actor_id)}</p>
         {action.department && <p>{t('Department', 'แผนก')} · {departmentLabel(action.department, t)}
           {action.handoff_source === 'manual' && ` · ${t('Nurse-selected', 'พยาบาลเลือก')}`}</p>}
+        {action.received_by && <p>{t('Received by', 'ผู้รับยา')} · {recipientLabel(action, t)}</p>}
         {action.reason && <p>{action.reason}</p>}{action.order_item_id && <p>{t('Order', 'ใบสั่งยา')} {action.order_item_id}{action.replacement_item_id && ` → ${action.replacement_item_id}`}</p>}
         {!!action.reviewed_order_ids?.length && <p>{t('Reviewed orders', 'ใบสั่งยาที่ทบทวน')} {action.reviewed_order_ids.join(', ')}</p>}
         {action.graph_id && <Link className="text-link" href={`/encounters/${key(id)}/graph/${key(action.graph_id)}`}>{t('Review evidence', 'หลักฐานการทบทวน')}</Link>}

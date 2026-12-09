@@ -40,6 +40,7 @@ export function WorkLabel(kind: string, t: Translate) {
     intake: ['Intake', 'รับผู้ป่วย'], t1_review: ['Intake review', 'ทบทวนการคัดกรอง'],
     doctor_consult: ['Consultation', 'ตรวจรักษา'], t2_review: ['Results review', 'ทบทวนผลตรวจ'],
     pharmacy_review: ['Pharmacy review', 'ทบทวนการสั่งยา'], order_revision: ['Prescription revision', 'แก้ไขใบสั่งยา'],
+    dispense: ['Dispense', 'จ่ายยา'],
   };
   return labels[kind] ? t(...labels[kind]) : kind;
 }
@@ -50,6 +51,7 @@ export function ActionLabel(kind: string, t: Translate) {
     intake: ['Start screening', 'เริ่มคัดกรอง'], t1_review: ['Review handoff', 'ทบทวนการส่งต่อ'],
     doctor_consult: ['Start consultation', 'เริ่มตรวจผู้ป่วย'], t2_review: ['Review results', 'ทบทวนผลตรวจ'],
     pharmacy_review: ['Review prescription', 'ตรวจใบสั่งยา'], order_revision: ['Revise prescription', 'แก้ไขใบสั่งยา'],
+    dispense: ['Dispense medicine', 'จ่ายยา'],
   };
   return labels[kind] ? t(...labels[kind]) : t('Open case', 'เปิดเคส');
 }
@@ -81,6 +83,7 @@ export function BlockedLabel(reason: string | null | undefined, t: Translate) {
     review_output_missing: ['Review output unavailable', 'ไม่มีผลสำหรับทบทวน'],
     nurse_review_pending: ['Waiting for nurse review', 'รอพยาบาลทบทวน'], doctor_review_pending: ['Waiting for results review', 'รอแพทย์ทบทวนผลตรวจ'],
     active_hold: ['Prescription on hold', 'รอแก้ไขใบสั่งยา'], prescriber_unavailable: ['Prescriber unavailable', 'ไม่พบแพทย์ผู้สั่งยา'],
+    stale_prescription: ['Prescription changed', 'ใบสั่งยาเปลี่ยนแปลง'], newer_review_pending: ['Waiting for a newer review', 'รอทบทวนยาครั้งใหม่'],
   };
   return reason && labels[reason] ? t(...labels[reason]) : t('Blocked', 'ยังดำเนินการไม่ได้');
 }

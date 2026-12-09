@@ -731,6 +731,25 @@ export interface components {
          */
         CXRView: "PA" | "AP" | "LATERAL" | "OTHER";
         /**
+         * CallPatient
+         * @description Records a call (its time is the action's `created_at`). Send it again if there was no answer.
+         */
+        CallPatient: {
+            /** Command Id */
+            command_id: string;
+            /** Work Item Id */
+            work_item_id: string;
+            /** Expected Revision */
+            expected_revision: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "call_patient";
+            /** Note */
+            note?: string | null;
+        };
+        /**
          * CareSuggestion
          * @description T2: suggestions for the doctor, with the data used and the data still missing.
          */
@@ -1114,6 +1133,13 @@ export interface components {
              */
             primary: boolean;
         };
+        /**
+         * DispenseCheck
+         * @description The double-check items a pharmacist ticks before handover. This enum is the one list: add, remove or
+         *     reorder items here and in the frontend labels. A handover must carry every item in it.
+         * @enum {string}
+         */
+        DispenseCheck: "right_patient" | "right_medicine" | "right_strength_dose" | "right_quantity" | "label_directions" | "counselling_allergies";
         /** EarlyWarningPart */
         EarlyWarningPart: {
             parameter: components["schemas"]["News2Parameter"];
@@ -1211,6 +1237,18 @@ export interface components {
              * @description T1 attempt at a manual handoff, including a graph ID reserved for compilation.
              */
             handoff_basis_graph_id?: string | null;
+            /** @description Who took the medicine, on a `dispensed` action. */
+            received_by?: components["schemas"]["Recipient"] | null;
+            /**
+             * Receiver Name
+             * @description The relative's name, when `received_by` is relative.
+             */
+            receiver_name?: string | null;
+            /**
+             * Checklist
+             * @description Double-check items ticked, on a `dispensed` action.
+             */
+            checklist?: components["schemas"]["DispenseCheck"][];
         };
         /** EncounterCreate */
         EncounterCreate: {
@@ -1562,6 +1600,31 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * HandOver
+         * @description Records the handover. `checklist` must list every `DispenseCheck`. `receiver_name` is required when
+         *     a relative takes the medicine. The patient must have been called first.
+         */
+        HandOver: {
+            /** Command Id */
+            command_id: string;
+            /** Work Item Id */
+            work_item_id: string;
+            /** Expected Revision */
+            expected_revision: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "hand_over";
+            /** Checklist */
+            checklist: components["schemas"]["DispenseCheck"][];
+            received_by: components["schemas"]["Recipient"];
+            /** Receiver Name */
+            receiver_name?: string | null;
+            /** Note */
+            note?: string | null;
         };
         /** HoldPrescription */
         HoldPrescription: {
@@ -2174,6 +2237,11 @@ export interface components {
          * @enum {string}
          */
         ReasoningTask: "department" | "care";
+        /**
+         * Recipient
+         * @enum {string}
+         */
+        Recipient: "patient" | "relative";
         /** RecordPharmacyReview */
         RecordPharmacyReview: {
             /** Command Id */
@@ -2624,7 +2692,7 @@ export interface components {
          * WorkKind
          * @enum {string}
          */
-        WorkKind: "intake" | "t1_review" | "doctor_consult" | "t2_review" | "pharmacy_review" | "order_revision";
+        WorkKind: "intake" | "t1_review" | "doctor_consult" | "t2_review" | "pharmacy_review" | "order_revision" | "dispense";
         /**
          * WorkStatus
          * @enum {string}
@@ -3286,7 +3354,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Unprocessable Entity */
+            /** @description Unprocessable Content */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3366,7 +3434,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CompleteNoMedication"] | components["schemas"]["ReferToDepartment"] | components["schemas"]["HoldPrescription"] | components["schemas"]["RecordPharmacyReview"] | components["schemas"]["RetryStage"];
+                "application/json": components["schemas"]["CompleteNoMedication"] | components["schemas"]["ReferToDepartment"] | components["schemas"]["HoldPrescription"] | components["schemas"]["RecordPharmacyReview"] | components["schemas"]["RetryStage"] | components["schemas"]["CallPatient"] | components["schemas"]["HandOver"];
             };
         };
         responses: {
@@ -3415,7 +3483,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Unprocessable Entity */
+            /** @description Unprocessable Content */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3615,7 +3683,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Unprocessable Entity */
+            /** @description Unprocessable Content */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4393,7 +4461,7 @@ export interface operations {
                     "application/json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Unprocessable Entity */
+            /** @description Unprocessable Content */
             422: {
                 headers: {
                     [name: string]: unknown;
