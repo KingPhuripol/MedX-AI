@@ -6,7 +6,7 @@ The shared contract for the MedX Case Graph project. It covers three schedule ta
 - **Sem1 R53**: the API contract between the Dashboard, the Voice Agent and the Backend (OpenAPI).
 - **Sem1 R24**: what the project's model sees and must reply with ([docs/R24-target-behaviours.md](docs/R24-target-behaviours.md)).
 
-Status: **v1.13.0**. The backend supports managed encounters with staff work items and actions, [TMT matching, home medication review, FEST and DDInter screening, and staff-recorded allergies](docs/tmt-reconciliation.md). The staff dashboard is in [frontend/](frontend/README.md).
+Status: **v1.14.0**. The backend supports managed encounters with staff work items and actions, [TMT matching, home medication review, FEST and DDInter screening, and staff-recorded allergies](docs/tmt-reconciliation.md). The staff dashboard is in [frontend/](frontend/README.md).
 - Adding an optional field, type or endpoint is a minor version (1.1.0).
 - Renaming or removing anything, or making a field required, is a major version (2.0.0) and needs the team to agree first.
 - Every change goes in [CHANGELOG.md](CHANGELOG.md).

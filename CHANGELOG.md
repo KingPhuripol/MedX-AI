@@ -1,5 +1,11 @@
 # Changelog
 
+## Contract 1.14.0
+
+- `AllergyHistory` takes an optional `allergy_details` list of `AllergyDetail` (`allergen`, optional `reaction`, optional `severity`). `severity` is the new `AllergySeverity` enum: mild, moderate, severe, life_threatening, unknown. Each detail must name an allergen from `allergens`, at most once. Items saved without it keep their hashes.
+- Pharmacist dispense and handover: `WorkKind.DISPENSE`, the `call_patient` and `hand_over` workflow commands (`CallPatient`, `HandOver`, `Recipient`), and the six-item `DispenseCheck` double-check list (`DISPENSE_CHECKLIST`). `EncounterActionView` takes optional `received_by`, `receiver_name` and `checklist`. A dispense is tied to the signed pharmacy review's order IDs and Snapshot hash.
+- `produces()` takes an optional keyword `params`. A `reader_cxr` node with an `own_model` Provider whose params carry `image_input: true` (`IMAGE_INPUT_PARAM`, `takes_images()`) produces `Findings`; every other own model still produces `ImageTokens`. `check_graph()` passes the Provider's params.
+
 ## Contract 1.13.0
 
 - `IntakeFields` takes an optional `asr_corrections` list of `AsrCorrection` (`turn`, `heard`, `term`): misheard medicine names the Voice Agent corrected before extraction. A value built on one is a suggestion for staff to confirm, not the patient's exact words. The saved transcript and utterances stay as the ASR heard them.
