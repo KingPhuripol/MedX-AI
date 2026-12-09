@@ -112,6 +112,11 @@ def signed_review(history: list[models.EncounterAction]) -> models.EncounterActi
     return next((a for a in reversed(history) if a.kind == "pharmacy_review_recorded"), None)
 
 
+def called_for(history: list[models.EncounterAction], signed: models.EncounterAction) -> bool:
+    """Whether the patient was called for this signed review. A call for an older review does not count."""
+    return any(a.kind == "patient_called" and a.related_action_id == signed.action_id for a in history)
+
+
 def current_handoff(
     history: list[models.EncounterAction], t1: Attempt | None,
 ) -> models.EncounterAction | None:

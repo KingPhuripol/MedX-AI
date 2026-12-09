@@ -485,7 +485,7 @@ def test_terminal_graph_failure_updates_work_without_periodic_repair(client):
     assert waiting(client, nurse, patient_id) == []
 
 
-def test_late_allergy_refreshes_both_actionable_visits_then_only_current(client, db_rows):
+def test_late_allergy_refreshes_every_visit_with_outstanding_work(client, db_rows):
     nurse, doctor, pharmacist = (login(client, name) for name in ("nurse-demo", "doctor-demo", "pharmacist-demo"))
     patient_id, older = new_visit(client, nurse)
     runtime = make_runtime(client, runner=default_registry(FakeModel()))
@@ -526,15 +526,14 @@ def test_late_allergy_refreshes_both_actionable_visits_then_only_current(client,
                     decision=confirm_all(checkpoints[graph_id]))
         assert saved.status_code == 201, saved.text
 
+    # Each signed review still has its dispense open, so both visits get a newer review (S1-R49).
     post(client, nurse, allergy("after-pharmacy-review"))
-    assert db_rows(
+    assert {row["managed_encounter_id"] for row in db_rows(
         "SELECT managed_encounter_id FROM compile_jobs WHERE trigger_item_id='after-pharmacy-review'",
-    ) == [{"managed_encounter_id": newer}]
+    )} == {older, newer}
     earlier_home_review = base(patient_id, "historical-home-review", "HomeMedicationReview",
                                encounter_id=older, entries=[])
-    assert post(client, pharmacist, earlier_home_review) is None
-    assert not any(item["status"] in ("open", "blocked") and item["kind"] == "pharmacy_review"
-                   for item in visit_workflow(client, pharmacist, older)["work_items"])
+    assert post(client, pharmacist, earlier_home_review) is not None  # its dispense is still open
 
 
 def test_unrelated_decision_integrity_error_rolls_back_without_edit_conflict(client, monkeypatch):

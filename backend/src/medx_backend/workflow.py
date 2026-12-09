@@ -339,7 +339,7 @@ def _available_commands(
             signed = state.signed_review(history)
             reviewed = sorted(signed.receipt.get("reviewed_order_ids", [])) if signed else []
             suggested["call_patient"] = reviewed
-            if any(a.kind == "patient_called" for a in history):
+            if signed and state.called_for(history, signed):
                 suggested["hand_over"] = reviewed
         options.extend(
             WorkflowCommandOption(kind=kind, work_item_id=item.work_item_id, expected_revision=item.revision,
@@ -494,7 +494,7 @@ async def apply_command(
             name = (command.receiver_name or "").strip()
             if command.received_by == Recipient.RELATIVE and not name:
                 raise ApiError(422, "Enter the relative's name.", "receiver_name_required")
-            if not any(a.kind == "patient_called" for a in history):
+            if not state.called_for(history, signed):
                 raise ApiError(409, "Call the patient before handover.", "patient_not_called")
             action_kind = "dispensed"
             references.update(

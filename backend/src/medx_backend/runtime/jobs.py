@@ -219,7 +219,9 @@ async def enqueue_for_item(
     current = select(patient.encounter_id).where(patient.patient_id == item.patient_id).scalar_subquery()
     can_refresh_pharmacy = or_(
         (encounter.encounter_id == current).is_(True),
-        _outstanding_work(encounter.encounter_id, WorkKind.PHARMACY_REVIEW, WorkKind.ORDER_REVISION),
+        _outstanding_work(
+            encounter.encounter_id, WorkKind.PHARMACY_REVIEW, WorkKind.ORDER_REVISION, WorkKind.DISPENSE,
+        ),
         _undecided_managed_review(encounter.encounter_id, Stage.T3),
     )
     # Backdated imports can supersede a managed attempt by sequence. Keep evidence already
