@@ -812,9 +812,9 @@ def test_a_staff_edit_cannot_take_the_id_a_pending_node_will_generate(client, db
     client.app.state.runtime, client.app.state.graph_profile = rt, rt.profile
     client.portal.call(rt.drain)
     child = client.post(f"/graphs/{g2}/regenerate", json={"remove_node_ids": ["read_text"]}, headers=nurse).json()
-    # What the child's Reasoning will write (it runs again: its inputs differ from g2's), abstaining or not.
+    # What the child's Reasoning will write (it runs again: its inputs differ from g2's). Alerts cannot be edited.
     prefix = output_id_prefix(child["graph_id"], "reasoning")
-    take = {"Alerts": f"{prefix}-abstain", "CaseSummary": f"{prefix}-summary"}
+    take = {"CaseSummary": f"{prefix}-abstain"}  # the id the child's Reasoning abstains with here
 
     [cp] = [c for c in waiting(client, nurse, pid) if c["graph_id"] == g2]
     reviews = []

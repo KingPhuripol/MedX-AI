@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, File, Path, Query, Request, Response, Up
 from fastapi.responses import StreamingResponse
 from medx_contracts import (
     AllergyHistory,
+    ClinicalText,
     EncounterDiagnosis,
     FileRef,
     HomeMedicationReview,
@@ -226,6 +227,9 @@ async def add_item(
         # One path only, so a saved intake can't be left on a failed session (api/voice.py).
         raise ApiError(422, "voice_agent items are saved with POST /internal/voice/sessions/{id}/finalize",
                        "use_voice_finalize")
+    if isinstance(body, ClinicalText) and (not body.text or "\x00" in body.text or len(body.text) > 20000):
+        # Checked here, not on the type, so texts stored before contract 1.15.0 still load.
+        raise ApiError(422, "Text must be 1 to 20000 characters with no NUL character.", "bad_text")
     if use_server_lab_report_time and (not isinstance(body, LabSeries) or body.source.kind != SourceKind.STAFF_ENTRY):
         raise ApiError(422, "Server report time is available for staff-entered lab results.", "invalid_report_time")
     if isinstance(body, EncounterDiagnosis):

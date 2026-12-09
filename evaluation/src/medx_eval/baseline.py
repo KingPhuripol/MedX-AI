@@ -25,6 +25,7 @@ from medx_contracts.model_io import (
 )
 from medx_contracts.nodes import NodeKind, ReasoningTask
 from medx_contracts.outputs import Alert
+from medx_contracts.workflow import ReferralDepartment
 from medx_gateway import GatewayError
 from medx_graph.nodes import red_flag, red_flag_symptoms
 from pydantic import Field, TypeAdapter, ValidationError
@@ -53,13 +54,17 @@ class ChatPort(Protocol):
                          call_id_sink: list[str] | None = None, prompt_revision: str | None = None) -> Any: ...
 
 
+_DEPARTMENT_CODES = ", ".join(d.value for d in ReferralDepartment)
+"""The same department codes the Case Graph's T1 Reasoning Node may answer (medx_gateway.node_io)."""
+
+
 def red_flag_catalogue() -> str:
     """The Red-flag rule ids with a plain description, one per line (read from the Red-flag Node's rule tables)."""
     lines = [f"- {r.rule_id}: {r.label} {r.op} {r.threshold:g}{r.unit} ({r.severity.value})" for r in red_flag.RULES]
     lines.append(f"- {red_flag.SHOCK_INDEX_RULE}: heart rate / systolic BP >= {red_flag.SHOCK_INDEX_THRESHOLD:g}")
     lines += [f"- {rule_id}: NEWS2 early warning score from the newest vitals"
               for rule_id in red_flag.NEWS2_RULES]
-    lines += [f"- {r.rule_id}: patient reports: {r.label.lower()}" for r in red_flag_symptoms.RULES_04]
+    lines += [f"- {r.rule_id}: patient reports: {r.label.lower()}" for r in red_flag_symptoms.RULES_05]
     return "\n".join(lines)
 
 
@@ -82,8 +87,8 @@ def _system(role: str, schema: dict) -> str:
 def t1_messages(items: list, schema: dict) -> list[dict[str, Any]]:
     role = (
         "You are a triage assistant. You get one patient's whole record at once. In one reply: summarise the case "
-        "for the nurse; suggest one department (`department` is a short snake_case code such as emergency or "
-        "internal_medicine, other plausible ones go in `alternatives`); and list in `red_flags` every danger sign "
+        "for the nurse; suggest one department (`department` is one of " + _DEPARTMENT_CODES + "; other plausible "
+        "ones go in `alternatives`); and list in `red_flags` every danger sign "
         "the record shows, using only these rule ids (an empty list means none):\n" + red_flag_catalogue())
     return [{"role": "system", "content": _system(role, schema)}, {"role": "user", "content": render_inputs(items)}]
 

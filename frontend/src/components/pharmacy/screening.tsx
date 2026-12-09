@@ -7,6 +7,7 @@ import {
 } from '@/lib/medication-evidence';
 import { AllergenList } from '../allergen-list';
 import { MedicineList, timeLabel } from './prescriptions';
+import { alertMessage } from '@/lib/alerts';
 
 type Report = Schema<'FestScreeningReport'>;
 type Alert = Schema<'Alert'>;
@@ -85,9 +86,10 @@ function Coverage({ report, t }: { report: Report; t: Translate }) {
       {reported.length > 0 && <ul className="rx-findings">{reported.map((pair) => <li key={pair.row_ids.join('|')} className="rx-potential">
         <div className="rx-row"><strong>{pair.row_ids.map((id) => byRow.get(id) ?? id).join(' + ')}</strong>
           <span className="badge rx-attention">{coverageLabel(pair.status, t)}</span></div>
-        {pair.interactions.map((interaction, index) => <p key={`${interaction.rule_id}-${index}`}>
-          <strong title={interaction.relevance}>FEST · {festRelevance(interaction.relevance, t)}</strong>{interaction.consequence && ` · ${interaction.consequence}`}
-        </p>)}
+        {pair.interactions.map((interaction, index) => <div key={`${interaction.rule_id}-${index}`}>
+          <strong title={interaction.relevance}>FEST · {festRelevance(interaction.relevance, t)}</strong>
+          <FestText texts={[interaction.consequence]} t={t}/>
+        </div>)}
         {pair.ddinter?.interactions.map((interaction, index) => <p key={index}>
           <strong>DDInter · {interaction.severity}</strong> · {interaction.drug_names.join(' + ')}
         </p>)}
@@ -112,7 +114,7 @@ function Coverage({ report, t }: { report: Report; t: Translate }) {
                 {pair.interactions.map((interaction, i) => (
                   <div className="rx-source-result" key={`${interaction.rule_id}-${i}`}>
                     <strong title={interaction.relevance}>FEST · {festRelevance(interaction.relevance, t)}</strong>
-                    {[interaction.consequence, interaction.condition, interaction.mechanism].filter(Boolean).map((text, j) => <p key={j}>{text}</p>)}
+                    <FestText texts={[interaction.consequence, interaction.condition, interaction.mechanism]} t={t}/>
                     {interaction.references.map((reference, i) => {
                       const href = referenceHref(reference.url);
                       return href ? <a key={i} href={href} target="_blank" rel="noreferrer">{reference.title || t('Source reference', 'แหล่งอ้างอิง')}</a>
@@ -216,7 +218,7 @@ export function AlertList({ alerts, label, t }: { alerts: Alert[]; label: Eviden
   return <ul className="rx-findings">{alerts.map((alert, index) => (
     <li className={alert.severity === 'critical' ? 'rx-critical' : undefined} key={`${alert.rule_id}-${index}`}>
       <span className={`badge${alert.severity === 'info' ? '' : ' rx-attention'}`}>{severity[alert.severity]}</span>
-      <p>{alert.message}</p>
+      <p>{alertMessage(alert, t)}</p>
       <SourceDetails ruleId={alert.rule_id} evidence={alert.evidence} label={label} t={t} />
     </li>
   ))}</ul>;
@@ -299,4 +301,14 @@ export function ClinicalContext({ timeline, encounterId, snapshot, t }: {
     </div>
     </details>
   </section>;
+}
+
+/** FEST is the Norwegian interaction source: its free text is Norwegian, so keep it folded behind the translated severity. */
+function FestText({ texts, t }: { texts: (string | null | undefined)[]; t: Translate }) {
+  const shown = texts.filter(Boolean);
+  if (!shown.length) return null;
+  return <details className="rx-fest-text">
+    <summary className="muted">{t('Original FEST note (Norwegian)', 'ข้อความต้นฉบับจาก FEST (ภาษานอร์เวย์)')}</summary>
+    {shown.map((text, i) => <p key={i} lang="no">{text}</p>)}
+  </details>;
 }

@@ -11,6 +11,7 @@ import { useLocale } from './providers';
 import { OutputDetails, OutputLabel } from './review-form';
 import { nodeLabels, nodeTitle } from '@/lib/graph-labels';
 import { patientOptions, workflowOptions } from './worklist';
+import { alertMessage } from '@/lib/alerts';
 
 const runLabels = (t: Translate): Record<Schema<'NodeStatus'> | Schema<'GraphStatus'>, string> => ({
   pending: t('Pending', 'รอประมวลผล'), running: t('Running', 'กำลังประมวลผล'),
@@ -103,7 +104,7 @@ function GraphView({ scope, graphId }: { scope: GraphScope; graphId: string }) {
         </div>}
         {!!critical.length && <div className="notice notice-error graph-alerts">
           <strong>{t('Critical alerts in this assessment', 'สัญญาณวิกฤตในการประเมินนี้')}</strong>
-          <ul>{critical.map((alert, index) => <li key={`${alert.rule_id}-${index}`}>{alert.message}</li>)}</ul>
+          <ul>{critical.map((alert, index) => <li key={`${alert.rule_id}-${index}`}>{alertMessage(alert, t)}</li>)}</ul>
         </div>}
         <div className="panel graph-canvas">
         <div className="segments graph-toggle" role="group" aria-label={t('Graph display', 'การแสดงกราฟ')}>

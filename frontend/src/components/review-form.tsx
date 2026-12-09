@@ -5,6 +5,7 @@ import { errorMessage, type Schema, type Translate } from '@/lib/api';
 import { DEPARTMENT_OPTIONS, departmentLabel } from '@/lib/department';
 import { News2Score, news2Band } from './news2';
 import { useLocale } from './providers';
+import { alertMessage } from '@/lib/alerts';
 
 type Checkpoint = Schema<'Checkpoint'>;
 export type ReviewOutput = Checkpoint['outputs'][number];
@@ -43,7 +44,7 @@ export function OutputDetails({ output, compactNews2 }: { output: ReviewOutput; 
     case 'Alerts': return <>
       {output.early_warning && <News2Score score={output.early_warning} t={t} compact={compactNews2 || (output.early_warning.complete && news2Band(output.early_warning) === 'low')}/>}
       {output.alerts?.length ? <ul className="clean-list">{output.alerts.map((alert, i) => <li key={`${alert.rule_id}-${i}`}>
-        <span className={`badge ${alert.severity === 'critical' ? 'badge-danger' : alert.severity === 'info' ? '' : 'badge-warm'}`}>{alert.severity}</span> {alert.message}
+        <span className={`badge ${alert.severity === 'critical' ? 'badge-danger' : alert.severity === 'info' ? '' : 'badge-warm'}`}>{t(alert.severity, { critical: 'วิกฤต', warning: 'เฝ้าระวัง', info: 'ข้อมูล' }[alert.severity])}</span> {alertMessage(alert, t)}
       </li>)}</ul> : <p className="muted">{t('No alert was emitted by this rules run.', 'การประมวลผลกฎครั้งนี้ไม่มีสัญญาณเตือน')}</p>}
     </>;
     case 'MedicationIssues': return <p>{t('Issues flagged', 'ประเด็นที่ตรวจพบ')} <strong>{output.issues?.length || 0}</strong></p>;
@@ -122,7 +123,7 @@ function Decisions({ checkpoint, onSubmit, submitLabel, disabled }: {
         <label className="field">{t('Decision', 'ผลการทบทวน')} · {OutputLabel(output, t)}
           <select required value={selected?.decision || ''} name={`review-${index}`} onChange={event => change({ decision: event.target.value as Decision | '' })} disabled={busy || disabled || saved}>
             <option value="">{t('Choose a decision', 'เลือกผลการทบทวน')}</option>
-            <option value="confirm">{t('Confirm', 'ยืนยัน')}</option><option value="reject">{t('Reject', 'ปฏิเสธ')}</option>
+            {(output.output_type !== 'DepartmentSuggestion' || startingDepartment(output.department)) && <option value="confirm">{t('Confirm', 'ยืนยัน')}</option>}<option value="reject">{t('Reject', 'ปฏิเสธ')}</option>
             {editable && <option value="edit">{t('Edit and confirm', 'แก้ไขและยืนยัน')}</option>}
           </select></label>
         {selected?.decision === 'edit' && editable && <div className="form-grid">

@@ -358,6 +358,9 @@ async def _checked_work(
         raise not_found("work item", command.work_item_id)
     if not _owns_work(user, work):
         raise ApiError(403, "This work belongs to another staff member or role.", "forbidden")
+    if (work.revision == command.expected_revision and work.status == WorkStatus.COMPLETED
+            and work.kind == WorkKind.DISPENSE and isinstance(command, (CallPatient, HandOver))):
+        raise ApiError(409, "This prescription was already handed over.", "already_dispensed")
     if work.revision != command.expected_revision or work.status not in state.ACTIVE:
         raise ApiError(409, "Reload the current work before acting.", "stale_work_item")
     return work
@@ -489,8 +492,8 @@ async def apply_command(
             action_kind = "patient_called"
             references.update(tie)
         else:
-            if set(command.checklist) != set(DISPENSE_CHECKLIST):
-                raise ApiError(422, "Tick every double-check item before handover.", "checklist_incomplete")
+            if sorted(command.checklist) != sorted(DISPENSE_CHECKLIST):  # sorted, so a duplicate fails too
+                raise ApiError(422, "Tick every double-check item once before handover.", "checklist_incomplete")
             name = (command.receiver_name or "").strip()
             if command.received_by == Recipient.RELATIVE and not name:
                 raise ApiError(422, "Enter the relative's name.", "receiver_name_required")

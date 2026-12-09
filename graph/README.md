@@ -76,7 +76,7 @@ so changing either means a new CacheKey.
 
 | Data | Where | Version | Content |
 |---|---|---|---|
-| Red-flag rules | `nodes/red_flag.py`, `nodes/red_flag_symptoms.py` | `synthetic-0.5` | 12 vital-sign thresholds, a shock index (HR / SBP >= 1.0 in one Vitals item), a NEWS2 score and 8 symptom rules in Thai and English |
+| Red-flag rules | `nodes/red_flag.py`, `nodes/red_flag_symptoms.py` | `synthetic-0.6` | 12 vital-sign thresholds, a shock index (HR / SBP >= 1.0 in one Vitals item), a NEWS2 score and 9 symptom rules in Thai and English |
 | Vitals ranges and lab fallback ranges | `nodes/vitals.py` (`VITAL_RANGES`, `LAB_RANGES`) | Provider `logic-3+labs-synthetic-0.1` | 6 vitals; 10 common adult labs by name and unit, used only when a result has no flag and no range of its own |
 | Drug dictionary | `nodes/pharma_rules.py` | `pharma_rules synthetic-0.1`, Provider `logic-9+synthetic-0.1` | 25 synthetic drug records with names, ingredients, allergy groups, and per-dose ranges |
 | Local TMT catalogue | `data/pharma/tmt-catalogue.json` | Provider pins release and catalogue SHA-256 | Active Thai trade units, generic units, and exact TMT substance IDs |

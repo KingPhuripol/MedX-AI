@@ -1,4 +1,4 @@
-"""Symptom red flags read from what the patient said (part of `rules:redflag` synthetic-0.2 to 0.4).
+"""Symptom red flags read from what the patient said (part of `rules:redflag` synthetic-0.2 to 0.6).
 
 SYNTHETIC STARTER LEXICON, NOT CLINICALLY VALIDATED. The phrases, the negation handling and the
 severities exist so the demo and the tests have symptom red flags. The clinical advisor must
@@ -36,6 +36,9 @@ synthetic-0.4 (27 Nov 2026) closes gaps found on the card-first synthetic set:
 - yesterday / last night and their Thai forms are past cues, but not after "since" / "started";
 - Thai worry ("กลัวว่า...จะ", "กังวลว่า...อาจ") is hypothetical unless a cause or "now" follows it;
 - common wording added to the lexicon (see `_ADDED_04`), and "เคยชัก" is always a past mention.
+
+synthetic-0.6 (9 Dec 2026) adds `symptom.thunderclap_headache` (level 5): "worst headache of my life", "sudden
+severe headache", a stiff neck, and their Thai forms. Levels 2 to 4 are unchanged.
 
 Known gaps: misheard speech (ASR errors), synonyms and slang not in the lexicon, Thai written
 without the expected spelling, and unusual sentence orders. A missed match is a missed alert, so
@@ -166,9 +169,27 @@ RULES_04: tuple[SymptomRule, ...] = tuple(
 )
 """The 0.4 lexicon: the 0.2 phrases plus `_ADDED_04`."""
 
-CURRENT_LEVEL = 4
-"""Rule set synthetic-0.N is level N. 2 is the first symptom lexicon, 3 reads a relative's turn as the
-patient, 4 adds the gap fixes and lexicon above."""
+THUNDERCLAP = SymptomRule(
+    "symptom.thunderclap_headache", "Thunderclap headache or stiff neck (possible subarachnoid haemorrhage or meningitis)",
+    ("thunderclap", "thunderclap headache", "worst headache", "worst headache of my life", "worst headache ever",
+     "sudden severe headache", "sudden terrible headache", "stiff neck", "neck stiffness", "neck is stiff",
+     "neck feels stiff", "stiffness in my neck"),
+    ("ปวดหัวรุนแรงที่สุดในชีวิต", "ปวดศีรษะรุนแรงที่สุดในชีวิต", "ปวดหัวมากที่สุดในชีวิต",
+     "ปวดศีรษะมากที่สุดในชีวิต", "ปวดหัวรุนแรงเฉียบพลัน", "ปวดศีรษะรุนแรงเฉียบพลัน", "ปวดหัวรุนแรงกะทันหัน",
+     "ปวดศีรษะรุนแรงกะทันหัน", "ปวดหัวแบบฟ้าผ่า", "คอแข็ง"),
+)
+"""Level 5, rule set synthetic-0.6 (9 Dec 2026): sudden worst-ever headache and a stiff neck. The English and Thai phrases that
+`symptom.stroke_signs` already has are repeated on purpose: from level 5 a phrase may match in two rules,
+so a thunderclap headache raises this Alert as well as the stroke one (which is unchanged). A stiff neck on
+its own is also CRITICAL, because it is how meningitis and subarachnoid haemorrhage present."""
+
+RULES_05: tuple[SymptomRule, ...] = (*RULES_04, THUNDERCLAP)
+"""The level-5 lexicon (rule set synthetic-0.6): the level-4 rules plus the thunderclap rule, last."""
+
+CURRENT_LEVEL = 5
+"""Rule set synthetic-0.N is level N up to 0.4; 0.5 runs level 4 and 0.6 runs level 5 (see `red_flag.SYMPTOM_LEVELS`).
+2 is the first symptom lexicon, 3 reads a relative's turn as the patient, 4 adds the gap fixes and lexicon
+above, 5 adds the thunderclap rule."""
 
 _EN_NEGATION = re.compile(
     r"\b(no|not|denies|deny|denied|without|never|none|nor|don't|dont|doesn't|didn't|haven't|hasn't|isn't|wasn't)\b"
@@ -264,7 +285,7 @@ class _Level:
 
 
 def _make_level(level: int) -> _Level:
-    rules = RULES_04 if level >= 4 else RULES
+    rules = RULES_05 if level >= 5 else RULES_04 if level >= 4 else RULES
     new = level >= 4
     return _Level(
         level, rules, _english_patterns(rules),
@@ -275,7 +296,7 @@ def _make_level(level: int) -> _Level:
     )
 
 
-_LEVELS = {n: _make_level(n) for n in (2, 3, 4)}
+_LEVELS = {n: _make_level(n) for n in (2, 3, 4, 5)}
 
 
 def normalise(text: str) -> str:
@@ -412,7 +433,8 @@ def _spans(view: str, thai: bool, cfg: _Level) -> list[tuple[int, int, SymptomRu
     found.sort(key=lambda f: (f[0], -f[1]))
     kept: list[tuple[int, int, SymptomRule]] = []
     for span in found:
-        if not any(k[0] <= span[0] and span[1] <= k[1] for k in kept):
+        # From level 5 only a span of the same rule hides it, so the thunderclap rule can share a phrase with stroke.
+        if not any(k[0] <= span[0] and span[1] <= k[1] and (cfg.level < 5 or k[2] is span[2]) for k in kept):
             kept.append(span)
     return kept
 

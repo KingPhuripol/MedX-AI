@@ -83,9 +83,12 @@ def test_call_then_hand_over_ties_the_record_to_the_signed_review(client, db_row
     assert not [i for i in client.get("/work-items", headers=pharmacist).json() if i["encounter_id"] == encounter]
     assert len(db_rows("SELECT 1 FROM audit_log WHERE action='dispensed' AND target_id=$1", record["action_id"])) == 1
 
-    again = act(client, pharmacist, encounter, dispense, "call_patient", command_id="late")
-    assert (again.status_code, again.json()["code"]) == (409, "stale_work_item")
-    assert hand_over(client, v, dispense, command_id="late-2").status_code == 409
+    # The completed dispense at its current revision says why: it was already handed over.
+    current = next(i for i in client.get("/work-items", headers=pharmacist, params={
+        "encounter_id": encounter, "status": "completed"}).json() if i["kind"] == "dispense")
+    for late in (act(client, pharmacist, encounter, current, "call_patient", command_id="late"),
+                 hand_over(client, v, current, command_id="late-2")):
+        assert (late.status_code, late.json()["code"]) == (409, "already_dispensed")
 
 
 def test_hand_over_needs_every_check_and_a_named_relative(client):
@@ -99,6 +102,8 @@ def test_hand_over_needs_every_check_and_a_named_relative(client):
     assert (nameless.status_code, nameless.json()["code"]) == (422, "receiver_name_required")
     unknown = hand_over(client, v, dispense, checklist=[*CHECKLIST, "made_up"])
     assert unknown.status_code == 422
+    repeated = hand_over(client, v, dispense, checklist=[*CHECKLIST, CHECKLIST[0]])
+    assert (repeated.status_code, repeated.json()["code"]) == (422, "checklist_incomplete")
     alone = hand_over(client, v, dispense, receiver_name="Ignored")
     assert alone.status_code == 201 and alone.json()["receiver_name"] is None
 

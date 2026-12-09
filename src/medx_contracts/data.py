@@ -127,7 +127,11 @@ class ClinicalText(DataItemBase):
     data_type: Literal[TypeName.CLINICAL_TEXT] = TypeName.CLINICAL_TEXT
     kind: TextKind
     language: str = Field(default="th", examples=["th", "en"])
-    text: str = Field(description="Full text. For conversations, the transcript joined as plain text.")
+    text: str = Field(
+        description="Full text. For conversations, the transcript joined as plain text. The backend refuses a new "
+                    "staff text that is empty, has a NUL character or is over 20000 characters (the model reads it "
+                    "in an 8192-token context); stored items are read as they are.",
+    )
     utterances: list[Utterance] | None = None
     extracted: IntakeFields | None = None
 

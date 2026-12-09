@@ -13,6 +13,7 @@
 set -euo pipefail
 
 PORT="${1:-8003}"
+HOST="${MEDX_MEDGEMMA_HOST:-127.0.0.1}"   # set to 0.0.0.0 only when the Gateway runs on another machine
 GPUS="${CUDA_VISIBLE_DEVICES:-0}"
 
 # GPU 3 is off-limits on the team server (AGENTS.md, hard rule 5). Refuse it anywhere in the list.
@@ -22,10 +23,11 @@ esac
 : "${MEDX_GATEWAY_MEDGEMMA_API_KEY:?set MEDX_GATEWAY_MEDGEMMA_API_KEY (the Gateway sends it as the bearer key)}"
 
 export CUDA_VISIBLE_DEVICES="${GPUS}"
+export VLLM_API_KEY="${MEDX_GATEWAY_MEDGEMMA_API_KEY}"   # through the environment, so the key is not in `ps`
 exec vllm serve google/medgemma-2-E4B-it \
   --served-model-name medgemma-2-e4b \
+  --host "${HOST}" \
   --port "${PORT}" \
-  --api-key "${MEDX_GATEWAY_MEDGEMMA_API_KEY}" \
   --limit-mm-per-prompt '{"image": 1}' \
   --max-model-len 8192 \
   --dtype bfloat16

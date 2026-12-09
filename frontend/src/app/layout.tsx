@@ -8,7 +8,7 @@ import '@fontsource/ibm-plex-sans-thai/600.css';
 import '@fontsource/ibm-plex-sans-thai/700.css';
 import './globals.css';
 
-export const metadata: Metadata = { title: 'MedX AI · Staff workspace', description: 'MedX staff clinical workflow' };
+export const metadata: Metadata = { title: 'MedX AI · Staff workspace', description: 'MedX staff clinical workflow', robots: { index: false, follow: false } };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const preference = (await cookies()).get('medx-language')?.value.toLowerCase().split('-')[0];

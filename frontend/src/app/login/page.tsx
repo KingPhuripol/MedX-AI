@@ -33,7 +33,8 @@ export default function Login() {
 
   return <main className="login-page"><div className="login-top"><Brand/><LanguageSwitch/></div>
     <form className="panel stack login-form" onSubmit={submit}>
-      <header><h1>{t('Staff sign in', 'เข้าสู่ระบบบุคลากร')}</h1></header>
+      <header><h1>{t('Staff sign in', 'เข้าสู่ระบบบุคลากร')}</h1>
+        <p className="muted">{t('AI Clinical Front Door for nurses, doctors and pharmacists. Demo with synthetic data only.', 'AI Clinical Front Door สำหรับพยาบาล แพทย์ และเภสัชกร เดโมนี้ใช้ข้อมูลสมมติเท่านั้น')}</p></header>
       <label className="field">{t('Username', 'ชื่อผู้ใช้')}<input name="username" autoComplete="username" required autoFocus/></label>
       <label className="field">{t('Password', 'รหัสผ่าน')}<input name="password" type="password" autoComplete="current-password" required/></label>
       {error && <p className="notice notice-error" role="alert">{error}</p>}

@@ -8,6 +8,7 @@ from conftest import OWN, OWN_REV, FakeServer
 from medx_contracts.common import TypeName
 from medx_contracts.model_io import DepartmentResponse, parse_response
 from medx_contracts.nodes import NodeKind, ReasoningTask
+from medx_contracts.workflow import ReferralDepartment
 
 from medx_gateway.calllog import CallStatus
 from medx_gateway.errors import InvalidOutputError
@@ -131,3 +132,23 @@ def test_rule_abstention_skips_the_model(make_gateway):
 def test_contract_parse_still_accepts_what_decoding_allows():
     resp, err = parse_response(json.dumps(GOOD), NodeKind.REASONING, ReasoningTask.DEPARTMENT)
     assert err is None and resp.department == "emergency"
+
+
+def test_department_codes_are_limited_to_referral_departments():
+    """QA on staging: MedGemma returned urgent_care, orthopedics, ... Guided decoding now allows only the enum."""
+    codes = [d.value for d in ReferralDepartment]
+    for allow_abstain in (True, False):
+        s = decoding_schema(NodeKind.REASONING, ReasoningTask.DEPARTMENT, IDS, allow_abstain=allow_abstain)
+        dept = s["$defs"]["DepartmentResponse"] if allow_abstain else s
+        assert dept["properties"]["department"]["enum"] == codes
+        assert dept["properties"]["alternatives"]["items"] == {"type": "string", "enum": codes}
+    # Other tasks are untouched.
+    care = decoding_schema(NodeKind.REASONING, ReasoningTask.CARE, IDS)
+    assert "cardiology" not in json.dumps(care)
+
+
+def test_department_role_lists_the_allowed_codes():
+    system = build_messages(NodeKind.REASONING, ReasoningTask.DEPARTMENT, t1_department_inputs())[0]["content"]
+    role = system.split("\n\n")[0]
+    assert ", ".join(d.value for d in ReferralDepartment) in role
+    assert "e.g." not in role

@@ -87,6 +87,17 @@ def test_create_and_get_patient(client):
     assert client.get("/patients/p-missing", headers=nurse).status_code == 404
 
 
+def test_bad_names_and_texts_are_422_not_500(client):
+    nurse = login(client, "nurse-demo")
+    for name in ("", "   ", "n" * 201):
+        assert client.post("/patients", json={"display_name": name}, headers=nurse).status_code == 422
+    assert client.post("/patients", json={"display_name": "n" * 200}, headers=nurse).status_code == 201
+    item = {"data_type": "ClinicalText", "item_id": "it-bad-text", "patient_id": PATIENT, "kind": "clinical_note",
+            "source": {"kind": "staff_entry"}, "data_policy": "local_only", "available_at": T0.isoformat()}
+    for text in ("", " \n ", "a\u0000b", "x" * 20001):
+        assert client.post(f"/patients/{PATIENT}/items", json=item | {"text": text}, headers=nurse).status_code == 422
+
+
 def test_timeline_respects_until(client):
     nurse = login(client, "nurse-demo")
     until = (T0 + timedelta(minutes=5)).isoformat()
@@ -446,27 +457,32 @@ def test_allergy_reaction_and_severity_round_trip(client):
     assert client.post(f"/patients/{PATIENT}/items", json=stray, headers=nurse).status_code == 422
 
 
-def test_a_staff_edit_keeps_the_computed_news2_score():
+def test_checkpoint_refuses_an_alerts_edit_and_a_non_referral_department_confirm():
     from datetime import UTC, datetime
 
-    from medx_contracts import Alerts
+    from medx_contracts import Alerts, DepartmentSuggestion
     from medx_contracts.api import ReviewRequest
 
     from medx_backend.checkpoints import _final_output
+    from medx_backend.errors import ApiError
 
-    names = ["resp_rate", "spo2", "supplemental_oxygen", "sbp", "heart_rate", "consciousness", "temp_c"]
-    score = {"score": 3, "complete": False, "vitals_item_id": "v-real",
-             "parameters": [{"parameter": n, "value": "25" if n == "resp_rate" else None,
-                             "points": 3 if n == "resp_rate" else None} for n in names]}
-    forged = dict(score, vitals_item_id="v-missing")
-    base = {"graph_id": "g", "node_id": "red_flag", "produced_at": "2026-11-28T00:00:00Z",
-            "data_policy": "external_allowed", "rule_set_version": "synthetic-0.5"}
+    base = {"graph_id": "g", "node_id": "n", "produced_at": "2026-11-28T00:00:00Z", "data_policy": "external_allowed"}
     now = datetime(2026, 11, 28, tzinfo=UTC)
-    for original_score, edited_score in ((score, forged), (None, forged), (score, None)):
-        original = Alerts(output_id="o-a", **base, **({"early_warning": original_score} if original_score else {}))
-        edited = {"output_id": "o-a2", "output_type": "Alerts", **base, "alerts": []}
-        if edited_score:
-            edited["early_warning"] = edited_score
-        review = ReviewRequest(output_id="o-a", decision="edit", edited_output=edited)
-        final = _final_output(original, review, now, set())
-        assert final.early_warning == original.early_warning
+    alerts = Alerts(output_id="o-a", **base, rule_set_version="synthetic-0.5")
+    edit = ReviewRequest(output_id="o-a", decision="edit", edited_output={
+        "output_id": "o-a2", "output_type": "Alerts", **base, "alerts": [], "rule_set_version": "synthetic-0.6"})
+    with pytest.raises(ApiError) as refused:
+        _final_output(alerts, edit, now, set())
+    assert (refused.value.status, refused.value.code) == (422, "bad_edit")
+    for decision in ("confirm", "reject"):
+        _final_output(alerts, ReviewRequest(output_id="o-a", decision=decision), now, set())
+
+    def suggestion(department):
+        return DepartmentSuggestion(output_id="o-d", **base, department=department, rationale="r",
+                                    cites=["it-1"])
+
+    confirm = ReviewRequest(output_id="o-d", decision="confirm")
+    with pytest.raises(ApiError) as refused:
+        _final_output(suggestion("general_medicine"), confirm, now, set())
+    assert (refused.value.status, refused.value.code) == (422, "bad_edit")
+    assert _final_output(suggestion("cardiology"), confirm, now, set()).department == "cardiology"

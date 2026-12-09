@@ -3,7 +3,7 @@
   "info": {
     "title": "MedX Backend API",
     "description": "Draft contract (Sem1 R53) between the Clinical Dashboard, Voice Agent and Backend. All times are ISO 8601 with timezone. Data items use the shared types from medx_contracts.",
-    "version": "1.13.0"
+    "version": "1.15.0"
   },
   "paths": {
     "/auth/login": {
@@ -316,6 +316,87 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FestScreeningReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/medications/allergy-check": {
+      "post": {
+        "tags": [
+          "medications"
+        ],
+        "summary": "Check Draft Allergies",
+        "operationId": "check_draft_allergies_medications_allergy_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftAllergyCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftAllergyCheck"
                 }
               }
             }
@@ -3774,7 +3855,7 @@
           "text": {
             "type": "string",
             "title": "Text",
-            "description": "Full text. For conversations, the transcript joined as plain text."
+            "description": "Full text. For conversations, the transcript joined as plain text. The backend refuses a new staff text that is empty, has a NUL character or is over 20000 characters (the model reads it in an 8192-token context); stored items are read as they are."
           },
           "utterances": {
             "anyOf": [
@@ -4276,6 +4357,57 @@
         ],
         "title": "DispenseCheck",
         "description": "The double-check items a pharmacist ticks before handover. This enum is the one list: add, remove or\nreorder items here and in the frontend labels. A handover must carry every item in it."
+      },
+      "DraftAllergyCheck": {
+        "properties": {
+          "tmt_release": {
+            "type": "string",
+            "title": "Tmt Release"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/MedicationIssue"
+            },
+            "type": "array",
+            "title": "Issues"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tmt_release"
+        ],
+        "title": "DraftAllergyCheck",
+        "description": "Possible allergy conflicts in a draft, by the TMT rules pharmacy screening runs after saving. Advice only."
+      },
+      "DraftAllergyCheckRequest": {
+        "properties": {
+          "allergens": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Allergens",
+            "description": "Recorded allergen names."
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/FestScreeningRow"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Rows"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "title": "DraftAllergyCheckRequest",
+        "description": "A prescription draft and the recorded allergens, checked before the batch is saved (1.15.0)."
       },
       "EarlyWarningPart": {
         "properties": {
@@ -7090,6 +7222,8 @@
         "properties": {
           "display_name": {
             "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
             "title": "Display Name",
             "description": "Synthetic / de-identified name only."
           },
@@ -7150,6 +7284,8 @@
         "properties": {
           "display_name": {
             "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
             "title": "Display Name",
             "description": "Synthetic / de-identified name only."
           },

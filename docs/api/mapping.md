@@ -18,6 +18,7 @@ Every route is also covered by `test_routes_need_auth.py` (401 without a valid t
 | `GET /queue` | `list[QueueEntry]` | `api/patients.py:queue` | `read_patient`: all staff | S1-R62 | built | test_api |
 | `GET /medications/catalogue` | `TMTProductMatches` | `api/medications.py:search_medications` | `read_patient`: all staff | — | built | test_contract, test_routes_need_auth, graph/test_fest |
 | `POST /medications/screen` | `FestScreeningReport` | `api/medications.py:screen_medications` | `read_patient`: all staff | — | built | test_contract, test_routes_need_auth, graph/test_fest |
+| `POST /medications/allergy-check` | `DraftAllergyCheck` | `api/medications.py:check_draft_allergies` | `read_patient`: all staff | — | built | test_pharmacy, graph/test_allergy_classes |
 | `POST /patients` | `Patient` | `api/patients.py:create_patient` | `create_patient`: nurse, doctor, admin | S1-R62 | built | test_api |
 | `GET /patients/{patient_id}` | `Patient` | `api/patients.py:get_patient` | `read_patient`: all staff | S1-R62 | built | test_api |
 | `POST /patients/{patient_id}/encounters` | `EncounterView` | `api/workflow.py:start_visit` → `workflow.py:open_encounter` | `create_patient`: nurse, doctor, admin | — | built | test_contract |

@@ -1,8 +1,10 @@
 """Authenticated access to local TMT matching and FEST pair checks."""
 
 from fastapi import APIRouter, Depends, Query, Request
+from medx_contracts.api import DraftAllergyCheck, DraftAllergyCheckRequest
 from medx_contracts.medication_screening import FestScreeningReport, MedicationScreeningRequest, TMTProductMatches
 from medx_graph.nodes.fest import screen_medications as screen_pairs
+from medx_graph.nodes.pharma import draft_allergy_issues
 from medx_graph.nodes.tmt import Catalogue
 
 from .. import models
@@ -41,3 +43,13 @@ def screen_medications(
     """Compare explicitly selected local products and return source rules and coverage for each pair."""
     catalogue = _catalogue(request)
     return screen_pairs(catalogue, body.rows, request.app.state.pharmacy.fest, request.app.state.pharmacy.ddinter)
+
+
+@router.post("/medications/allergy-check", response_model=DraftAllergyCheck, responses=responses(401, 403, 503))
+def check_draft_allergies(
+    request: Request, body: DraftAllergyCheckRequest, _: models.User = Depends(_reader),
+) -> DraftAllergyCheck:
+    """Possible allergy conflicts in a prescription draft, before it is saved. Stores nothing."""
+    catalogue = _catalogue(request)
+    issues = draft_allergy_issues(catalogue, request.app.state.pharmacy.fest, body.allergens, body.rows)
+    return DraftAllergyCheck(tmt_release=catalogue.release, issues=issues)

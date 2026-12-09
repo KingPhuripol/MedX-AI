@@ -92,6 +92,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/medications/allergy-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Draft Allergies */
+        post: operations["check_draft_allergies_medications_allergy_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/queue": {
         parameters: {
             query?: never;
@@ -958,7 +975,7 @@ export interface components {
             language: string;
             /**
              * Text
-             * @description Full text. For conversations, the transcript joined as plain text.
+             * @description Full text, not empty after trimming, no NUL character, at most 20000 characters (the model reads it in an 8192-token context). For conversations, the transcript joined as plain text.
              */
             text: string;
             /** Utterances */
@@ -1168,6 +1185,29 @@ export interface components {
          * @enum {string}
          */
         DispenseCheck: "right_patient" | "right_medicine" | "right_strength_dose" | "right_quantity" | "label_directions" | "counselling_allergies";
+        /**
+         * DraftAllergyCheck
+         * @description Possible allergy conflicts in a draft, by the TMT rules pharmacy screening runs after saving. Advice only.
+         */
+        DraftAllergyCheck: {
+            /** Tmt Release */
+            tmt_release: string;
+            /** Issues */
+            issues?: components["schemas"]["MedicationIssue"][];
+        };
+        /**
+         * DraftAllergyCheckRequest
+         * @description A prescription draft and the recorded allergens, checked before the batch is saved (1.15.0).
+         */
+        DraftAllergyCheckRequest: {
+            /**
+             * Allergens
+             * @description Recorded allergen names.
+             */
+            allergens?: string[];
+            /** Rows */
+            rows: components["schemas"]["FestScreeningRow"][];
+        };
         /** EarlyWarningPart */
         EarlyWarningPart: {
             parameter: components["schemas"]["News2Parameter"];
@@ -3038,6 +3078,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FestScreeningReport"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    check_draft_allergies_medications_allergy_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftAllergyCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftAllergyCheck"];
                 };
             };
             /** @description Unauthorized */

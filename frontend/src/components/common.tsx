@@ -6,7 +6,7 @@ import { ApiError, errorMessage, type Schema, type Translate } from '@/lib/api';
 import { useLocale } from './providers';
 
 export function Brand() {
-  return <span className="brand">MedX</span>;
+  return <span className="brand"><img src="/medx-mark.svg" alt="" width={24} height={24}/>MedX</span>;
 }
 
 export function LanguageSwitch() {

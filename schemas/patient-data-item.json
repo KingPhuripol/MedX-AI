@@ -880,7 +880,7 @@
           "type": "string"
         },
         "text": {
-          "description": "Full text. For conversations, the transcript joined as plain text.",
+          "description": "Full text. For conversations, the transcript joined as plain text. The backend refuses a new staff text that is empty, has a NUL character or is over 20000 characters (the model reads it in an 8192-token context); stored items are read as they are.",
           "title": "Text",
           "type": "string"
         },

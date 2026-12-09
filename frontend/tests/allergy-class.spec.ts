@@ -83,3 +83,34 @@ test('a penicillin allergy shows a possible conflict for amoxicillin from TMT an
     await expect(pharmacy.getByRole('button', { name: 'Review screening results' })).toBeVisible();
   } finally { await Promise.all([nurse.close(), doctor.close(), pharmacy.close()]); }
 });
+
+test('the doctor sees a penicillin allergy conflict while prescribing and must acknowledge it to save', async ({ browser, baseURL }) => {
+  const nurse = await staff(browser, baseURL, 'nurse');
+  const doctor = await staff(browser, baseURL, 'doctor');
+  try {
+    const patient = await post<Schema<'Patient'>>(nurse, '/patients', { display_name: `Synthetic draft allergy ${randomUUID().slice(0, 8)}` });
+    const encounter = await post<Schema<'EncounterView'>>(nurse, `/patients/${patient.patient_id}/encounters`, {
+      command_id: randomUUID(), expected_current_encounter_id: null,
+    });
+    const visit = { patientId: patient.patient_id, encounterId: encounter.encounter_id };
+    await addItem(nurse, visit, { data_type: 'AllergyHistory', status: 'present', allergens: ['Penicillin'] });
+    await nurseHandoff(nurse, visit);
+
+    await doctor.goto(`/encounters/${visit.encounterId}`);
+    await doctor.getByRole('button', { name: 'Prescriptions', exact: true }).click();
+    await doctor.getByRole('button', { name: 'New prescription', exact: true }).click();
+    const medication = doctor.getByRole('region', { name: 'Medication 1', exact: true });
+    await medication.getByRole('combobox', { name: 'Medication name' }).fill('Fixture Amoxicillin');
+    await medication.getByRole('option', { name: /Fixture Amoxicillin/ }).click();
+    const warning = doctor.getByRole('alert', { name: 'Possible allergy conflict' });
+    await expect(warning.getByText(/one of the penicillins/)).toBeVisible();
+
+    await doctor.getByRole('button', { name: 'Review draft', exact: true }).click();
+    const save = doctor.getByRole('button', { name: 'Save prescription', exact: true });
+    await expect(warning).toBeVisible();
+    await expect(save).toBeDisabled();
+    await doctor.getByRole('checkbox', { name: /reviewed the allergy history/ }).check();
+    await save.click();
+    await expect(doctor.getByText('Prescription saved', { exact: true })).toBeVisible();
+  } finally { await Promise.all([nurse.close(), doctor.close()]); }
+});

@@ -14,6 +14,7 @@ import { problemLabels, PrescriptionBatch, RevisionComparison, timeLabel, type L
 import { DispenseSection } from './pharmacy/dispense';
 import { AlertList, ClinicalContext, evidenceLabeler, ScreeningOutput, ScreeningSummary } from './pharmacy/screening';
 import './pharmacy/pharmacy.css';
+import { alertMessage } from '@/lib/alerts';
 
 type Action = Schema<'EncounterActionView'>;
 type Option = Schema<'WorkflowCommandOption'>;
@@ -308,7 +309,7 @@ export function PharmacyPanel() {
     <PharmacySteps steps={steps} t={t} />
     {criticalAlerts.length > 0 && <div className="rx-hold-note rx-critical" role="status">
       <strong>{t('Critical alerts in the current report', 'สัญญาณวิกฤตในรายงานปัจจุบัน')}</strong>
-      <ul className="rx-critical-summary">{criticalAlerts.map((alert, index) => <li key={`${alert.rule_id}-${index}`}>{alert.message}</li>)}</ul>
+      <ul className="rx-critical-summary">{criticalAlerts.map((alert, index) => <li key={`${alert.rule_id}-${index}`}>{alertMessage(alert, t)}</li>)}</ul>
     </div>}
     {replacementBatches.length > 0 && <p className="rx-hold-note rx-revision-status">
       <strong>{t('Prescriber revised the order', 'ผู้สั่งยาแก้ไขใบสั่งยาแล้ว')}</strong> · {t('Compare versions in the prescription below.', 'ดูฉบับเปรียบเทียบในรายการใบสั่งยาด้านล่าง')}

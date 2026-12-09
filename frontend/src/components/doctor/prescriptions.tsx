@@ -1,7 +1,7 @@
 "use client";
 
-import { ClipboardList, Plus, ShieldCheck, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ClipboardList, Plus, ShieldCheck, TriangleAlert, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useEncounter } from "@/components/case-context";
@@ -9,7 +9,7 @@ import { MedicationLookup } from "@/components/medication-lookup";
 import { useLocale } from "@/components/providers";
 import { api, errorMessage, type Schema, type Translate } from "@/lib/api";
 import { festRelevance } from "@/lib/fest";
-import { medicationLineDetails } from "@/lib/medication-evidence";
+import { allergyEvidence, medicationLineDetails } from "@/lib/medication-evidence";
 
 import styles from "./doctor.module.css";
 
@@ -17,6 +17,7 @@ type Medication = Schema<"MedicationEntry">;
 type Batch = Schema<"MedicationList">;
 type SavedItem = Schema<"ItemCreated">;
 type DraftReport = Schema<"FestScreeningReport">;
+type AllergyIssue = Schema<"MedicationIssue">;
 type Line = { id: number; medication: Medication; dose: string };
 type Submission = { itemId: string; entries: Medication[] };
 
@@ -126,13 +127,40 @@ function ScreeningPreview({ report, t }: { report: DraftReport; t: Translate }) 
   );
 }
 
+/** Possible allergy conflicts in the draft, from the same TMT rules pharmacy screening runs after saving. */
+function AllergyWarnings({ issues, t }: { issues: AllergyIssue[]; t: Translate }) {
+  const conflicts = issues.filter((issue) => issue.issue_type === "allergy_conflict");
+  const unchecked = issues.filter((issue) => issue.issue_type !== "allergy_conflict");
+  return <>
+    {conflicts.length > 0 && <section className="notice notice-error" role="alert" aria-label={t("Possible allergy conflict", "อาจแพ้ยา")}>
+      <TriangleAlert size={18} aria-hidden />
+      <div>
+        <strong>{t("Possible allergy conflict with the recorded allergy history", "ยาที่เลือกอาจขัดกับประวัติแพ้ยาของผู้ป่วย")}</strong>
+        <ul>{conflicts.map((issue, index) => <li key={`${issue.rule_id}-${index}`}>
+          <strong>{issue.drugs.map((drug) => drug.name).join(", ")}</strong>{issue.explanation && <> · {issue.explanation}</>}
+        </li>)}</ul>
+      </div>
+    </section>}
+    {unchecked.length > 0 && <p className="notice" role="status">{t(
+      "Some medicines could not be checked against the allergy history. Check them by hand.",
+      "ยาบางรายการตรวจกับประวัติแพ้ยาไม่ได้ โปรดตรวจสอบเอง",
+    )}</p>}
+  </>;
+}
+
 export function PrescriptionForm({ original, onSaved, onCancel, disabled = false }: {
   original?: Batch;
   onSaved: (saved: SavedItem, replaces?: string) => void;
   onCancel: () => void;
   disabled?: boolean;
 }) {
-  const { t, saveItem } = useEncounter();
+  const { t, saveItem, timeline } = useEncounter();
+  const allergens = useMemo(() => {
+    const { latest, carried } = allergyEvidence(timeline);
+    return [...new Set([...latest, ...carried].filter((item) => item.status === "present").flatMap((item) => item.allergens))];
+  }, [timeline]);
+  const [allergyCheck, setAllergyCheck] = useState<{ draft: string; issues?: AllergyIssue[]; error?: boolean } | null>(null);
+  const [acknowledgedCheck, setAcknowledgedCheck] = useState<string | null>(null);
   const [rows, setRows] = useState<Line[]>(() => original?.entries?.length
     ? original.entries.map((medication, id) => createLine(id, medication))
     : [createLine(0)]);
@@ -215,6 +243,40 @@ export function PrescriptionForm({ original, onSaved, onCancel, disabled = false
     }
   }
 
+  // A result counts only for the exact products and allergens it was checked with.
+  const checkKey = allergens.length && selected.length ? JSON.stringify([selected, allergens]) : null;
+  useEffect(() => {
+    if (!checkKey) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      api.post<Schema<"DraftAllergyCheck">>("/medications/allergy-check", {
+        allergens, rows: selected.slice(0, 100).map((medication, index) => ({ row_id: `draft-${index + 1}`, medication })),
+      }).then((result) => current && setAllergyCheck({ draft: checkKey, issues: result.issues }),
+        () => current && setAllergyCheck({ draft: checkKey, error: true }));
+    }, 400);
+    return () => { current = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- checkKey covers the selected products and allergens
+  }, [checkKey]);
+  const checkResult = checkKey && allergyCheck?.draft === checkKey ? allergyCheck : undefined;
+  const allergyIssues = checkResult?.issues ?? [];
+  const allergyConflict = allergyIssues.some((issue) => issue.issue_type === "allergy_conflict");
+  const allergyCheckFailed = Boolean(checkResult?.error);
+  const allergyCheckPending = Boolean(checkKey) && !checkResult;
+  const allergyAcknowledged = Boolean(checkKey) && acknowledgedCheck === checkKey;
+  const uncheckedFreeText = allergens.length > 0 && prepared.length > selected.length;
+  const allergyStatus = <>
+    <AllergyWarnings issues={allergyIssues} t={t} />
+    {allergyCheckPending && <p className="muted" role="status">{t("Checking the allergy history…", "กำลังตรวจกับประวัติแพ้ยา…")}</p>}
+    {allergyCheckFailed && <p className="notice" role="status">{t(
+      "The allergy check is unavailable right now. Pharmacy still screens the saved batch.",
+      "ตรวจประวัติแพ้ยาไม่ได้ในขณะนี้ เภสัชกรจะยังตรวจรายการที่บันทึกอีกครั้ง",
+    )}</p>}
+    {uncheckedFreeText && <p className="notice" role="status">{t(
+      "Medicines typed without a TMT product are not checked against the allergy history.",
+      "ยาที่พิมพ์เองโดยไม่ได้เลือกจาก TMT จะไม่ถูกตรวจกับประวัติแพ้ยา",
+    )}</p>}
+  </>;
+
   const report = screened?.draft === snapshot ? screened.report : undefined;
   const screeningError = screened?.draft === snapshot ? screened.error : undefined;
 
@@ -229,13 +291,19 @@ export function PrescriptionForm({ original, onSaved, onCancel, disabled = false
           </div>
           <p>{t("Saving this batch starts a new screening for pharmacy review.", "การบันทึกรายการยาชุดนี้จะเริ่มการคัดกรองใหม่เพื่อให้เภสัชกรตรวจสอบ")}</p>
           {original ? <RevisionComparison before={original.entries ?? []} after={submission.entries} t={t} /> : <MedicationLines entries={submission.entries} />}
+          {allergyStatus}
+          {allergyConflict && <label className="inline">
+            <input type="checkbox" checked={allergyAcknowledged} onChange={(event) => setAcknowledgedCheck(event.target.checked ? checkKey : null)} />
+            {t("I have reviewed the allergy history and still want to prescribe this", "ทบทวนประวัติแพ้ยาแล้ว และยืนยันสั่งยานี้")}
+          </label>}
           {error && <p className="notice notice-error" role="alert" ref={errorRef} tabIndex={-1}>{error}</p>}
           <footer className={styles.prescriptionActions}>
             <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => {
               restoreDraftFocus.current = true;
               setSubmission(null);
+              setAcknowledgedCheck(null);
             }}>{t("Back to draft", "กลับไปแก้ไข")}</button>
-            <button type="button" className="btn btn-primary" disabled={saving || disabled} onClick={submit}>
+            <button type="button" className="btn btn-primary" disabled={saving || disabled || allergyCheckPending || (allergyConflict && !allergyAcknowledged)} onClick={submit}>
               {saving ? t("Saving…", "กำลังบันทึก…") : original ? t("Save replacement", "บันทึกรายการทดแทน") : t("Save prescription", "บันทึกใบสั่งยา")}
             </button>
           </footer>
@@ -266,6 +334,7 @@ export function PrescriptionForm({ original, onSaved, onCancel, disabled = false
             </button>
             {selected.length > 100 && <p className="muted">{t("A draft check supports up to 100 selected products.", "คัดกรองฉบับร่างได้สูงสุด 100 รายการ")}</p>}
           </div>
+          {allergyStatus}
           {screeningError && <p className="notice" role="status">{screeningError}</p>}
           {report && <ScreeningPreview report={report} t={t} />}
           <footer className={styles.prescriptionActions}>

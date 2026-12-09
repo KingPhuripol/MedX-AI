@@ -28,6 +28,7 @@ from medx_contracts.model_io import (
 )
 from medx_contracts.nodes import NodeKind, ProviderKind, ReasoningTask
 from medx_contracts.outputs import Abstention, OutputBase
+from medx_contracts.workflow import ReferralDepartment
 from pydantic import TypeAdapter, ValidationError
 
 from .calllog import Usage
@@ -52,11 +53,13 @@ COMMON_RULES = """Rules:
 - Write text fields in English with standard medical terms. Inputs may be in Thai.
 - You support staff; you do not decide. Never say the patient has been referred or treated. No confidence scores."""
 
+_DEPARTMENT_CODES = ", ".join(d.value for d in ReferralDepartment)
+
 ROLES: dict[tuple[NodeKind, ReasoningTask | None], str] = {
     (NodeKind.REASONING, ReasoningTask.DEPARTMENT): (
         "You are the Reasoning Node at triage (T1). Summarise the case for the nurse and suggest one department. "
-        "`department` is a short snake_case department code, e.g. emergency or internal_medicine. "
-        "Put other plausible departments in `alternatives`. Take every Red-flag alert into account; "
+        f"`department` is one department code: {_DEPARTMENT_CODES}. "
+        "Put other plausible departments in `alternatives`, using the same codes. Take every Red-flag alert into account; "
         "you cannot clear an alert."
     ),
     (NodeKind.REASONING, ReasoningTask.CARE): (
@@ -129,6 +132,11 @@ def decoding_schema(kind: NodeKind, task: ReasoningTask | None, input_ids: list[
                 props["cites"]["items"] = {"type": "string", "enum": sorted(set(input_ids))}
             if kind is NodeKind.REASONING:
                 props["cites"]["minItems"] = 1
+        if task is ReasoningTask.DEPARTMENT and "department" in props:
+            # The contract keeps these as free strings; guided decoding only allows the referral codes.
+            codes = [d.value for d in ReferralDepartment]
+            props["department"] = {**props["department"], "enum": codes}
+            props["alternatives"]["items"] = {"type": "string", "enum": codes}
         if props:
             order = sorted(props, key=lambda k: (k != "status", k == "cites"))
             obj["properties"] = {k: props[k] for k in order}

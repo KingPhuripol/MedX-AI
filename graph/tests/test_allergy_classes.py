@@ -220,3 +220,16 @@ def test_nsaid_allergy_flags_free_text_ibuprofen_by_name(wide):
     assert [i.rule_id for i in issues] == ["pharma.tmt.identity_not_checked", "pharma.tmt.allergy_class.name"]
     assert "ibuprofen, one of the NSAIDs (WHO ATC M01AE01)" in issues[1].explanation
 
+
+
+def test_draft_allergy_issues_match_what_pharmacy_would_see(catalogue, fest):
+    from medx_contracts.medication_screening import FestScreeningRow
+    rows = [FestScreeningRow(row_id=f"row-{i}", medication=tmt(name, code)) for i, (name, code) in
+            enumerate([("Amox Synth", "401"), ("Ampi Synth", "402"), ("Para Synth", "404")])]
+    issues = pharma.draft_allergy_issues(catalogue, fest, ["amoxicillin", " ", "Amoxicillin"], rows)
+    assert found(issues) == [("pharma.tmt.allergy_overlap", ["Amox Synth"]),
+                             ("pharma.tmt.allergy_class", ["Ampi Synth"])]
+    assert issues[0].conflicting_sources == ["row-0", "allergy"]
+    assert pharma.draft_allergy_issues(catalogue, fest, [], rows) == []
+    assert found(pharma.draft_allergy_issues(catalogue, fest, ["Penicillin"], rows)) == [
+        ("pharma.tmt.allergy_class", ["Amox Synth"]), ("pharma.tmt.allergy_class", ["Ampi Synth"])]

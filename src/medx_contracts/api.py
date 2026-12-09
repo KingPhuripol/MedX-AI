@@ -14,8 +14,14 @@ from pydantic import ConfigDict, Field, model_validator
 from .common import CONTRACT_VERSION, Contract, FileRef, StaffRole, Timestamp
 from .data import ConfirmedResult, Decision, NewDataItem, PatientDataItem
 from .graph import CaseGraph, GraphReason, GraphStatus, NodeRun, ProviderRef
-from .medication_screening import FestScreeningReport, MedicationScreeningRequest, TMTProductMatches
-from .outputs import Alert, NodeOutput
+from .medication_screening import (
+    MAX_SCREEN_ROWS,
+    FestScreeningReport,
+    FestScreeningRow,
+    MedicationScreeningRequest,
+    TMTProductMatches,
+)
+from .outputs import Alert, MedicationIssue, NodeOutput
 from .snapshot import Snapshot
 
 # ---------------------------------------------------------------- auth / users
@@ -52,7 +58,7 @@ class Sex(StrEnum):
 
 
 class PatientCreate(Contract):
-    display_name: str = Field(description="Synthetic / de-identified name only.")
+    display_name: str = Field(min_length=1, max_length=200, description="Synthetic / de-identified name only.")
     sex: Sex = Sex.UNKNOWN
     age_years: int | None = Field(default=None, ge=18, le=120, description="Evaluation scope is 18+.")
     encounter_id: str | None = None
@@ -348,6 +354,11 @@ def build_app():
     def screen_medications(body: MedicationScreeningRequest):
         todo()
 
+    @app.post("/medications/allergy-check", response_model=DraftAllergyCheck, tags=["medications"],
+              responses={**errors, 503: {"model": Problem}})
+    def check_draft_allergies(body: DraftAllergyCheckRequest):
+        todo()
+
     @app.get("/queue", response_model=list[QueueEntry], tags=["patients"], responses=errors)
     def queue(role: StaffRole | None = Query(default=None, description="Defaults to the caller's role.")):
         todo()
@@ -633,3 +644,17 @@ def build_app():
 
     app.openapi = openapi
     return app
+
+
+class DraftAllergyCheckRequest(Contract):
+    """A prescription draft and the recorded allergens, checked before the batch is saved (1.15.0)."""
+
+    allergens: list[str] = Field(default_factory=list, max_length=50, description="Recorded allergen names.")
+    rows: list[FestScreeningRow] = Field(min_length=1, max_length=MAX_SCREEN_ROWS)
+
+
+class DraftAllergyCheck(Contract):
+    """Possible allergy conflicts in a draft, by the TMT rules pharmacy screening runs after saving. Advice only."""
+
+    tmt_release: str
+    issues: list[MedicationIssue] = Field(default_factory=list)

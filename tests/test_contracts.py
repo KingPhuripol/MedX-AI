@@ -893,7 +893,7 @@ def test_contract_1_1_0_additions():
     from medx_contracts.api import build_app
     from medx_contracts.common import CONTRACT_VERSION
 
-    assert CONTRACT_VERSION == "1.13.0"
+    assert CONTRACT_VERSION == "1.15.0"
     spec = build_app().openapi()
     assert spec["info"]["version"] == CONTRACT_VERSION
     download = spec["paths"]["/patients/{patient_id}/files/{sha256}"]["get"]
@@ -1187,3 +1187,27 @@ def test_contract_1_13_0_asr_corrections_are_optional_and_keep_old_hashes():
     assert fixed.model_dump(mode="json")["asr_corrections"] == [{"turn": 2, "heard": "med foreman", "term": "metformin"}]
     with pytest.raises(ValidationError):
         AsrCorrection(turn=0, heard="x", term="metformin")
+
+
+def test_contract_1_15_0_name_limits_and_stored_text_still_loads():
+    """Bad names fail validation; a stored empty or long text still loads (the backend checks new texts only)."""
+    from medx_contracts import ClinicalText
+    from medx_contracts.api import PatientCreate
+
+    item = {"item_id": "t", "patient_id": "p", "source": {"kind": "staff_entry"}, "data_policy": "local_only",
+            "available_at": "2026-12-01T00:00:00Z", "kind": "clinical_note"}
+    for stored in ("", "x" * 20001):
+        assert ClinicalText(**item, text=stored).text == stored
+    assert PatientCreate(display_name="  Somchai  ").display_name == "Somchai"
+    assert PatientCreate(display_name="n" * 200)
+    for bad in ("", "   ", "n" * 201):
+        with pytest.raises(ValidationError):
+            PatientCreate(display_name=bad)
+
+
+def test_draft_allergy_check_request_needs_rows():
+    from medx_contracts.api import DraftAllergyCheckRequest
+    with pytest.raises(ValidationError):
+        DraftAllergyCheckRequest(allergens=["amoxicillin"], rows=[])
+    req = DraftAllergyCheckRequest(rows=[{"row_id": "r1", "medication": {"name": "Amoxicillin"}}])
+    assert req.allergens == []

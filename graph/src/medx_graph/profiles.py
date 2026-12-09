@@ -128,6 +128,14 @@ def profile_from_providers(
                              if p.supports(NodeKind.READER_CXR) and p.ref().kind is ProviderKind.SPECIALIST_MODEL)
         if specialists:
             defaults = {**defaults, cxr: specialists[0]}
+        else:
+            # No specialist is configured: the run's own text Provider reads the image if it takes images
+            # (an own_model with image_2d, e.g. MedGemma on staging). Never an external_model: a local_only
+            # image would then fail check_graph for the whole compile. Otherwise the slot keeps `base`.
+            text = by_name.get(defaults.get(slot(NodeKind.READER_TEXT), ""))
+            if text is not None and text.supports(NodeKind.READER_CXR) \
+                    and text.ref().kind is not ProviderKind.EXTERNAL_MODEL:
+                defaults = {**defaults, cxr: text.name}
     out = dict(rules_profile_defaults() if base is None else base)
     for key, provider_name in defaults.items():
         ref = ref_for(key, provider_name)

@@ -473,6 +473,27 @@ def test_profile_from_providers_puts_a_specialist_in_the_cxr_slot():
         profile_from_providers("gw", [qwen], {"reader_text": "qwen-9b"}).provider(NodeKind.READER_CXR)
 
 
+def test_profile_from_providers_reads_cxr_with_the_text_provider_when_no_specialist_is_configured():
+    """Staging: MedGemma (image_2d) is the only model Provider; specialist:cxr is not configured."""
+    from test_review_fixes import FakeInfo
+
+    medgemma = FakeInfo("medgemma", ProviderKind.OWN_MODEL, "e4b-1", ["reader_text", "reader_cxr"])
+    # base=demo_profile().defaults is what the backend passes: its placeholder specialist:cxr must not survive.
+    profile = profile_from_providers("gw", [medgemma], {"reader_text": "medgemma"}, base=demo_profile().defaults)
+    assert profile.provider(NodeKind.READER_CXR).name == "medgemma"
+    # A specialist still wins, and a text Provider that takes no images leaves the slot as it was.
+    spec = FakeInfo("specialist:cxr", ProviderKind.SPECIALIST_MODEL, "cxr-3", ["reader_cxr"])
+    both = profile_from_providers("gw", [medgemma, spec], {"reader_text": "medgemma"})
+    assert both.provider(NodeKind.READER_CXR).name == "specialist:cxr"
+    text_only = FakeInfo("qwen-9b", ProviderKind.OWN_MODEL, "rev-7", ["reader_text"])
+    kept = profile_from_providers("gw", [text_only], {"reader_text": "qwen-9b"}, base=demo_profile().defaults)
+    assert kept.provider(NodeKind.READER_CXR) == SPECIALIST_CXR
+    # An external_model that takes images is never used: a local_only image would fail the whole compile.
+    external = FakeInfo("api-vision", ProviderKind.EXTERNAL_MODEL, "v1", ["reader_text", "reader_cxr"])
+    safe = profile_from_providers("gw", [external], {"reader_text": "api-vision"}, base=demo_profile().defaults)
+    assert safe.provider(NodeKind.READER_CXR) == SPECIALIST_CXR
+
+
 @pytest.mark.parametrize("policy", [DataPolicy.EXTERNAL_ALLOWED, DataPolicy.LOCAL_ONLY])
 def test_regenerate_ct_with_external_care_respects_volume_policy(store, policy):
     volume = ct().model_copy(update={"data_policy": policy})

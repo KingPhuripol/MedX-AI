@@ -32,6 +32,8 @@ synthetic-0.5 (28 Nov 2026) adds the NEWS2 early warning score (RCP NEWS2 chart 
 for hypercapnic respiratory failure is out of scope). It scores ONE Vitals item, the newest one that has any of the
 seven NEWS2 values, and never fills a gap from another item. The thresholds follow the RCP NEWS2 charts but stay
 synthetic until the clinical advisor signs them off. Graphs pinned to 0.4 or older never run NEWS2.
+synthetic-0.6 (9 Dec 2026) adds the `symptom.thunderclap_headache` rule (worst-ever sudden headache, stiff neck;
+symptom level 5). 0.5 and older do not run it.
 
 Coverage Alerts (INFO) say when a group of rules could not be checked: no Vitals item at all, Vitals
 items with none of the values the rules read (e.g. weight only), no heart rate and systolic BP in
@@ -53,13 +55,14 @@ from ..ports import CallBudget, FailureKind, NodeFailure, NodeResult
 from . import red_flag_symptoms
 
 PROVIDER_NAME = "rules:redflag"
-RULE_SET_VERSION = "synthetic-0.5"
-LEGACY_VERSIONS = frozenset({"synthetic-0.1", "synthetic-0.2", "synthetic-0.3", "synthetic-0.4"})
+RULE_SET_VERSION = "synthetic-0.6"
+LEGACY_VERSIONS = frozenset({"synthetic-0.1", "synthetic-0.2", "synthetic-0.3", "synthetic-0.4", "synthetic-0.5"})
 """Older rule sets this handler still runs exactly, so graphs compiled before an upgrade can finish, recover
 and be regenerated: 0.1 is the 12 vital-sign thresholds only; 0.2 skips a relative's mention of the patient by
-their relation; 0.3 reads it but lacks the 0.4 gap fixes; 0.4 lacks NEWS2."""
-SYMPTOM_LEVELS = {"synthetic-0.2": 2, "synthetic-0.3": 3, "synthetic-0.4": 4, "synthetic-0.5": 4}
+their relation; 0.3 reads it but lacks the 0.4 gap fixes; 0.4 lacks NEWS2; 0.5 lacks the thunderclap rule."""
+SYMPTOM_LEVELS = {"synthetic-0.2": 2, "synthetic-0.3": 3, "synthetic-0.4": 4, "synthetic-0.5": 4, "synthetic-0.6": 5}
 """The `red_flag_symptoms` level each rule set runs."""
+NEWS2_VERSIONS = frozenset({"synthetic-0.5", "synthetic-0.6"})
 
 
 @dataclass(frozen=True)
@@ -283,7 +286,7 @@ async def run_red_flag(node: GraphNode, ctx: RunContext, inputs: list,
     alerts += red_flag_symptoms.alerts(texts, level=SYMPTOM_LEVELS[version])
     alerts += _vitals_coverage(vitals)
     early_warning: EarlyWarningScore | None = None
-    if version == RULE_SET_VERSION:
+    if version in NEWS2_VERSIONS:
         news2_alerts, early_warning = check_news2(vitals)
         alerts += news2_alerts
     if vitals and _measured(vitals) and all(shock_index(v) is None for v in vitals):

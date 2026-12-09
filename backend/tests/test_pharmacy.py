@@ -11,6 +11,7 @@ from medx_backend.config import Settings
 
 from .conftest import login
 from .pharmacy_fixtures import (
+    ALPHA_INGREDIENT,
     DDINTER_RELEASE,
     FEST_RELEASE,
     FEST_SHA,
@@ -70,3 +71,22 @@ def test_medication_endpoints_report_unavailable_catalogue(client):
     for result in (catalogue, screening):
         assert result.status_code == 503, result.text
         assert result.json()["code"] == "catalogue_unavailable"
+
+
+def test_doctor_sees_a_draft_allergy_conflict_before_saving(pharmacy_client):
+    headers = login(pharmacy_client, "doctor-demo")
+    body = {**screening_request(), "allergens": [ALPHA_INGREDIENT]}
+    result = pharmacy_client.post("/medications/allergy-check", headers=headers, json=body)
+    assert result.status_code == 200, result.text
+    check = result.json()
+    assert check["tmt_release"] == TMT_RELEASE
+    assert [(i["rule_id"], [d["name"] for d in i["drugs"]]) for i in check["issues"]] == [
+        ("pharma.tmt.allergy_overlap", ["Fixture Alpha"])]
+    clear = pharmacy_client.post("/medications/allergy-check", headers=headers, json=screening_request())
+    assert clear.status_code == 200 and clear.json()["issues"] == []
+
+
+def test_draft_allergy_check_needs_the_catalogue(client):
+    headers = login(client, "doctor-demo")
+    result = client.post("/medications/allergy-check", headers=headers, json=screening_request())
+    assert result.status_code == 503 and result.json()["code"] == "catalogue_unavailable"

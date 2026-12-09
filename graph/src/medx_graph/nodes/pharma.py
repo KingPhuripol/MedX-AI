@@ -536,6 +536,20 @@ def _screen_tmt(orders: list[Line], compared: list[Line], allergies: list[tuple[
         _tmt_pair(a, b, issues, prior=True)
 
 
+def draft_allergy_issues(catalogue: Catalogue, fest: FestIndex | None, allergens: list[str],
+                         rows: list[FestScreeningRow]) -> list[MedicationIssue]:
+    """Allergy issues for a prescription draft, by the same TMT rules the Pharma node runs after saving.
+
+    Lets the prescriber see a conflict before the batch reaches pharmacy. Sources are the row ids plus "allergy".
+    """
+    orders = [_line(row.row_id, "draft", i, row.medication, catalogue) for i, row in enumerate(rows)]
+    allergies = [(term, "allergy") for term in dict.fromkeys(name_key(a) for a in allergens) if term]
+    issues = _Issues()
+    _screen_tmt(orders, [], allergies, issues, catalogue, fest)
+    unchecked = {"pharma.tmt.allergy_not_checked", "pharma.tmt.identity_not_checked"}
+    return [i for i in issues.all() if i.issue_type is _ALLERGY or i.rule_id in unchecked]
+
+
 def _route_key(route: str | None) -> str:
     name = name_key(route or "")
     return f"fest:{FEST_ROUTES[name]}" if name in FEST_ROUTES else name

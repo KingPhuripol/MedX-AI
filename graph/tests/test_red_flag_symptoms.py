@@ -211,7 +211,7 @@ def test_graphs_pinned_to_synthetic_0_1_still_run_unchanged():
 
 def test_the_demo_provider_is_pinned_to_synthetic_0_5():
     ref = demo_profile().provider(NodeKind.RED_FLAG)
-    assert (ref.name, ref.model_version) == (red_flag.PROVIDER_NAME, "synthetic-0.5")
+    assert (ref.name, ref.model_version) == (red_flag.PROVIDER_NAME, "synthetic-0.6")
 
 
 # ---------------------------------------------------------------- synthetic-0.3: a relative describes the patient
@@ -379,3 +379,49 @@ def test_codex_third_review_of_0_4():
     assert found(cc("คนที่เจ็บหน้าอกคือพี่ชายผม")) == []
     assert found(cc("ถ้าถามว่าเป็นอะไร ตอนนี้ I can't breathe")) == [("symptom.severe_breathing", C)]
     assert found(cc("ถ้าเจ็บหน้าอกต้องทำยังไง")) == []
+
+
+# ---------------------------------------------------------------- synthetic-0.6: thunderclap headache / stiff neck
+
+T = "symptom.thunderclap_headache"
+
+
+def test_thunderclap_headache_and_stiff_neck_are_critical_in_english_and_thai():
+    # The QA case from staging: the stroke rule alone said nothing about the neck.
+    assert (T, C) in found(cc("worst headache of my life, sudden onset, neck stiffness"))
+    assert found(cc("I had a thunderclap headache")) == [(T, C)]
+    assert found(cc("my neck is stiff")) == [(T, C)]
+    assert found(cc("ปวดหัวรุนแรงที่สุดในชีวิต")) == [(T, C)]
+    assert found(cc("ปวดศีรษะรุนแรงเฉียบพลัน")) == [(T, C)]
+    assert found(cc("คอแข็งมากค่ะ")) == [(T, C)]
+    assert found(convo((Speaker.PATIENT, "ปวดหัวมาก คอแข็งด้วยครับ"))) == [(T, C)]
+
+
+def test_thunderclap_rule_shares_phrases_with_stroke_without_changing_it():
+    assert found(cc("worst headache of my life")) == [("symptom.stroke_signs", C), (T, C)]
+    assert found(cc("ปวดหัวรุนแรงกะทันหัน")) == [("symptom.stroke_signs", C), (T, C)]
+    # Levels 2 to 4 run exactly as before: stroke only, no thunderclap rule.
+    for level in (2, 3, 4):
+        got = [(a.rule_id, a.severity) for a in sym.alerts([cc("worst headache of my life, stiff neck")], level=level)]
+        assert got == [("symptom.stroke_signs", C)]
+    assert [r.rule_id for r in sym.RULES_04] == [r.rule_id for r in sym.RULES]
+
+
+def test_thunderclap_rule_handles_negation_and_other_people():
+    assert found(cc("no headache, no stiff neck, no neck stiffness")) == []
+    assert found(cc("ไม่มีคอแข็ง ไม่ได้ปวดศีรษะรุนแรงเฉียบพลัน")) == []
+    assert found(cc("my mother has a stiff neck")) == []
+    assert found(cc("if I get a stiff neck what should I do")) == []
+    assert found(cc("I had a stiff neck years ago")) == [(T, W)]
+    assert found(cc("ปวดหัวธรรมดา คอไม่แข็ง")) == []
+
+
+def test_the_0_6_node_raises_the_thunderclap_alert_and_0_5_does_not():
+    alerts = run([cc("worst headache of my life, sudden onset, neck stiffness")])
+    assert alerts.rule_set_version == "synthetic-0.6"
+    assert {a.rule_id for a in alerts.alerts if a.rule_id.startswith("symptom.")} == {"symptom.stroke_signs", T}
+    old = demo_profile().provider(NodeKind.RED_FLAG).model_copy(update={"model_version": "synthetic-0.5"})
+    node = GraphNode(node_id="red_flag", kind=NodeKind.RED_FLAG, provider=old, input_item_ids=["x"])
+    ctx = RunContext(graph_id="g", node_id="red_flag", kind=NodeKind.RED_FLAG, produced_at=AT, id_prefix="o-g-rf")
+    (legacy,) = asyncio.run(red_flag.run_red_flag(node, ctx, [cc("worst headache of my life, neck stiffness")])).outputs
+    assert [a.rule_id for a in legacy.alerts if a.rule_id.startswith("symptom.")] == ["symptom.stroke_signs"]

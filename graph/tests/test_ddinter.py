@@ -14,7 +14,9 @@ def index():
     return DDInterIndex(json.dumps({
         "schema": 1, "release": "demo release", "source_sha256": {"category.csv": "fixture"},
         "drugs": {"DDInter1": "Test Ingredient A", "DDInter2": "Test Ingredient B",
-                  "DDInter3": "Ambiguous", "DDInter4": "ambiguous", "DDInter5": "Other"},
+                  "DDInter3": "Ambiguous", "DDInter4": "ambiguous", "DDInter5": "Other",
+                  "DDInter6": "Warfarin", "DDInter7": "Sodium chloride", "DDInter8": "Salty",
+                  "DDInter9": "Salty sodium", "DDInter10": "Dup", "DDInter11": "dup"},
         "pairs": [["DDInter1", "DDInter2", "Major"]],
     }).encode())
 
@@ -37,10 +39,10 @@ def test_exact_only_partial_combination_ambiguity_and_absent_pairs():
     cat, ddi = catalogue(), index()
     a = cat.selected(row("111", "Synthetic A").medication)
     b = cat.selected(row("211", "Synthetic B").medication)
-    combo = replace(a, substances=(*a.substances, ("13", "Ambiguous"), ("14", "Test Ingredient B hydrochloride")))
+    combo = replace(a, substances=(*a.substances, ("13", "Ambiguous"), ("14", "Unlisted hydrochloride")))
     hit = ddi.screen(ddi.coverage(combo), ddi.coverage(b))
     assert hit.status == "partial" and len(hit.interactions) == 1
-    assert hit.unmapped_substances == (["Ambiguous", "Test Ingredient B hydrochloride"], [])
+    assert hit.unmapped_substances == (["Ambiguous", "Unlisted hydrochloride"], [])
     other = replace(b, substances=(("15", "Other"),))
     assert ddi.screen(ddi.coverage(a), ddi.coverage(other)).status == "lookup_complete"
     assert ddi.screen(ddi.coverage(a), ddi.coverage(a)).status == "unassessed"
@@ -70,3 +72,19 @@ def test_both_sources_can_flag_the_same_pair_with_their_own_severity():
     assert pair.status == pair.fest_status == pair.ddinter.status == "potential"
     assert pair.interactions[0].relevance == "Forholdsregler bør tas"
     assert pair.ddinter.interactions[0].severity == "Major"
+
+
+def test_salt_words_are_stripped_only_when_the_exact_name_has_no_match():
+    ddi, cat = index(), catalogue()
+    sel = cat.selected(row("111", "Synthetic A").medication)
+
+    def covered(*names):
+        cov = ddi.coverage(replace(sel, substances=tuple((str(i), n) for i, n in enumerate(names))))
+        return cov.ids, cov.unmapped
+
+    assert covered("Warfarin Sodium") == ({"DDInter6"}, [])  # salt maps to base
+    assert covered("warfarin sodium monohydrate") == ({"DDInter6"}, [])  # several trailing words
+    assert covered("Dup hydrochloride") == (set(), ["Dup hydrochloride"])  # ambiguous base stays unmapped
+    assert covered("Salty sodium") == ({"DDInter9"}, [])  # exact match wins over stripping to "salty"
+    assert covered("Sodium chloride") == ({"DDInter7"}, [])  # exact salt-only name still matches
+    assert covered("Sodium") == (set(), ["Sodium"])  # never strips the last word

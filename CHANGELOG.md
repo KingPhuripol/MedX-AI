@@ -1,5 +1,13 @@
 # Changelog
 
+## Contract 1.15.0
+
+- `PatientCreate.display_name` must be 1 to 200 characters after trimming. Longer names used to fail with 500 at the database; empty names were accepted.
+- `POST /patients/{id}/items` refuses a `ClinicalText` whose text is empty after trimming, contains a NUL character (`\u0000`, which Postgres JSONB cannot store) or is over 20000 characters (422 `bad_text`). An empty text made the model guess a department; a very long one broke model reading for the whole encounter. The type itself is unchanged, so texts stored before this still load.
+- `POST /medications/allergy-check` (`DraftAllergyCheckRequest`, `DraftAllergyCheck`): the prescriber's draft is checked against the recorded allergens with the same TMT allergy rules pharmacy screening uses, so a conflict shows before the batch is saved. Nothing is stored.
+- These are tighter limits on existing fields, so items saved with valid values keep their hashes. Over-limit or empty values now get 422.
+- Backend, no contract change: a checkpoint `edit` of an Alerts output is refused (422 `bad_edit`); `confirm` of a DepartmentSuggestion whose department is not a `ReferralDepartment` is refused (422 `bad_edit`); `call_patient` and `hand_over` on a finished dispense return 409 `already_dispensed`; a hand-over checklist with a repeated item returns 422 `checklist_incomplete`.
+
 ## Contract 1.14.0
 
 - `AllergyHistory` takes an optional `allergy_details` list of `AllergyDetail` (`allergen`, optional `reaction`, optional `severity`). `severity` is the new `AllergySeverity` enum: mild, moderate, severe, life_threatening, unknown. Each detail must name an allergen from `allergens`, at most once. Items saved without it keep their hashes.

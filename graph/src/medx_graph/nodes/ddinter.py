@@ -10,6 +10,19 @@ from medx_contracts.medication_screening import DDInterInteraction, DDInterPair
 
 from .tmt import Product, name_key
 
+_SALT_WORDS = frozenset([
+    "sodium", "potassium", "calcium", "magnesium", "hydrochloride", "hcl", "hydrobromide", "sulfate", "sulphate",
+    "phosphate", "acetate", "maleate", "mesylate", "besylate", "tartrate", "citrate", "fumarate", "succinate",
+    "bromide", "chloride", "monohydrate", "dihydrate", "trihydrate", "anhydrous",
+])
+
+
+def _without_salt(key: str) -> str:
+    words = key.split()
+    while len(words) > 1 and words[-1] in _SALT_WORDS:
+        words.pop()
+    return " ".join(words)
+
 
 @dataclass
 class IngredientCoverage:
@@ -43,7 +56,10 @@ class DDInterIndex:
         covered = set()
         unmapped = []
         for _, name in selected.substances:
-            ids = self.by_name.get(name_key(name), set())
+            key = name_key(name)
+            ids = self.by_name.get(key, set())
+            if not ids:  # only retry with the salt stripped when the exact name matched nothing
+                ids = self.by_name.get(_without_salt(key), set())
             if len(ids) == 1:
                 covered.update(ids)
             else:

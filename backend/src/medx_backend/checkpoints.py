@@ -215,10 +215,18 @@ async def views(
 
 def _final_output(original: Any, review, now: datetime, existing_ids: set[str]) -> Any:
     """The output staff accepted: the original for confirm, a checked new copy for edit, None for reject."""
-    if review.decision is Decision.CONFIRM:
-        return original
     if review.decision is Decision.REJECT:
         return None
+    if review.decision is Decision.EDIT and original.output_type == TypeName.ALERTS:
+        # Red flags are mandatory (hard rule 3): staff confirm or reject the alerts, they cannot rewrite them.
+        raise ApiError(422, "the Alerts output cannot be edited; confirm or reject it", "bad_edit")
+    if review.decision is Decision.CONFIRM:
+        if original.output_type == TypeName.DEPARTMENT_SUGGESTION and original.department not in set(ReferralDepartment):
+            raise ApiError(
+                422, f"department {original.department!r} is not a referral department; edit it to a valid one",
+                "bad_edit",
+            )
+        return original
     edited = review.edited_output
     if edited.output_type != original.output_type:
         raise ApiError(
@@ -239,12 +247,6 @@ def _final_output(original: Any, review, now: datetime, existing_ids: set[str]) 
         "produced_at": now.isoformat(),
         "data_policy": str(original.data_policy),
     }
-    if original.output_type == TypeName.ALERTS:
-        # NEWS2 is computed from the Vitals item, not judged: staff decide on the alerts, but the score
-        # stays the one the Red-flag Node produced.
-        payload.pop("early_warning", None)
-        if original.early_warning is not None:
-            payload["early_warning"] = original.early_warning.model_dump(mode="json")
     return store.OUTPUT.validate_python(payload)
 
 
