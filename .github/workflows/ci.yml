@@ -66,6 +66,23 @@ jobs:
       - name: Tests (no network, no DB)
         run: uv run pytest -q
 
+  evaluation:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: evaluation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: uv sync --locked
+      - name: Lint
+        run: uvx ruff check .
+      - name: Tests (no network, no DB)
+        run: uv run pytest -q
+
   gateway:
     runs-on: ubuntu-latest
     defaults:

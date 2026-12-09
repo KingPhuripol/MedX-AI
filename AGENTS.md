@@ -10,6 +10,7 @@ Right now the repo holds:
 - the **shared contract** (`src/medx_contracts`, v1.14.0; v1.0.0 was frozen 12 Nov 2026 and every later version only adds to it);
 - the **backend** (`backend/`, FastAPI + Postgres + S3 storage): login, patients, data items, file upload and download, graphs, checkpoint decisions, live events (SSE), and the TMT medication catalogue and T3 screening against FEST and the DDInter export (reference data stays local under `data/pharma/`, never committed; get it with `uv run scripts/fetch_pharma_data.py`, which downloads the TMTRF20261116 bundle from the team Drive; see [docs/tmt-reconciliation.md](docs/tmt-reconciliation.md)). It also runs the Case Graph runtime in-process (`backend/src/medx_backend/runtime/`): a saved item writes a compile job in the same transaction, and the runner compiles and executes it with `medx_graph` through the Gateway (Postgres call log, leases, recovery scan). Regenerate makes experiment graphs that stay out of the live queue. Every role and scope rule is in `backend/src/medx_backend/permissions.py`; change rules there, not in the endpoints. Machine callers use service accounts made with `python -m medx_backend.admin`, never staff logins;
 - the **Case Graph runtime** (`graph/`, `medx_graph`): the Compiler, Executor and node handlers, with no I/O of its own; the backend supplies the Postgres store and the Gateway port;
+- the **evaluation runner** (`evaluation/`, `medx_eval`): runs a JSONL file of cases through the Case Graph and a Single-Prompt baseline with the same Provider, scores both against gold labels (T1 department, Red-flag, T3 Pharma issues, Abstention, cost, Replay) with patient-level bootstrap CIs, and writes `results.json` and a Markdown table labelled "System Evaluation". It talks to models only through the Gateway;
 - the **Model Gateway** (`gateway/`): routes model calls to the Providers listed in a JSON file (`gateway/src/medx_gateway/providers.json`; today the team's proof-of-concept vLLM endpoints for Qwen3.5-9B and Gemma-4-12B, one external API and a specialist CXR Provider. The selected backbone Qwen3.8-27B (R19) and our LoRA will be new entries), pins Provider revisions, sends `local_only` data only to allowlisted Providers and logs every call. The Gateway tasks (S1-R70 to R72) are Nui's and Wan's;
 - the **Voice Agent worker** (`voice/`, `medx_voice`): a LiveKit Agents worker that runs the intake conversation and saves the result through the backend's internal voice endpoints;
 - `docker-compose.yml`, which runs the backend and its dependencies (and LiveKit plus the voice worker under the `voice` profile).
@@ -70,6 +71,8 @@ cd backend && uv run pytest -q               # backend tests; DB tests skip unle
 cd backend && uv run alembic revision --autogenerate -m "..."   # new migration, with compose running
 cd gateway && uv run pytest -q               # gateway tests, no network
 cd graph && uv run pytest -q                 # Case Graph runtime tests, no network
+cd evaluation && uv run pytest -q            # evaluation runner tests, no network
+cd evaluation && uv run python -m medx_eval run --cases CASES.jsonl --providers PROVIDERS.json --out results/   # Table 3.14 numbers
 cd voice && uv run pytest -q                 # voice worker tests, fakes only
 cd gateway && uv run python -m medx_gateway.demo   # T1 department suggestion through both live models (needs .env)
 ```
@@ -79,7 +82,7 @@ Every service reads its settings from `MEDX_*` environment variables (`backend/s
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every PR:
 - the contract checks above, failing if `schemas/` doesn't match the code;
 - backend lint and tests;
-- gateway, graph and voice lint and tests;
+- gateway, graph, evaluation and voice lint and tests;
 - backend and voice Docker image builds.
 
 ## Git

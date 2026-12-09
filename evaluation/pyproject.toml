@@ -1,0 +1,37 @@
+[project]
+name = "medx-eval"
+version = "0.1.0"
+description = "MedX Case Graph evaluation runner: task accuracy per stage, cost, Single-Prompt baseline, Provider swap, Replay integrity, bootstrap CIs (Table 3.14)."
+requires-python = ">=3.12"
+dependencies = [
+    "medx-contracts",
+    "medx-graph",
+    "medx-gateway",
+    "numpy>=2.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[tool.uv.sources]
+medx-contracts = { path = "..", editable = true }
+medx-graph = { path = "../graph", editable = true }
+medx-gateway = { path = "../gateway", editable = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/medx_eval"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint.per-file-ignores]
+"src/medx_eval/__init__.py" = ["F401"]  # re-exports
