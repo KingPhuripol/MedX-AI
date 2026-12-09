@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ApiError, type Language, type Translate } from '@/lib/api';
+import { FormCheck } from './form-check';
 
 const Locale = createContext<{ language: Language; setLanguage: (language: Language) => void; t: Translate; voiceEnabled: boolean } | null>(null);
 
@@ -19,7 +20,7 @@ export function Providers({ children, initialLanguage, voiceEnabled }: { childre
   }, []);
   useEffect(() => { document.documentElement.lang = language; }, [language]);
   const locale = useMemo(() => ({ language, setLanguage, t, voiceEnabled }), [language, setLanguage, t, voiceEnabled]);
-  return <QueryClientProvider client={client}><Locale.Provider value={locale}>{children}</Locale.Provider></QueryClientProvider>;
+  return <QueryClientProvider client={client}><Locale.Provider value={locale}>{children}<FormCheck/></Locale.Provider></QueryClientProvider>;
 }
 
 export function useLocale() {

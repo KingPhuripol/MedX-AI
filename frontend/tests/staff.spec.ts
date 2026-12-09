@@ -99,6 +99,25 @@ async function performIntake(page: Page, name: string, department?: Schema<'Refe
   return visit;
 }
 
+test('invalid fields open one popup that lists them and returns focus', async ({ browser, baseURL }) => {
+  const nurse = await openStaff(browser, baseURL, 'nurse');
+  try {
+    const { page } = nurse;
+    await openNewVisit(page, `Form check ${randomUUID().slice(0, 8)}`);
+    await page.getByRole('spinbutton', { name: /Heart rate/ }).fill('999');
+    await page.getByRole('button', { name: 'Save vital signs' }).click();
+    const popup = page.getByRole('dialog', { name: 'Some fields need attention' });
+    await expect(popup).toBeVisible();
+    await expect(popup.getByRole('listitem')).toHaveText([/Heart rate.*Must be at most/]);
+    await popup.getByRole('button', { name: 'Go back and fix' }).click();
+    await expect(popup).toBeHidden();
+    await expect(page.getByRole('spinbutton', { name: /Heart rate/ })).toBeFocused();
+    await expect(page.getByText('Vital signs saved.', { exact: true })).toHaveCount(0);
+  } finally {
+    await nurse.close();
+  }
+});
+
 test('a nurse can choose a department before AI review and the doctor can prescribe', async ({ browser, baseURL }) => {
   const name = `Synthetic manual referral ${randomUUID().slice(0, 8)}`;
   const reason = 'Synthetic test reason for the nurse-selected department.';
