@@ -70,6 +70,8 @@ From `permissions.py:RULES` and `KIND_SCOPES`. ✓ = allowed. Services can only 
 | `refer_to_department` | ✓ | | | | | |
 | `hold_prescription` | | | ✓ | | | |
 | `record_pharmacy_review` | | | ✓ | | | |
+| `call_patient` (dispense work) | | | ✓ | | | |
+| `hand_over_medication` (dispense work) | | | ✓ | | | |
 | `retry_work_item` (ownership and assignment checks apply to clinical staff) | ✓ | ✓ | ✓ | ✓ | | |
 | `add_item:staff_entry` | ✓ | ✓ | ✓ | ✓ | | |
 | `enter_new_order` (MedicationList `new_order`) | | ✓ | | | | |

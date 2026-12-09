@@ -50,6 +50,10 @@ class Action(StrEnum):
     REFER_TO_DEPARTMENT = "refer_to_department"
     HOLD_PRESCRIPTION = "hold_prescription"
     RECORD_PHARMACY_REVIEW = "record_pharmacy_review"
+    CALL_PATIENT = "call_patient"
+    """Record a call to the patient about a signed prescription."""
+    HAND_OVER_MEDICATION = "hand_over_medication"
+    """Record the double-check and the handover of dispensed medicine."""
     RETRY_WORK_ITEM = "retry_work_item"
     ADD_STAFF_ENTRY = "add_item:staff_entry"
     IMPORT_ITEM = "add_item:import"
@@ -99,6 +103,9 @@ RULES: dict[Action, Rule] = {
     Action.REFER_TO_DEPARTMENT: Rule(frozenset({StaffRole.NURSE})),
     Action.HOLD_PRESCRIPTION: Rule(frozenset({StaffRole.PHARMACIST})),
     Action.RECORD_PHARMACY_REVIEW: Rule(frozenset({StaffRole.PHARMACIST})),
+    # A second dispensing pharmacist is out of scope: any pharmacist may call and hand over.
+    Action.CALL_PATIENT: Rule(frozenset({StaffRole.PHARMACIST})),
+    Action.HAND_OVER_MEDICATION: Rule(frozenset({StaffRole.PHARMACIST})),
     Action.RETRY_WORK_ITEM: Rule(ALL_STAFF),
     Action.ADD_STAFF_ENTRY: Rule(ALL_STAFF),
     Action.IMPORT_ITEM: Rule(frozenset({StaffRole.ADMIN})),

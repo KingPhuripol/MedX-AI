@@ -8,12 +8,16 @@ from uuid import uuid4
 from medx_contracts import StaffRole, TypeName
 from medx_contracts.common import stable_hash
 from medx_contracts.workflow import (
+    DISPENSE_CHECKLIST,
+    CallPatient,
     CompleteNoMedication,
     EncounterActionView,
     EncounterCreate,
     EncounterView,
     EncounterWorkflow,
+    HandOver,
     HoldPrescription,
+    Recipient,
     RecordPharmacyReview,
     ReferToDepartment,
     RetryStage,
@@ -134,7 +138,8 @@ async def record_action(
     session: AsyncSession, encounter: models.Encounter, actor_id: str, kind: str, *,
     reviewed_order_ids: list[str] | None = None, snapshot_hash: str | None = None,
     department: str | None = None, handoff_source: Literal["manual", "checkpoint"] | None = None,
-    handoff_basis_graph_id: str | None = None, **references,
+    handoff_basis_graph_id: str | None = None, received_by: Recipient | None = None,
+    receiver_name: str | None = None, checklist: list[str] | None = None, **references,
 ) -> EncounterActionView:
     action = models.EncounterAction(
         action_id=f"a-{uuid4().hex}", encounter_id=encounter.encounter_id, kind=kind, actor_id=actor_id,
@@ -143,6 +148,7 @@ async def record_action(
     view = EncounterActionView.model_validate(action).model_copy(update={
         "reviewed_order_ids": reviewed_order_ids or [], "snapshot_hash": snapshot_hash,
         "department": department, "handoff_source": handoff_source, "handoff_basis_graph_id": handoff_basis_graph_id,
+        "received_by": received_by, "receiver_name": receiver_name, "checklist": checklist or [],
     })
     if "receipt" not in references:
         action.receipt = view.model_dump(mode="json")
@@ -205,7 +211,7 @@ async def workflow_view(session: AsyncSession, encounter_id: str, user: models.U
         active_order_ids=sorted(orders), reviews=reviews,
         current_handoff_action_id=handoff.action_id if handoff else None,
         available_commands=_available_commands(
-            user, work, latest, orders, holds,
+            user, work, latest, orders, holds, history,
             can_retire=not await _active_voice(session, encounter.patient_id, encounter_id, lock=False),
             can_refer=handoff is None and not _closed(history),
         ),
@@ -287,6 +293,8 @@ _COMMANDS = {
     "hold_prescription": Action.HOLD_PRESCRIPTION,
     "record_pharmacy_review": Action.RECORD_PHARMACY_REVIEW,
     "retry_stage": Action.RETRY_WORK_ITEM,
+    "call_patient": Action.CALL_PATIENT,
+    "hand_over": Action.HAND_OVER_MEDICATION,
 }
 
 
@@ -302,7 +310,8 @@ def _owns_work(user: models.User, work: models.WorkItem) -> bool:
 
 def _available_commands(
     user: models.User, work: list[models.WorkItem], latest: dict[Stage, state.Attempt],
-    orders: dict[str, models.DataItem], holds: dict[str, models.EncounterAction], *, can_retire: bool, can_refer: bool,
+    orders: dict[str, models.DataItem], holds: dict[str, models.EncounterAction], history: list[models.EncounterAction],
+    *, can_retire: bool, can_refer: bool,
 ) -> list[WorkflowCommandOption]:
     options = []
     for item in work:
@@ -326,6 +335,12 @@ def _available_commands(
                 suggested["hold_prescription"] = eligible
             if item.status == WorkStatus.OPEN and orders and not holds and can_retire:
                 suggested["record_pharmacy_review"] = sorted(orders)
+        elif item.kind == WorkKind.DISPENSE and item.status == WorkStatus.OPEN:
+            signed = state.signed_review(history)
+            reviewed = sorted(signed.receipt.get("reviewed_order_ids", [])) if signed else []
+            suggested["call_patient"] = reviewed
+            if any(a.kind == "patient_called" for a in history):
+                suggested["hand_over"] = reviewed
         options.extend(
             WorkflowCommandOption(kind=kind, work_item_id=item.work_item_id, expected_revision=item.revision,
                                   order_item_ids=targets)
@@ -380,6 +395,26 @@ async def _pharmacy_basis(
     if not orders or set(orders) != set(active):
         raise ApiError(409, "The active prescription batches have changed.", "stale_pharmacy_review")
     return graph, orders
+
+
+async def _dispense_basis(
+    session: AsyncSession, encounter: models.Encounter, work: models.WorkItem,
+) -> tuple[models.EncounterAction, list[models.EncounterAction]]:
+    """The signed pharmacy review a dispense is tied to, and the history it was checked against."""
+    history = await state.actions(session, encounter)
+    signed = state.signed_review(history)
+    if work.kind != WorkKind.DISPENSE or signed is None:
+        raise ApiError(409, "Sign the pharmacy review before dispensing.", "invalid_transition")
+    if any(a.kind == "dispensed" for a in history):
+        raise ApiError(409, "This prescription was already handed over.", "already_dispensed")
+    if set(await state.active_orders(session, encounter)) != set(signed.receipt.get("reviewed_order_ids", [])):
+        raise ApiError(409, "A newer prescription revision exists. It needs a new pharmacy review.", "stale_prescription")
+    t3 = (await state.attempts(session, encounter.encounter_id)).get(Stage.T3)
+    if t3 is not None and not t3.has_decision:
+        raise ApiError(409, "New evidence needs a newer pharmacy review first.", "newer_review_pending")
+    if work.status != WorkStatus.OPEN:
+        raise ApiError(409, f"This dispense is blocked: {work.blocked_reason}.", "review_blocked")
+    return signed, history
 
 
 async def apply_command(
@@ -444,6 +479,28 @@ async def apply_command(
         references.update(
             confirmation_item_id=confirmation.item_id, reviewed_order_ids=reviewed, snapshot_hash=graph.snapshot_hash,
         )
+    elif isinstance(command, (CallPatient, HandOver)):
+        signed, history = await _dispense_basis(session, encounter, work)
+        reviewed = signed.receipt["reviewed_order_ids"]
+        # Tie the record to what was signed: the same order batches and Snapshot.
+        references.update(related_action_id=signed.action_id, reason=(command.note or "").strip() or None)
+        tie = {"reviewed_order_ids": reviewed, "snapshot_hash": signed.receipt.get("snapshot_hash")}
+        if isinstance(command, CallPatient):
+            action_kind = "patient_called"
+            references.update(tie)
+        else:
+            if set(command.checklist) != set(DISPENSE_CHECKLIST):
+                raise ApiError(422, "Tick every double-check item before handover.", "checklist_incomplete")
+            name = (command.receiver_name or "").strip()
+            if command.received_by == Recipient.RELATIVE and not name:
+                raise ApiError(422, "Enter the relative's name.", "receiver_name_required")
+            if not any(a.kind == "patient_called" for a in history):
+                raise ApiError(409, "Call the patient before handover.", "patient_not_called")
+            action_kind = "dispensed"
+            references.update(
+                tie, checklist=list(DISPENSE_CHECKLIST), received_by=command.received_by,
+                receiver_name=name if command.received_by == Recipient.RELATIVE else None,
+            )
     elif isinstance(command, RetryStage):
         if work.kind not in state.REVIEW_STAGES or work.blocked_reason not in state.RETRY_REASONS:
             raise ApiError(409, "Only current failed processing can be retried.", "invalid_transition")

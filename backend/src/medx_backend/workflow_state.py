@@ -107,6 +107,11 @@ def outstanding_holds(history: list[models.EncounterAction]) -> dict[str, models
     }
 
 
+def signed_review(history: list[models.EncounterAction]) -> models.EncounterAction | None:
+    """The pharmacy review that was signed, which a dispense is tied to."""
+    return next((a for a in reversed(history) if a.kind == "pharmacy_review_recorded"), None)
+
+
 def current_handoff(
     history: list[models.EncounterAction], t1: Attempt | None,
 ) -> models.EncounterAction | None:
@@ -242,6 +247,15 @@ async def _desired(session: AsyncSession, encounter: models.Encounter) -> list[W
             graph_id=t2.job.graph_id if t2 and t2.has_decision else basis.graph_id,
             checkpoint_node_id=CHECKPOINT_ID[Stage.T2] if t2 and t2.has_decision else basis.checkpoint_node_id,
         ))
+    signed = signed_review(history)
+    if signed is not None and not any(a.kind == "dispensed" for a in history):
+        changed = set(orders) != set(signed.receipt.get("reviewed_order_ids", []))
+        t3 = latest.get(Stage.T3)  # new evidence after signing starts a newer screening; sign that one first
+        reason = "stale_prescription" if changed else "newer_review_pending" if t3 and not t3.has_decision else None
+        desired.append(Work(
+            WorkKind.DISPENSE, StaffRole.PHARMACIST, reason,
+            graph_id=signed.graph_id, checkpoint_node_id=signed.checkpoint_node_id,
+        ))
     for order_id, hold in holds.items():
         order = orders.get(order_id)
         if order is None:
@@ -332,9 +346,12 @@ async def reconcile_workflows(sessionmaker, *, after_id: str = "", limit: int = 
         d.patient_id == e.patient_id, d.encounter_id == e.encounter_id, d.data_type == TypeName.MEDICATION_LIST,
         d.payload["list_kind"].astext == MedicationListKind.NEW_ORDER,
     )
+    signed = exists().where(a.encounter_id == e.encounter_id, a.kind == "pharmacy_review_recorded")
+    dispensed = exists().where(a.encounter_id == e.encounter_id, a.kind == "dispensed")
+    undispensed = signed & ~dispensed
     needs_repair = or_(
         e.retired_at.is_(None), exists().where(w.encounter_id == e.encounter_id, w.status.in_(ACTIVE)),
-        review, held, has_handoff & ~completed & ~prescribed,
+        review, held, has_handoff & ~completed & ~prescribed, undispensed,
     )
     async with sessionmaker() as session:
         rows = (await session.execute(
