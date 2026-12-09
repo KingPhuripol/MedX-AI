@@ -156,8 +156,15 @@ export function ScreeningSummary({ result, t }: { result: Schema<'MedicationIssu
   const undocumented = allergyChecks.some((issue) => issue.rule_id === 'pharma.allergy_history_undocumented');
   const other = issues.length - allergy;
   const report = result.fest_screening;
-  const potential = report?.pairs.filter((pair) => pair.status === 'potential').length ?? 0;
-  const incomplete = report?.pairs.filter((pair) => pair.status === 'partial' || pair.status === 'unassessed').length ?? 0;
+  // A pair with a listed FEST or DDInter interaction is a finding even when its coverage is only partial.
+  const listed = (pair: Schema<'ScreenedMedicationPair'>) => pair.interactions.length > 0 || (pair.ddinter?.interactions.length ?? 0) > 0;
+  const found = report?.pairs.filter((pair) => listed(pair) || pair.status === 'potential') ?? [];
+  const potential = found.length;
+  const severities = [...new Set(found.flatMap((pair) => [
+    ...pair.interactions.map((finding) => `FEST ${festRelevance(finding.relevance, t)}`),
+    ...(pair.ddinter?.interactions ?? []).map((finding) => `DDInter ${finding.severity}`),
+  ]))].join(', ');
+  const incomplete = report?.pairs.filter((pair) => !found.includes(pair) && (pair.status === 'partial' || pair.status === 'unassessed')).length ?? 0;
   const lines: { ok: boolean; text: string }[] = [
     { ok: !allergy, text: conflicts ? t(`${conflicts} possible allergy conflict${conflicts > 1 ? 's' : ''}`, `อาจแพ้ยา ${conflicts} รายการ`)
       : undocumented ? t('Allergy history not documented', 'ยังไม่ได้บันทึกประวัติแพ้ยา')
@@ -165,8 +172,8 @@ export function ScreeningSummary({ result, t }: { result: Schema<'MedicationIssu
           : t('No allergy conflict found', 'ไม่พบความเสี่ยงจากประวัติแพ้ยา') },
     { ok: !!report && !report.unavailable_reason && !potential && !incomplete, text: !report || report.unavailable_reason
       ? t('Interaction check not available', 'ตรวจอันตรกิริยาระหว่างยาไม่ได้')
-      : potential ? t(`${potential} possible interaction${potential > 1 ? 's' : ''}`, `อาจมีอันตรกิริยาระหว่างยา ${potential} คู่`)
-        : incomplete ? t(`${incomplete} drug pair${incomplete > 1 ? 's' : ''} not fully checked`, `ตรวจคู่ยาไม่ครบ ${incomplete} คู่`)
+      : potential ? t(`${potential} possible interaction${potential > 1 ? 's' : ''}`, `อาจมีอันตรกิริยาระหว่างยา ${potential} คู่`) + (severities ? ` (${severities})` : '')
+        : incomplete ? t(`${incomplete} drug pair${incomplete > 1 ? 's' : ''} only partly covered`, `ตรวจคู่ยาได้บางส่วน ${incomplete} คู่`)
           : t('No drug interaction found', 'ไม่พบปฏิกิริยาระหว่างยา') },
     { ok: !other, text: other ? t(`${other} reconciliation finding${other > 1 ? 's' : ''}`, `พบประเด็นการทบทวนรายการยา ${other} รายการ`)
       : t('No duplicate, dose or omission issue found', 'ไม่พบยาซ้ำซ้อน ขนาดยา หรือยาที่ตกหล่น') },

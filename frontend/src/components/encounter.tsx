@@ -290,8 +290,10 @@ function Alerts({ workflow, omitGraphId }: { workflow: Schema<'EncounterWorkflow
     <Link className="text-link small" href={`/encounters/${key(workflow.encounter.encounter_id)}/graph/${key(graphId)}`}>{t('Assessment graph', 'กราฟการประเมิน')} · {displayDate(output.produced_at, language)}</Link>
   </div>;
   const critical = current.some(({ output }) => output.alerts?.some(alert => alert.severity === 'critical'));
-  return <section className={`notice case-alerts ${critical || previousCritical ? 'notice-error' : 'notice-warn'}`}>
-    <h2><TriangleAlert size={18} aria-hidden/>{critical ? t('Red flag found', 'พบสัญญาณอันตราย') : t('Clinical alerts', 'สัญญาณเตือนทางคลินิก')}</h2>
+  // Only non-critical alerts from earlier assessments: say the latest one is clear instead of a warning banner.
+  const quiet = !current.length && !previousCritical;
+  return <section className={`notice case-alerts ${critical || previousCritical ? 'notice-error' : quiet ? '' : 'notice-warn'}`}>
+    <h2><TriangleAlert size={18} aria-hidden/>{critical ? t('Red flag found', 'พบสัญญาณอันตราย') : quiet ? t('No alerts in the latest assessment', 'ไม่มีสัญญาณเตือนในการประเมินล่าสุด') : t('Clinical alerts', 'สัญญาณเตือนทางคลินิก')}</h2>
     {current.length > 0 && <div className="stack compact">{current.map(render)}</div>}
     {previous.length > 0 && <details open={current.length === 0 && previousCritical > 0}>
       <summary>{t('Earlier or awaiting reassessment', 'ก่อนหน้าหรือรอการประเมินใหม่')}{previousCritical > 0 && <span className="badge badge-danger">{t(`${previousCritical} critical`, `วิกฤต ${previousCritical} รายการ`)}</span>}</summary>

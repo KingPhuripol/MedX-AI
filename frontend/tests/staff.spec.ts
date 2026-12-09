@@ -276,6 +276,9 @@ test('prescription hold, original prescriber revision and current pharmacy revie
     await expect(doctor.page.getByRole('region', { name: 'Draft screening result' })).toBeVisible();
     await doctor.page.getByRole('button', { name: 'Review draft' }).click();
     await expect(doctor.page.getByRole('heading', { name: 'Confirm new prescription' })).toBeVisible();
+    // Fixture Alpha + Fixture Beta interact, so saving needs the doctor's acknowledgement.
+    await expect(doctor.page.getByRole('button', { name: 'Save prescription' })).toBeDisabled();
+    await doctor.page.getByRole('checkbox', { name: /reviewed the warnings/ }).check();
     await doctor.page.getByRole('button', { name: 'Save prescription' }).click();
     await expect(doctor.page.getByText('Prescription saved', { exact: true })).toBeVisible();
 
@@ -323,6 +326,7 @@ test('prescription hold, original prescriber revision and current pharmacy revie
     await medication(1).getByRole('spinbutton', { name: 'Dose', exact: true }).fill('5');
     await doctor.page.getByRole('button', { name: 'Review draft' }).click();
     await expect(doctor.page.getByRole('heading', { name: 'Confirm replacement' })).toBeVisible();
+    await doctor.page.getByRole('checkbox', { name: /reviewed the warnings/ }).check();
     await doctor.page.getByRole('button', { name: 'Save replacement' }).click();
     await expect(doctor.page.getByText('Replacement batch saved', { exact: true })).toBeVisible();
 

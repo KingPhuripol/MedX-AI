@@ -86,5 +86,6 @@ def test_salt_words_are_stripped_only_when_the_exact_name_has_no_match():
     assert covered("warfarin sodium monohydrate") == ({"DDInter6"}, [])  # several trailing words
     assert covered("Dup hydrochloride") == (set(), ["Dup hydrochloride"])  # ambiguous base stays unmapped
     assert covered("Salty sodium") == ({"DDInter9"}, [])  # exact match wins over stripping to "salty"
+    assert covered("Salty sodium monohydrate") == ({"DDInter9"}, [])  # one word at a time: "salty sodium" first
     assert covered("Sodium chloride") == ({"DDInter7"}, [])  # exact salt-only name still matches
     assert covered("Sodium") == (set(), ["Sodium"])  # never strips the last word

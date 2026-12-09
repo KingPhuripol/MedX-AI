@@ -17,11 +17,14 @@ _SALT_WORDS = frozenset([
 ])
 
 
-def _without_salt(key: str) -> str:
-    words = key.split()
+def _without_salt(key: str) -> list[str]:
+    """The name with trailing salt words removed one at a time, longest first: "a sodium monohydrate" ->
+    ["a sodium", "a"], so a more specific indexed name wins over the bare base."""
+    words, shorter = key.split(), []
     while len(words) > 1 and words[-1] in _SALT_WORDS:
         words.pop()
-    return " ".join(words)
+        shorter.append(" ".join(words))
+    return shorter
 
 
 @dataclass
@@ -59,7 +62,7 @@ class DDInterIndex:
             key = name_key(name)
             ids = self.by_name.get(key, set())
             if not ids:  # only retry with the salt stripped when the exact name matched nothing
-                ids = self.by_name.get(_without_salt(key), set())
+                ids = next((found for k in _without_salt(key) if (found := self.by_name.get(k))), set())
             if len(ids) == 1:
                 covered.update(ids)
             else:

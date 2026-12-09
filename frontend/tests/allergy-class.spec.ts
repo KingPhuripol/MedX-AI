@@ -109,7 +109,40 @@ test('the doctor sees a penicillin allergy conflict while prescribing and must a
     const save = doctor.getByRole('button', { name: 'Save prescription', exact: true });
     await expect(warning).toBeVisible();
     await expect(save).toBeDisabled();
-    await doctor.getByRole('checkbox', { name: /reviewed the allergy history/ }).check();
+    await doctor.getByRole('checkbox', { name: /reviewed the warnings/ }).check();
+    await save.click();
+    await expect(doctor.getByText('Prescription saved', { exact: true })).toBeVisible();
+  } finally { await Promise.all([nurse.close(), doctor.close()]); }
+});
+
+test('the doctor sees an interaction with a medicine the patient takes and must acknowledge it to save', async ({ browser, baseURL }) => {
+  const nurse = await staff(browser, baseURL, 'nurse');
+  const doctor = await staff(browser, baseURL, 'doctor');
+  try {
+    const patient = await post<Schema<'Patient'>>(nurse, '/patients', { display_name: `Synthetic draft interaction ${randomUUID().slice(0, 8)}` });
+    const encounter = await post<Schema<'EncounterView'>>(nurse, `/patients/${patient.patient_id}/encounters`, {
+      command_id: randomUUID(), expected_current_encounter_id: null,
+    });
+    const visit = { patientId: patient.patient_id, encounterId: encounter.encounter_id };
+    // Fixture Alpha + Fixture Beta have one interaction in FEST and a Major one in DDInter (backend/tests/pharmacy_fixtures.py).
+    await addItem(nurse, visit, { data_type: 'HomeMedicationReview', entries: [{ current_use: 'taking', medication: {
+      name: 'Fixture Beta', code: '102', code_system: 'tmt', tmt_release: TMT_RELEASE, route: 'oral' } }] });
+    await nurseHandoff(nurse, visit);
+
+    await doctor.goto(`/encounters/${visit.encounterId}`);
+    await doctor.getByRole('button', { name: 'Prescriptions', exact: true }).click();
+    await doctor.getByRole('button', { name: 'New prescription', exact: true }).click();
+    const medication = doctor.getByRole('region', { name: 'Medication 1', exact: true });
+    await medication.getByRole('combobox', { name: 'Medication name' }).fill('Fixture Alpha');
+    await medication.getByRole('option', { name: /Fixture Alpha/ }).click();
+    const warning = doctor.getByRole('alert', { name: 'Possible drug interaction' });
+    await expect(warning.getByText(/DDInter Major/)).toBeVisible();
+    await expect(warning.getByText(/\(taking\)/)).toBeVisible();
+
+    await doctor.getByRole('button', { name: 'Review draft', exact: true }).click();
+    const save = doctor.getByRole('button', { name: 'Save prescription', exact: true });
+    await expect(save).toBeDisabled();
+    await doctor.getByRole('checkbox', { name: /reviewed the warnings/ }).check();
     await save.click();
     await expect(doctor.getByText('Prescription saved', { exact: true })).toBeVisible();
   } finally { await Promise.all([nurse.close(), doctor.close()]); }
