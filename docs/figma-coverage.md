@@ -14,7 +14,7 @@ Checked 9 Dec 2026 against the "Ui" page of the Figma file "Senoir" (view-only a
 | Save draft Successfully -- Nurse | 🟡 No single draft button. Each section (chief complaint, vital signs) saves by itself |
 | Recommend Sent, Confirm sent, Sent Case, Sent Successfully -- Nurse | 🟡 "ส่งต่อแผนก" section: confirm or edit the AI department suggestion, then "Record intake decision". Inline form, not a popup |
 | Recommend Sent Select Other, Confirm sent Other Dept -- Nurse | ✅ "เลือกแผนก" dialog |
-| Urgent Sent, Urgent Sent Successfully -- Nurse | ❌ No "ส่งต่อแพทย์ทันที" button. Its popup style is now used for the input check (below) |
+| Urgent Sent, Urgent Sent Successfully -- Nurse | ✅ "ส่งต่อแพทย์ทันที" in the referral panel: confirm popup, then an emergency-department handoff marked urgent |
 | Screening History, Inside Screening History -- Nurse | ✅ "ประวัติการคัดกรอง" (`/history`) |
 | Case Graph -- Nurse | ✅ "Case Graph" tab on the case page (shows once the case has a graph) |
 

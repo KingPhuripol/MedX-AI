@@ -171,6 +171,39 @@ test('a nurse can choose a department before AI review and the doctor can prescr
   }
 });
 
+test('a nurse can send a patient to a doctor at once, before the intake is complete', async ({ browser, baseURL }) => {
+  const name = `Synthetic urgent send ${randomUUID().slice(0, 8)}`;
+  const reason = 'Urgent: sent to a doctor before the intake assessment was complete.';
+  const nurse = await openStaff(browser, baseURL, 'nurse', 390);
+  const doctor = await openStaff(browser, baseURL, 'doctor');
+  try {
+    await openNewVisit(nurse.page, name);
+    const referral = nurse.page.getByRole('region', { name: 'Department referral' });
+    const urgent = referral.getByRole('button', { name: 'Send to doctor now', exact: true });
+    await noHorizontalOverflow(nurse.page);
+    await urgent.click();
+    const popup = nurse.page.getByRole('dialog', { name: 'Send to a doctor now?' });
+    await expect(popup).toBeVisible();
+    await popup.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(popup).toBeHidden();
+    await expect(referral.getByText('Handoff recorded', { exact: true })).toHaveCount(0);
+    await urgent.click();
+    await popup.getByRole('button', { name: 'Confirm and send', exact: true }).click();
+    await expect(popup).toBeHidden();
+    await expect(referral.getByText('Handoff recorded', { exact: true })).toBeVisible();
+    await expect(referral.getByText('Department Emergency department', { exact: true })).toBeVisible();
+    await expect(referral.getByText(reason, { exact: true })).toBeVisible();
+    await expect(urgent).toHaveCount(0);
+
+    await openFromWorklist(doctor.page, name);
+    const summary = doctor.page.getByRole('region', { name: 'Patient summary' });
+    await expect(summary.getByText('Emergency department', { exact: true })).toBeVisible();
+    await expect(summary.getByText(reason, { exact: true })).toBeVisible();
+  } finally {
+    await Promise.all([nurse.close(), doctor.close()]);
+  }
+});
+
 test('a stale manual referral preserves its draft and cannot replace a competing handoff', async ({ browser, baseURL }) => {
   const name = `Synthetic competing handoff ${randomUUID().slice(0, 8)}`;
   const nurse = await openStaff(browser, baseURL, 'nurse');

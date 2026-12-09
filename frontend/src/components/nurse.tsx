@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ClipboardCheck, Hospital, RefreshCw } from "lucide-react";
+import { ChevronDown, CircleAlert, ClipboardCheck, Hospital, RefreshCw } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import { useEncounter } from "@/components/case-context";
 import { ReviewForm } from "@/components/review-form";
@@ -106,6 +106,56 @@ function ManualReferral({ option, hasSuggestion, reviewHeading, onRecorded }: {
   </>;
 }
 
+/** "Send to doctor now" from the Figma "Urgent Sent -- Nurse" frame: an emergency referral before the intake is complete. */
+function UrgentReferral({ option, onRecorded }: {
+  option: Schema<"WorkflowCommandOption">;
+  onRecorded: (action: Schema<"EncounterActionView">) => void;
+}) {
+  const { runCommand, t } = useEncounter();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function confirm() {
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      onRecorded(await runCommand("refer_to_department", {
+        work_item_id: option.work_item_id, expected_revision: option.expected_revision, department: "emergency",
+        rationale: t("Urgent: sent to a doctor before the intake assessment was complete.", "ด่วน: ส่งต่อแพทย์ทันทีก่อนบันทึกการประเมินครบ"),
+      }));
+      dialog.current?.close();
+    } catch (problem) {
+      setError(errorMessage(problem, t));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <>
+    <button className="btn btn-danger" type="button" aria-haspopup="dialog" onClick={() => { setError(""); dialog.current?.showModal(); }}>
+      {t("Send to doctor now", "ส่งต่อแพทย์ทันที")}
+    </button>
+    <dialog ref={dialog} className="alert-dialog" aria-labelledby="urgent-title" aria-describedby="urgent-body"
+      onCancel={(event) => { if (saving) event.preventDefault(); }}>
+      <div className="alert-dialog-icon" aria-hidden><CircleAlert size={34}/></div>
+      <h2 id="urgent-title">{t("Send to a doctor now?", "ยืนยันการส่งต่อแพทย์ทันที?")}</h2>
+      <p id="urgent-body">{t(
+        "The patient goes to the emergency department without waiting for the assessment to be complete. Anything not yet saved is not filled in for you.",
+        "การส่งต่อจะดำเนินการโดยไม่ต้องรอให้บันทึกข้อมูลการประเมินครบถ้วน และข้อมูลที่ยังไม่ได้บันทึกจะไม่ถูกเติมให้อัตโนมัติ",
+      )}</p>
+      {error && <p className="notice notice-error" role="alert">{error}</p>}
+      <div className="alert-dialog-actions">
+        <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => dialog.current?.close()}>{t("Cancel", "ยกเลิก")}</button>
+        <button type="button" className="btn btn-danger-solid" disabled={saving} onClick={() => void confirm()}>
+          {saving ? t("Sending…", "กำลังส่งต่อ…") : t("Confirm and send", "ยืนยันส่งต่อ")}
+        </button>
+      </div>
+    </dialog>
+  </>;
+}
+
 function ReferralReview({ reviewed }: { reviewed: boolean }) {
   const { workflow, timeline, checkpoints, t, decide, runCommand } = useEncounter();
   const staffName = useStaffName();
@@ -165,7 +215,10 @@ function ReferralReview({ reviewed }: { reviewed: boolean }) {
         <div className="inline"><Hospital size={20} aria-hidden="true" />
           <h2 ref={reviewHeading} id="referral-title" tabIndex={-1}>{t("Department referral", "ส่งต่อแผนก")}</h2>
         </div>
-        <ManualReferral option={referral} hasSuggestion={!!suggestion} reviewHeading={reviewHeading} onRecorded={setManualReceipt} />
+        <div className="inline">
+          {referral && <UrgentReferral option={referral} onRecorded={setManualReceipt} />}
+          <ManualReferral option={referral} hasSuggestion={!!suggestion} reviewHeading={reviewHeading} onRecorded={setManualReceipt} />
+        </div>
       </div>
       {handoff ? (
         <div className={`${styles.receipt} stack`} aria-label={t("Recorded handoff", "รายการส่งต่อที่บันทึกไว้")}>
