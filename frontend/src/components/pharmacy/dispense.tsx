@@ -37,6 +37,13 @@ function blockedText(reason: string | null | undefined, t: Translate) {
 /** Step 3 of the pharmacist flow: double-check, call the patient, hand over. Shows nothing until the pharmacy
  * review is signed and a dispense work item exists. */
 export function DispenseSection() {
+  const { workflow } = useEncounter();
+  const work = workflow.work_items.find((item) => item.kind === 'dispense' && (item.status === 'open' || item.status === 'blocked'));
+  // Keyed by work item so a re-sign (a new dispense work item) remounts the form and clears ticks and recipient.
+  return <DispenseForm key={work?.work_item_id} />;
+}
+
+function DispenseForm() {
   const { workflow, runCommand, t } = useEncounter();
   const staffName = useStaffName();
   const ids = { note: useId(), name: useId(), callNote: useId() };
@@ -121,10 +128,9 @@ export function DispenseSection() {
         <label className="field" htmlFor={ids.callNote}>{t('Call note (optional)', 'หมายเหตุการเรียก (ไม่บังคับ)')}
           <input id={ids.callNote} value={callNote} maxLength={4000} onChange={(event) => setCallNote(event.target.value)} disabled={!!busy} />
         </label>
-        <div><button className="btn btn-secondary" type="button" disabled={!allTicked || !!busy} onClick={() => void callPatient()}>
+        <div><button className="btn btn-secondary" type="button" disabled={!!busy} onClick={() => void callPatient()}>
           {busy === 'call' ? t('Saving…', 'กำลังบันทึก…') : calls.length ? t('Call again (no answer)', 'เรียกอีกครั้ง (ไม่มีผู้รับ)') : t('Call the patient', 'เรียกผู้ป่วย')}
         </button></div>
-        {!allTicked && <p className="muted">{t('Tick every double-check item first.', 'ติ๊กรายการตรวจซ้ำให้ครบก่อน')}</p>}
       </div>}
       {handOver && <form className="stack rx-action" onSubmit={submit} aria-labelledby="rx-handover-title">
         <h3 id="rx-handover-title">{t('Hand over', 'ส่งมอบยา')}</h3>
