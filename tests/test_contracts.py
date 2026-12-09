@@ -200,6 +200,29 @@ def test_cxr_own_encoder_cannot_feed_red_flag():
     assert any("does not accept ImageTokens" in p for p in problems)
 
 
+def test_own_model_that_takes_images_reads_a_cxr_into_findings():
+    """An own model whose ProviderRef says `image_input` makes Findings for Reader: CXR, not ImageTokens."""
+    from medx_contracts.nodes import IMAGE_INPUT_PARAM, takes_images
+
+    graph, snap = demo_t2_graph()
+    capable = ProviderRef(kind=ProviderKind.OWN_MODEL, name="medgemma-2-e4b", params={IMAGE_INPUT_PARAM: True})
+    assert takes_images(capable.params) and not takes_images({}) and not takes_images({IMAGE_INPUT_PARAM: "true"})
+    assert not takes_images(None)
+
+    def with_cxr(provider, edge_type):
+        nodes = [n.model_copy(update={"provider": provider}) if n.node_id == "read_cxr" else n for n in graph.nodes]
+        edges = [e.model_copy(update={"type": edge_type}) if e.source == "read_cxr" else e for e in graph.edges]
+        return graph.model_copy(update={"nodes": nodes, "edges": edges})
+
+    assert check_graph(with_cxr(graph.nodes[0].provider, TypeName.IMAGE_TOKENS), snap) == []  # the plain own model
+    assert check_graph(with_cxr(capable, TypeName.FINDINGS), snap) == []
+    assert any("does not produce ImageTokens" in p for p in check_graph(with_cxr(capable, TypeName.IMAGE_TOKENS), snap))
+    assert any("does not produce Findings" in p
+               for p in check_graph(with_cxr(graph.nodes[0].provider, TypeName.FINDINGS), snap))
+    ct = NodeKind.READER_CT_MRI
+    assert produces(ct, ProviderKind.OWN_MODEL, params=capable.params) == {TypeName.IMAGE_TOKENS}  # 3D stays deferred
+
+
 def snapshot_graph_with_cxr():
     graph, _ = demo_t1_graph()
     snap = snapshot_at(T2_TIME)

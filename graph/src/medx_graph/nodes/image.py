@@ -1,8 +1,11 @@
 """Image Readers (T2): Reader: CXR through the ModelPort; CT and MRI stay unsupported.
 
 Reader: CXR runs with a `specialist_model` Provider (e.g. `specialist:cxr`, the team-hosted
-classifier behind the Gateway's specialist adapter) or an `external_model` that takes images
-(synthetic images only). The handler passes the node's Provider and its one CXRImage item to the
+classifier behind the Gateway's specialist adapter), an `external_model` that takes images
+(synthetic images only), or a self-hosted `own_model` that declares image input (e.g. `medgemma-2-e4b`;
+its ProviderRef has `image_input: true`). All three send the checked image to the Provider and get Findings
+back. `local_only` images may go only to a Provider whose base URL is on the Gateway's local-only
+allowlist. The handler passes the node's Provider and its one CXRImage item to the
 ModelPort; the Gateway loads the bytes through its FileResolver, checks them and returns Findings
 built from a `ReaderResponse`.
 
@@ -15,8 +18,9 @@ empty gets the image item id: a one-image Reader necessarily read that image. An
 is a Findings that says so, not an empty one.
 
 Not served yet (both fail as `unsupported`, with the reason in the message):
-- the own model's Encoder path (ImageTokens): `produces(reader_cxr, own_model)` is ImageTokens only,
-  and the Gateway refuses it until serving is verified;
+- the own model's Encoder path (ImageTokens): for an own model that does not declare image input,
+  `produces(reader_cxr, own_model)` is ImageTokens only, and the Gateway refuses it until the trained
+  connector exists. An own model that declares image input produces Findings instead (2026-12-09);
 - CT and MRI (`reader_ct_mri`, every Provider): 3D volumes are deferred by design.
 """
 
@@ -26,6 +30,7 @@ from medx_contracts.common import TypeName
 from medx_contracts.data import CXRImage
 from medx_contracts.graph import GraphNode
 from medx_contracts.model_io import RunContext
+from medx_contracts.nodes import takes_images
 from medx_contracts.outputs import Findings, ImageTokens
 
 from ..ports import CallBudget, FailureKind, ModelPort, NodeFailure, NodeResult
@@ -76,6 +81,19 @@ class CXRReaderHandler:
         outputs = [o.model_copy(update={"cites": [image.item_id]}) if isinstance(o, Findings) and not o.cites else o
                    for o in res.outputs]
         return NodeResult(outputs=outputs, call_ids=res.call_ids)
+
+
+class OwnCXRReaderHandler:
+    """Reader: CXR with an own model: Findings if its ref says it takes images, else the deferred Encoder path."""
+
+    def __init__(self, model: ModelPort) -> None:
+        self.reader = CXRReaderHandler(model)
+
+    async def __call__(self, node: GraphNode, ctx: RunContext, inputs: list,
+                       budget: CallBudget | None = None) -> NodeResult | NodeFailure:
+        if not takes_images(node.provider.params):
+            return await own_image_unsupported(node, ctx, inputs, budget)
+        return await self.reader(node, ctx, inputs, budget)
 
 
 async def own_image_unsupported(node: GraphNode, ctx: RunContext, inputs: list,

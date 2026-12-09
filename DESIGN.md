@@ -121,6 +121,8 @@ The Executor sets `data_policy` from the inputs. It never uses `cites`, because 
 
 **Why.** The Dashboard trace shows `cites`, so they must not be invented. The policy rule is what stops MIMIC-derived text from reaching an external API.
 
+2026-12-09: own_model Providers that declare image input produce Findings for reader_cxr; ImageTokens remain deferred until the connector is trained. A ProviderRef marks such a Provider with the param `image_input: true`, and `produces()` reads it, so the Compiler, the Executor and `check_graph()` agree. The checks above apply unchanged to these Findings.
+
 ### C7. Voice sessions have a status lifecycle
 
 **Decision.**

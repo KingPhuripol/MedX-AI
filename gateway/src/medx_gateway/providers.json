@@ -20,6 +20,15 @@
       "extra_body": {"chat_template_kwargs": {"enable_thinking": false}}
     },
     {
+      "name": "medgemma-2-e4b",
+      "kind": "own_model",
+      "base_url": "${MEDX_GATEWAY_MEDGEMMA_BASE_URL}",
+      "model": "${MEDX_GATEWAY_MEDGEMMA_MODEL}",
+      "revision": "${MEDX_GATEWAY_MEDGEMMA_REVISION}",
+      "api_key_env": "MEDX_GATEWAY_MEDGEMMA_API_KEY",
+      "modalities": ["text", "image_2d"]
+    },
+    {
       "name": "${MEDX_GATEWAY_EXTERNAL_NAME:-external:api}",
       "kind": "external_model",
       "base_url": "${MEDX_GATEWAY_EXTERNAL_BASE_URL}",

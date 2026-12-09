@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from typing import Any, Protocol
 
 from medx_contracts.graph import ProviderRef
-from medx_contracts.nodes import NodeKind, ProviderKind, ReasoningTask
+from medx_contracts.nodes import IMAGE_INPUT_PARAM, NodeKind, ProviderKind, ReasoningTask
 
 from .compiler import CompileError, ProviderProfile, slot, slot_kind
 from .nodes import pharma, red_flag, vitals
@@ -22,6 +22,13 @@ OWN_DEV = ProviderRef(kind=ProviderKind.OWN_MODEL, name="base-model-dev", model_
 SPECIALIST_CXR = ProviderRef(kind=ProviderKind.SPECIALIST_MODEL, name="specialist:cxr", model_version="0")
 """The team-hosted CXR specialist (the Gateway's default specialist name). A real profile pins the
 served revision with `profile_from_providers()`."""
+
+
+MEDGEMMA_E4B = ProviderRef(kind=ProviderKind.OWN_MODEL, name="medgemma-2-e4b", model_version="0",
+                           params={"prompt_version": PROMPT_VERSION, IMAGE_INPUT_PARAM: True})
+"""MedGemma 2 E4B served by the team's vLLM (Gateway name `medgemma-2-e4b`). `image_input` is what the
+Gateway sets for an own model that takes images; it makes Reader: CXR produce Findings. A real profile pins
+the served revision with `profile_from_providers()`."""
 
 
 def rules_profile_defaults() -> dict[str, ProviderRef]:
@@ -58,6 +65,20 @@ def demo_profile() -> ProviderProfile:
         },
         approved={slot(NodeKind.READER_CXR): [OWN_DEV]},
     )
+
+
+def medgemma_profile() -> ProviderProfile:
+    """`demo_profile()` with MedGemma 2 E4B (self-hosted, takes images) for Reader: Text, Reader: CXR and
+    both Reasoning Nodes. The CXR Reader sends the image to the model and gets Findings; no specialist is
+    needed. The demo profile stays the default."""
+    base = demo_profile()
+    defaults = {
+        **base.defaults,
+        **{k: MEDGEMMA_E4B for k in (slot(NodeKind.READER_TEXT), slot(NodeKind.READER_CXR),
+                                     slot(NodeKind.REASONING, ReasoningTask.DEPARTMENT),
+                                     slot(NodeKind.REASONING, ReasoningTask.CARE))},
+    }
+    return ProviderProfile(name="medgemma", defaults=defaults, approved={slot(NodeKind.READER_CXR): [SPECIALIST_CXR]})
 
 
 class ProviderInfoLike(Protocol):

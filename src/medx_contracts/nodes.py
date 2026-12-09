@@ -6,7 +6,9 @@ check Provider assignments and wire edges by type.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
+from typing import Any
 
 from pydantic import Field
 
@@ -189,17 +191,34 @@ NODE_LIBRARY: dict[NodeKind, NodeSpec] = {
 MANDATORY_NODES: frozenset[NodeKind] = frozenset(k for k, s in NODE_LIBRARY.items() if s.mandatory)
 
 
-def produces(kind: NodeKind, provider: ProviderKind, task: ReasoningTask | None = None) -> frozenset[TypeName]:
+IMAGE_INPUT_PARAM = "image_input"
+"""`ProviderRef.params` key the Gateway sets (true) on an own_model Provider that takes 2D images."""
+
+
+def takes_images(params: Mapping[str, Any] | None) -> bool:
+    """True if a ProviderRef's params say the own model takes images (IMAGE_INPUT_PARAM is true)."""
+    return bool(params) and params.get(IMAGE_INPUT_PARAM) is True
+
+
+def produces(
+    kind: NodeKind,
+    provider: ProviderKind,
+    task: ReasoningTask | None = None,
+    *,
+    params: Mapping[str, Any] | None = None,
+) -> frozenset[TypeName]:
     """Output types for a node kind under a given Provider (and task, for Reasoning).
 
     Image Readers output ImageTokens only with the project's own Encoder; any other
-    Provider returns text Findings (proposal 3.2.1).
+    Provider returns text Findings (proposal 3.2.1). An own model that takes images
+    (`takes_images(params)`) reads a CXR into Findings too, so Reader: CXR with it makes Findings.
+    CT/MRI stays ImageTokens for the own model.
     """
     spec = NODE_LIBRARY[kind]
     if kind is NodeKind.REASONING and task is not None:
         return TASK_OUTPUTS[task]
     if TypeName.IMAGE_TOKENS in spec.produces:
-        if provider is ProviderKind.OWN_MODEL:
+        if provider is ProviderKind.OWN_MODEL and not (kind is NodeKind.READER_CXR and takes_images(params)):
             return frozenset({TypeName.IMAGE_TOKENS})
         return spec.produces - {TypeName.IMAGE_TOKENS}
     return spec.produces

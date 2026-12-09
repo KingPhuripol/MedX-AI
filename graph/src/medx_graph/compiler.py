@@ -379,9 +379,9 @@ def wire(nodes: list[GraphNode]) -> list[Edge]:
     edges: set[tuple[str, str, TypeName]] = set()
 
     readers = [n for n in nodes if NODE_LIBRARY[n.kind].is_reader]
-    findings_readers = [r for r in readers if TypeName.FINDINGS in produces(r.kind, r.provider.kind)]
+    findings_readers = [r for r in readers if TypeName.FINDINGS in produces(r.kind, r.provider.kind, params=r.provider.params)]
     for r in readers:
-        for t in produces(r.kind, r.provider.kind):
+        for t in produces(r.kind, r.provider.kind, params=r.provider.params):
             for rs in reasoning:
                 edges.add((r.node_id, rs.node_id, t))
         if r.kind is NodeKind.READER_TEXT:

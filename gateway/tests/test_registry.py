@@ -189,7 +189,7 @@ def test_register_rejects_duplicates_and_incomplete_llm_providers():
 @pytest.mark.parametrize(("kind", "task_names", "modalities", "match"), [
     (ProviderKind.RULES, ["reasoning:department"], {Modality.TEXT}, "cannot serve"),
     (ProviderKind.SPECIALIST_MODEL, ["reader_text"], {Modality.TEXT}, "cannot serve"),
-    (ProviderKind.OWN_MODEL, ["reader_cxr"], {Modality.IMAGE_2D}, "ImageTokens"),
+    (ProviderKind.OWN_MODEL, ["reader_cxr"], {Modality.TEXT}, "ImageTokens"),  # no image input: Encoder path
     (ProviderKind.SPECIALIST_MODEL, ["reader_ct_mri"], {Modality.IMAGE_2D}, "3D volumes"),
     (ProviderKind.SPECIALIST_MODEL, ["reader_cxr"], {Modality.TEXT}, "image_2d"),
     (ProviderKind.SPECIALIST_MODEL, ["reader_cxr"], {Modality.IMAGE_2D, Modality.VOLUME_3D}, "not supported yet"),
