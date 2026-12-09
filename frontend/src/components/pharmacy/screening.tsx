@@ -5,6 +5,7 @@ import {
   allergyAssessmentTime, allergyEvidence, allergyEvidenceLabel, allergyStatusLabel,
   compareEvidenceTimes, homeMedicationUseLabel, latestVisitMedicationEvidence,
 } from '@/lib/medication-evidence';
+import { AllergenList } from '../allergen-list';
 import { MedicineList, timeLabel } from './prescriptions';
 
 type Report = Schema<'FestScreeningReport'>;
@@ -267,7 +268,7 @@ export function ClinicalContext({ timeline, encounterId, snapshot, t }: {
           </summary>
           <ul className="rx-findings rx-details-body">{earlierAllergies.map((item) => <li key={item.item_id}>
             <strong>{allergyStatusLabel(t, item.status)}</strong>
-            {!!item.allergens?.length && <p>{item.allergens.join(', ')}</p>}
+            {!!item.allergens?.length && <AllergenList item={item} t={t}/>}
             <div className="muted">{timeLabel(allergyAssessmentTime(item), t)}{item.encounter_id !== encounterId && ` · ${t('Other visit', 'การรับบริการครั้งอื่น')}`}</div>
             <div className="rx-code muted rx-reference">{item.item_id}</div>
           </li>)}</ul>

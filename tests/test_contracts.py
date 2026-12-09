@@ -918,6 +918,36 @@ def test_structured_allergy_history_rejects_contradictory_entries(status, allerg
         })
 
 
+def test_allergy_reaction_and_severity_are_optional_per_allergen():
+    base_body = {
+        "data_type": "AllergyHistory", "patient_id": "p", "item_id": "h", "available_at": T3_TIME,
+        "source": {"kind": "staff_entry"}, "data_policy": "local_only", "status": "present",
+    }
+    # Old payloads without the new field still validate and round-trip unchanged.
+    old = TypeAdapter(NewDataItem).validate_python(base_body | {"allergens": ["penicillin"]})
+    assert old.allergy_details == []
+    assert "allergy_details" not in old.model_dump(mode="json", exclude_defaults=True)
+
+    body = base_body | {"allergens": ["penicillin", "sulfa"], "allergy_details": [
+        {"allergen": "penicillin", "reaction": "anaphylaxis", "severity": "life_threatening"},
+        {"allergen": "sulfa", "reaction": "rash"},
+    ]}
+    item = TypeAdapter(NewDataItem).validate_python(body)
+    assert item.allergy_details[0].severity.value == "life_threatening"
+    assert item.allergy_details[1].severity is None
+    assert TypeAdapter(NewDataItem).validate_python(item.model_dump(mode="json")) == item
+
+    for bad in ({"allergen": "penicillin", "severity": "fatal"},
+                {"allergen": "penicillin", "reaction": ""},
+                {"allergen": "aspirin", "reaction": "rash"},
+                {"allergen": "penicillin", "reaction": "rash"} | {"unknown": 1}):
+        with pytest.raises(ValidationError):
+            TypeAdapter(NewDataItem).validate_python(base_body | {"allergens": ["penicillin"], "allergy_details": [bad]})
+    with pytest.raises(ValidationError, match="each allergen once"):
+        TypeAdapter(NewDataItem).validate_python(base_body | {"allergens": ["penicillin"], "allergy_details": [
+            {"allergen": "penicillin", "reaction": "rash"}, {"allergen": "penicillin", "reaction": "hives"}]})
+
+
 def test_home_medication_review_keeps_expectation_explicit():
     body = {
         "data_type": "HomeMedicationReview", "patient_id": "p", "item_id": "h", "available_at": T3_TIME,

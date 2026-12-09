@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, errorMessage, key, type Schema } from '@/lib/api';
+import { departmentLabel } from '@/lib/department';
 import { ActionLabel, BlockedLabel, caseCode, displayDate, Failure, Loading, waitLabel, WorkLabel } from './common';
 import { useLocale } from './providers';
 import { useStaff } from './staff-shell';
@@ -26,6 +27,12 @@ function hasCriticalAlert(workflow: Schema<'EncounterWorkflow'> | undefined, tas
   for (const task of tasks) if (task.graph_id) graphs.add(task.graph_id);
   return workflow.alerts.some(output => (workflow.alert_graph_ids?.[output.output_id] ?? [output.graph_id]).some(id => graphs.has(id))
     && output.alerts?.some(alert => alert.severity === 'critical'));
+}
+
+/** The department the nurse handed off with: the current handoff, else the latest one (as the doctor's case page reads it). */
+function handoffDepartment(workflow?: Schema<'EncounterWorkflow'>) {
+  const handoffs = workflow?.actions.filter(action => action.kind === 'nurse_handoff') ?? [];
+  return (handoffs.find(action => action.action_id === workflow?.current_handoff_action_id) ?? handoffs.at(-1))?.department;
 }
 
 export function useWorklist() {
@@ -221,6 +228,7 @@ export function Worklist() {
         </div> : <div className={styles.rows}>
           {displayed.map(({ id, tasks, workflow, patient, critical, next, waitingSince }) => {
             const waited = waitLabel(waitingSince, now, t);
+            const department = handoffDepartment(workflow);
             const nameId = `queue-name-${id}`;
             const referenceId = `queue-id-${id}`;
             const statusId = `queue-status-${id}`;
@@ -238,6 +246,7 @@ export function Worklist() {
                   {workflow && <div className={styles.meta}>
                     <span>{workflow.encounter.retired_at ? t('Previous intake', 'การรับผู้ป่วยครั้งก่อน') : t('Opened', 'เปิดเคสเมื่อ')}</span>
                     <time dateTime={workflow.encounter.opened_at}>{displayDate(workflow.encounter.opened_at, language)}</time>
+                    {department && tasks.some(task => task.owner_role === 'doctor') && <span>{t('Department', 'แผนก')} · {departmentLabel(department, t)}</span>}
                   </div>}
                 </div>
                 <div className={styles.rowEnd}>

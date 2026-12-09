@@ -43,8 +43,34 @@ export function allergyStatusLabel(t: Translate, value: Schema<"AllergyStatus">)
   return t("Unknown", "ไม่ทราบ");
 }
 
+export function allergySeverityLabel(t: Translate, value: Schema<"AllergySeverity">) {
+  switch (value) {
+    case "mild": return t("Mild", "เล็กน้อย");
+    case "moderate": return t("Moderate", "ปานกลาง");
+    case "severe": return t("Severe", "รุนแรง");
+    case "life_threatening": return t("Life-threatening", "คุกคามชีวิต");
+    case "unknown": return t("Severity unknown", "ไม่ทราบความรุนแรง");
+  }
+}
+
+export function allergenDetail(item: Allergy, name: string) {
+  return item.allergy_details?.find((detail) => detail.allergen === name);
+}
+
+/** Severe and life-threatening reactions get the danger tone wherever the allergen is shown. */
+export function isSevereAllergy(detail?: Schema<"AllergyDetail">) {
+  return detail?.severity === "severe" || detail?.severity === "life_threatening";
+}
+
+/** "penicillin (anaphylaxis · Life-threatening)"; the name alone when no reaction or severity was recorded. */
+export function allergenLabel(item: Allergy, name: string, t: Translate) {
+  const detail = allergenDetail(item, name);
+  const parts = [detail?.reaction, detail?.severity && allergySeverityLabel(t, detail.severity)].filter(Boolean);
+  return parts.length ? `${name} (${parts.join(" · ")})` : name;
+}
+
 export function allergyEvidenceLabel(item: Allergy, encounterId: string, t: Translate) {
-  return [allergyStatusLabel(t, item.status), ...(item.allergens ?? []),
+  return [allergyStatusLabel(t, item.status), ...(item.allergens ?? []).map((name) => allergenLabel(item, name, t)),
     item.encounter_id !== encounterId && t("Other visit", "การรับบริการครั้งอื่น")].filter(Boolean).join(" · ");
 }
 

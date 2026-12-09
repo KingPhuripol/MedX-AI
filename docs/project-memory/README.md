@@ -42,8 +42,8 @@ Wan went through one synthetic case as the nurse, the doctor and the pharmacist 
 The rest of the walkthrough bugs are fixed in [PR #8](https://github.com/Saltywan/MedX/pull/8). Each alert shows once across live graphs, with a short NEWS2 summary outside the vital-signs card. The vital-sign card flags every part NEWS2 scores. A replaced graph reads "Replaced by a newer assessment". The prescription line no longer repeats the strength, and lab flags show in recent results. Saved notices clear, the "Next case" link is named by case code, and the `nurse-forms.spec.ts` flake is fixed.
 
 Still open in the staff app:
-- The allergy form has no reaction or severity field, and the doctor worklist doesn't show the department.
 - Source citations are named but can't be opened yet (S1-R47).
+- 2026-12-09: Done. The allergy form records an optional reaction and severity for each allergen (`allergy_details` on AllergyHistory, contract change, not yet in CHANGELOG). The doctor worklist shows the department from the nurse handoff.
 
 ## Handoff · 23 November 2026
 

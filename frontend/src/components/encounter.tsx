@@ -8,6 +8,7 @@ import { api, ApiError, errorMessage, key, type Schema, type Timeline, type Tran
 import { departmentLabel } from '@/lib/department';
 import { EncounterProvider, type EncounterContext } from './case-context';
 import { BlockedLabel, caseCode, displayDate, Failure, LabFlagLabel, labFlagTone, Loading, RoleLabel, WorkLabel } from './common';
+import { AllergenList } from './allergen-list';
 import { DiagnosisList } from './diagnosis';
 import { DoctorPanel, MedicationContext, VisitVitals } from './doctor';
 import { NursePanel } from './nurse';
@@ -316,7 +317,8 @@ export function EvidenceItem({ item }: { item: Timeline[number] }) {
     {item.data_type === 'MedicationList' && <ul className="clean-list">{item.entries?.map((entry, i) => <li key={i}>{entry.name} {entry.dose_value} {entry.dose_unit} {entry.route} {entry.frequency}</li>)}</ul>}
     {item.data_type === 'HomeMedicationReview' && <ul className="clean-list">{item.entries.map((entry, i) => <li key={i}>{entry.medication.name} · {entry.current_use}</li>)}</ul>}
     {item.data_type === 'EncounterDiagnosis' && <><DiagnosisList record={item} t={t}/><p className="muted small">{staffName(item.recorded_by, t('Doctor', 'แพทย์'))}</p></>}
-    {item.data_type === 'AllergyHistory' && <p>{item.allergens?.join(', ') || (item.status === 'confirmed_none' ? t('Confirmed no known allergies', 'ยืนยันว่าไม่มีประวัติการแพ้') : t('Allergies unknown', 'ไม่ทราบประวัติการแพ้'))}</p>}
+    {item.data_type === 'AllergyHistory' && (item.allergens?.length ? <AllergenList item={item} t={t}/>
+      : <p>{item.status === 'confirmed_none' ? t('Confirmed no known allergies', 'ยืนยันว่าไม่มีประวัติการแพ้') : t('Allergies unknown', 'ไม่ทราบประวัติการแพ้')}</p>)}
     {item.data_type === 'ConfirmedResult' && <div className="stack compact"><p>{RoleLabel(item.actor_role, t)} · {staffName(item.actor_id)}</p>{item.comment && <p>{item.comment}</p>}{item.reviews.map(review => <div key={review.output_id}><span className="badge">{review.decision}</span> {review.final_output && <><strong>{OutputLabel(review.final_output, t)}</strong><OutputDetails output={review.final_output}/></>}</div>)}</div>}
     {item.data_type === 'CXRImage' && <><p>{item.view || t('Chest radiograph', 'ภาพรังสีทรวงอก')} · {item.format}</p>
       <a className="text-link" href={`/api/medx/patients/${key(item.patient_id)}/files/${key(item.file.sha256)}`} download>{t('Download saved chest image', 'ดาวน์โหลดภาพทรวงอกที่บันทึก')}</a></>}
