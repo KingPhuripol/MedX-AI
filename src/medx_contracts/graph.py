@@ -179,7 +179,7 @@ def check_graph(graph: CaseGraph, snapshot: Snapshot) -> list[str]:
         src, dst = by_id[e.source], by_id[e.target]
         incoming[e.target].append(e)
         outgoing[e.source].append(e)
-        if e.type not in produces(src.kind, src.provider.kind, src.task):
+        if e.type not in produces(src.kind, src.provider.kind, src.task, params=src.provider.params):
             problems.append(f"edge {e.source}->{e.target}: {src.kind}/{src.provider.kind} does not produce {e.type}")
         if e.type not in accepts(dst.kind, dst.provider.kind):
             problems.append(f"edge {e.source}->{e.target}: {dst.kind}/{dst.provider.kind} does not accept {e.type}")

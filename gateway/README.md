@@ -163,9 +163,18 @@ The model Providers are a list in a JSON file, not code. The default is
 | `model` | Model id sent in the request: a served model or a LoRA adapter name |
 | `revision` | Required when `base_url` is set. Change it whenever the weights, LoRA adapter or served model change, or old cached outputs are reused |
 | `api_key_env` | Name of the variable that holds the key. Never put a key in the file |
-| `tasks`, `modalities` | Optional. Defaults by kind: own models serve the text tasks, external models the external text tasks (plus `reader_cxr` if `modalities` has `image_2d`), specialists `reader_cxr` |
+| `tasks`, `modalities` | Optional. `modalities` is the capability flag: `["text"]` by default, `["text", "image_2d"]` for a model that takes CXR images. Defaults by kind: own models serve the text tasks (plus `reader_cxr` if `modalities` has `image_2d`), external models the external text tasks (plus `reader_cxr` if `modalities` has `image_2d`), specialists `reader_cxr` |
 | `params`, `extra_body` | Optional sampling overrides and request fields (e.g. `{"chat_template_kwargs": {"enable_thinking": false}}` for models with a thinking mode) |
 | `timeout_s`, `max_concurrency` | Optional per-Provider limits |
+
+**Own model with image input (MedGemma 2 E4B).** An `own_model` entry that lists `image_2d` serves
+`reader_cxr`: the Gateway sends the checked image as an image content part (same path as an external
+Provider) and builds Findings from the `ReaderResponse`. Its `ProviderInfo.params` carry `image_input: true`,
+which `ref()` copies into the `ProviderRef`, so the Compiler plans Findings for it (an own model without image
+input still means ImageTokens, which the Gateway refuses until the connector is trained). The default file has
+an entry `medgemma-2-e4b` (`MEDX_GATEWAY_MEDGEMMA_*`), skipped when unset. `local_only` images go to it only when
+its base URL is on `MEDX_GATEWAY_LOCAL_ONLY_ALLOWLIST`. Serve it with `scripts/serve_medgemma.sh`. CT/MRI stays
+refused.
 
 `${VAR}` and `${VAR:-default}` in any string read the environment or `.env`. The default file reads
 the variables below, so adding a model (e.g. Gemma 4 31B or our fine-tuned LoRA) is a new entry, not a
@@ -180,6 +189,7 @@ Put these in the repo-root `.env` (git-ignored). Names only; never commit values
 | `MEDX_GATEWAY_PROVIDERS_FILE` | The providers file (default: the packaged `providers.json`) |
 | `MEDX_GATEWAY_QWEN_BASE_URL`, `MEDX_GATEWAY_QWEN_API_KEY`, `MEDX_GATEWAY_QWEN_MODEL`, `MEDX_GATEWAY_QWEN_REVISION` | Read by the default file: Qwen on the team's vLLM server (`own_model`, name `qwen3.5-9b`) |
 | `MEDX_GATEWAY_GEMMA_BASE_URL`, `MEDX_GATEWAY_GEMMA_API_KEY`, `MEDX_GATEWAY_GEMMA_MODEL`, `MEDX_GATEWAY_GEMMA_REVISION` | Read by the default file: Gemma on the team's vLLM server (`own_model`, name `gemma-4-12b`) |
+| `MEDX_GATEWAY_MEDGEMMA_BASE_URL`, `MEDX_GATEWAY_MEDGEMMA_API_KEY`, `MEDX_GATEWAY_MEDGEMMA_MODEL`, `MEDX_GATEWAY_MEDGEMMA_REVISION` | Read by the default file: MedGemma 2 E4B on the team's vLLM server (`own_model` with image input, name `medgemma-2-e4b`, model `google/medgemma-2-E4B-it`). Add its base URL to the local-only allowlist before sending it `local_only` data |
 | `MEDX_GATEWAY_USER_AGENT` | User-Agent header; the proxy in front of vLLM rejects requests without it |
 | `MEDX_GATEWAY_EXTERNAL_NAME`, `MEDX_GATEWAY_EXTERNAL_BASE_URL`, `MEDX_GATEWAY_EXTERNAL_API_KEY`, `MEDX_GATEWAY_EXTERNAL_MODEL`, `MEDX_GATEWAY_EXTERNAL_REVISION` | Read by the default file: an optional external API (`external_model`). Synthetic / `external_allowed` data only. For image input, add `"modalities": ["text", "image_2d"]` to its entry |
 | `MEDX_GATEWAY_EXTERNAL_ALLOWLIST` | Comma-separated base URLs an external Provider may use (same scheme, host and port; path at or under). Empty: no external Provider can be registered |

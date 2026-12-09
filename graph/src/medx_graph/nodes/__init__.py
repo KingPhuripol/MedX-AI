@@ -26,7 +26,7 @@ from medx_contracts.nodes import NodeKind, ProviderKind, ReasoningTask
 from ..ports import CallBudget, FailureKind, ModelPort, NodeFailure, NodeResult
 from .ddinter import DDInterIndex
 from .fest import FestIndex
-from .image import CXRReaderHandler, ct_mri_unsupported, own_image_unsupported
+from .image import CXRReaderHandler, OwnCXRReaderHandler, ct_mri_unsupported
 from .model import ModelHandler
 from .pharma import run_pharma
 from .red_flag import run_red_flag
@@ -75,7 +75,7 @@ def t2_registry(model: ModelPort) -> HandlerRegistry:
     cxr = CXRReaderHandler(model)
     reg.register(NodeKind.READER_CXR, ProviderKind.SPECIALIST_MODEL, cxr)
     reg.register(NodeKind.READER_CXR, ProviderKind.EXTERNAL_MODEL, cxr)
-    reg.register(NodeKind.READER_CXR, ProviderKind.OWN_MODEL, own_image_unsupported)
+    reg.register(NodeKind.READER_CXR, ProviderKind.OWN_MODEL, OwnCXRReaderHandler(model))
     for provider in (ProviderKind.OWN_MODEL, ProviderKind.EXTERNAL_MODEL, ProviderKind.SPECIALIST_MODEL):
         reg.register(NodeKind.READER_CT_MRI, provider, ct_mri_unsupported)
     return reg

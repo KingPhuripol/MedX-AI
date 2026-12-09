@@ -21,7 +21,7 @@ from urllib.parse import unquote, urlsplit
 import httpx
 from medx_contracts.common import TypeName
 from medx_contracts.graph import ProviderRef
-from medx_contracts.nodes import NODE_LIBRARY, NodeKind, ProviderKind, ReasoningTask
+from medx_contracts.nodes import IMAGE_INPUT_PARAM, NODE_LIBRARY, NodeKind, ProviderKind, ReasoningTask
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from .config import GatewaySettings, env_values
@@ -166,12 +166,13 @@ class ProviderConfig(BaseModel):
             if self.kind not in NODE_LIBRARY[t.kind].providers:
                 raise ValueError(f"provider {self.name!r}: {self.kind} cannot serve {t} (Node Library)")
             if t in IMAGE_READER_TASKS:
-                if self.kind is ProviderKind.OWN_MODEL:
-                    raise ValueError(f"provider {self.name!r}: {t} on the own model outputs ImageTokens, "
-                                     "which the Gateway does not serve yet")
                 if t.kind is NodeKind.READER_CT_MRI:
                     raise ValueError(f"provider {self.name!r}: {t} needs 3D volumes, which are not supported yet")
                 if Modality.IMAGE_2D not in self.modalities:
+                    if self.kind is ProviderKind.OWN_MODEL:  # without image input it would be the Encoder path
+                        raise ValueError(f"provider {self.name!r}: {t} on the own model outputs ImageTokens, "
+                                         "which the Gateway does not serve yet (declare image_2d input to read "
+                                         "the image into Findings instead)")
                     raise ValueError(f"provider {self.name!r}: {t} needs the image_2d modality")
 
 
@@ -302,6 +303,8 @@ def _info(p: ProviderConfig) -> ProviderInfo:
         params["prompt_version"] = PROMPT_VERSION
     if p.extra_body:
         params["extra_body"] = p.extra_body
+    if p.kind is ProviderKind.OWN_MODEL and Modality.IMAGE_2D in p.modalities:
+        params[IMAGE_INPUT_PARAM] = True  # the Compiler then plans Findings, not ImageTokens, for Reader: CXR
     return ProviderInfo(name=p.name, kind=p.kind, adapter=p.adapter, revision=p.revision, model=p.model,
                         tasks=sorted(str(t) for t in p.tasks), modalities=sorted(p.modalities),
                         deterministic=p.deterministic, params=params)
@@ -329,7 +332,8 @@ def _substitute(value: Any, env: dict[str, str]) -> Any:
 
 class ProviderEntry(BaseModel):
     """One entry of the providers file. Defaults by kind: own_model serves the text tasks
-    (LLM_TEXT_TASKS), external_model the external text tasks (plus reader_cxr if it lists image_2d),
+    (LLM_TEXT_TASKS, plus reader_cxr if it lists image_2d: it then reads the image into Findings),
+    external_model the external text tasks (plus reader_cxr if it lists image_2d),
     specialist_model reader_cxr with image_2d."""
 
     model_config = ConfigDict(extra="forbid")
@@ -362,7 +366,7 @@ def _entry_config(e: ProviderEntry, s: GatewaySettings, env: dict[str, str]) -> 
     if e.tasks is not None:
         served = tasks(*e.tasks)
     elif e.kind is ProviderKind.OWN_MODEL:
-        served = LLM_TEXT_TASKS
+        served = LLM_TEXT_TASKS | (tasks("reader_cxr") if Modality.IMAGE_2D in modalities else frozenset())
     elif e.kind is ProviderKind.EXTERNAL_MODEL:
         served = EXTERNAL_TEXT_TASKS | (tasks("reader_cxr") if Modality.IMAGE_2D in modalities else frozenset())
     else:

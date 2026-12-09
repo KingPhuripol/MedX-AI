@@ -352,7 +352,7 @@ class _Run:
         if not outputs:
             return ["the node produced no outputs"]
         problems: list[str] = []
-        allowed = produces(node.kind, node.provider.kind, node.task)
+        allowed = produces(node.kind, node.provider.kind, node.task, params=node.provider.params)
         types = [o.output_type for o in outputs]
         for o in outputs:
             if o.output_type not in allowed:
