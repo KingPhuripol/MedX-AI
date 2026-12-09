@@ -4,7 +4,7 @@ This synthetic visit follows a patient who reports coughing for three days. It s
 
 ## Current staff workflow
 
-Staff open a managed visit through `POST /patients/{patient_id}/encounters` and follow assigned work through `GET /work-items`. Each save names the encounter. The nurse can select a department manually from the intake, or confirm or edit a T1 department suggestion. Both paths leave a durable handoff for the doctor. At T2 the doctor can add tests, review care, complete the visit without medication, or submit an order. At T3 the pharmacist signs the current screening or returns an exact order batch to its original prescriber. Manual referral, completion, hold and sign-off use `POST /encounters/{encounter_id}/actions` with the work ID and revision.
+Staff open a managed visit through `POST /patients/{patient_id}/encounters` and follow assigned work through `GET /work-items`. Each save names the encounter. The nurse can select a department manually from the intake, or confirm or edit a T1 department suggestion. Both paths leave a durable handoff for the doctor. At T2 the doctor can add tests, review care, complete the visit without medication, or submit an order. At T3 the pharmacist signs the current screening or returns an exact order batch to its original prescriber. After a signed review, a pharmacist calls the patient and hands over the medicine (T4). Manual referral, completion, hold and sign-off use `POST /encounters/{encounter_id}/actions` with the work ID and revision.
 
 Nurses, doctors and pharmacists can record a fresh allergy assessment and a full home-medication review in an active visit. The editor compares the latest saved record on submit. A current screening remains tied to its frozen Snapshot. Fresh evidence refreshes affected pending T3 reviews. If a decision form is open when its assessment changes, staff must open the new report before submitting.
 
@@ -86,6 +86,23 @@ pharmacist submits review → item_added(cr-pharmacist) → checkpoint_decided(p
 ```
 
 See [reconciliation and screening](tmt-reconciliation.md), the [catalogue and draft API](../backend/src/medx_backend/api/medications.py) and the [pharmacy rule handler](../graph/src/medx_graph/nodes/pharma.py).
+
+## T4 · The pharmacist dispenses and hands over the medicine
+
+When the pharmacist signs the T3 review, the backend opens a `dispense` work item for pharmacists. Its work ID and revision come from `GET /work-items`. The dispense commands use `POST /encounters/{encounter_id}/actions`, as the other work commands do. Both are pharmacist-only and appear in `available_commands` while the work is open.
+
+- `call_patient` records a call. Its time is the action's `created_at`. The pharmacist sends it again after each call that gets no answer.
+- `hand_over` needs at least one earlier call. It sends the six-item double-check (`checklist`): right patient, right medicine, right strength and dose, right quantity, label and directions, and counselling and allergies re-confirmed. It also sends `received_by` (`patient` or `relative`). A relative needs `receiver_name`.
+
+A saved `dispensed` action completes the work item and removes it from the queue. The visit then reads "Dispensed / completed". Both actions copy the reviewed order IDs and Snapshot hash from the signed review and point to it with `related_action_id`. They are refused when the review is no longer current (`stale_prescription`, `newer_review_pending`), after the medicine was already handed over (`already_dispensed`), or when the patient was not called (`patient_not_called`). An incomplete checklist returns 422 `checklist_incomplete`.
+
+```text
+pharmacist signs T3 review → dispense work item opened
+pharmacist calls patient → patient_called action (work item stays open)
+pharmacist hands over → dispensed action → work item completed
+```
+
+See the [managed API](api/README.md#managed-encounters-and-work-items) and the [dispense contract](../src/medx_contracts/workflow.py).
 
 ## Trace model calls and events
 
