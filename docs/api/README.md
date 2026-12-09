@@ -262,7 +262,8 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
   `available_commands` while the work is open:
   - `call_patient` with an optional `note` saves a `patient_called` action. Its `created_at` is the time of the
     call. Send it again after each call that gets no answer.
-  - `hand_over` needs at least one earlier call. It carries `checklist` (every `DispenseCheck`: right patient,
+  - `hand_over` needs at least one earlier call for the current signed review (`patient_not_called`). After a
+    new review is signed, call the patient again. It carries `checklist` (every `DispenseCheck`: right patient,
     right medicine, right strength and dose, right quantity, label and directions, counselling and allergies
     re-confirmed), `received_by` (`patient` or `relative`), `receiver_name` (required for a relative) and an
     optional `note`. It saves a `dispensed` action, completes the work item and takes it out of the queue.

@@ -10,6 +10,7 @@ from .test_managed_workflow import (
     handoff,
     new_visit,
     prescribe,
+    start_visit,
     visit_workflow,
     work,
 )
@@ -165,3 +166,44 @@ def test_dispense_is_refused_when_the_prescription_changed_or_new_evidence_needs
     assert refused.status_code == 409
     monkeypatch.undo()
     assert [a["kind"] for a in visit_workflow(client, pharmacist, encounter)["actions"]].count("patient_called") == 1
+
+
+def test_a_call_for_an_older_signed_review_does_not_allow_handover_after_a_re_sign(client):
+    v = signed_visit(client)
+    pharmacist, encounter = v["pharmacist"], v["encounter"]
+    old = work(client, pharmacist, encounter, "dispense")
+    assert act(client, pharmacist, encounter, old, "call_patient", command_id="call-old").status_code == 201
+    # New evidence starts a newer review, and the pharmacist signs it again.
+    post(client, v["nurse"], base(v["patient"], "resign-allergy", "AllergyHistory", encounter_id=encounter,
+                                  status="present", allergens=["synthetic allergen"]))
+    client.portal.call(v["runtime"].drain)
+    [checkpoint] = waiting(client, pharmacist, v["patient"])
+    review = work(client, pharmacist, encounter, "pharmacy_review")
+    resigned = act(client, pharmacist, encounter, review, "record_pharmacy_review", command_id="re-sign",
+                   decision=confirm_all(checkpoint))
+    assert resigned.status_code == 201, resigned.text
+    assert resigned.json()["action_id"] != v["signed"]["action_id"]
+    current = work(client, pharmacist, encounter, "dispense")
+    assert current["status"] == "open"
+    commands = {o["kind"] for o in visit_workflow(client, pharmacist, encounter)["available_commands"]}
+    assert commands == {"call_patient"}
+    refused = hand_over(client, v, current)
+    assert (refused.status_code, refused.json()["code"]) == (409, "patient_not_called")
+    assert act(client, pharmacist, encounter, current, "call_patient", command_id="call-new").status_code == 201
+    assert hand_over(client, v, current).status_code == 201
+
+
+def test_new_allergy_after_a_newer_visit_blocks_the_old_visits_dispense(client):
+    v = signed_visit(client)
+    pharmacist, encounter = v["pharmacist"], v["encounter"]
+    dispense = work(client, pharmacist, encounter, "dispense")
+    assert act(client, pharmacist, encounter, dispense, "call_patient").status_code == 201
+    # A new visit makes the old one no longer the patient's current encounter.
+    newer = start_visit(client, v["nurse"], v["patient"], command_id="next", prior=encounter)["encounter_id"]
+    assert newer != encounter
+    post(client, v["nurse"], base(v["patient"], "later-allergy", "AllergyHistory", encounter_id=newer,
+                                  status="present", allergens=["synthetic allergen"]))
+    blocked = work(client, pharmacist, encounter, "dispense")
+    assert (blocked["status"], blocked["blocked_reason"]) == ("blocked", "newer_review_pending")
+    refused = hand_over(client, v, blocked)
+    assert (refused.status_code, refused.json()["code"]) == (409, "newer_review_pending")
