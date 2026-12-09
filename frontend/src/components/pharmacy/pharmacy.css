@@ -254,3 +254,11 @@
   .pharmacy-workspace .rx-action-bar > .btn, .pharmacy-workspace .rx-action-bar > .rx-select-batch { flex: 1 1 auto; }
   .pharmacy-workspace .rx-bar-text { flex: 1 1 100%; }
 }
+
+.pharmacy-workspace .rx-checklist,
+.pharmacy-workspace .rx-recipient { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 6px; }
+.pharmacy-workspace .rx-checklist legend,
+.pharmacy-workspace .rx-recipient legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
+.pharmacy-workspace .rx-checklist li { padding: 2px 0; }
+.pharmacy-workspace .rx-checklist label { min-height: 32px; }
+.pharmacy-workspace .rx-calls li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }

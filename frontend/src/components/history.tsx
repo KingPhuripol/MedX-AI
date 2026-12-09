@@ -66,7 +66,8 @@ function visitStatus(visit: Visit | undefined, workflow: Schema<'EncounterWorkfl
   if (workflow.work_items.some(work => work.status === 'open' || work.status === 'blocked')) {
     return { group: 'open', label: t('Work remains open', 'ยังมีงานคงค้าง') };
   }
-  const disposition = workflow.actions.filter(action => ['completed_no_medication', 'pharmacy_review_recorded'].includes(action.kind)).at(-1)?.kind;
+  const disposition = workflow.actions.filter(action => ['completed_no_medication', 'pharmacy_review_recorded', 'dispensed'].includes(action.kind)).at(-1)?.kind;
+  if (disposition === 'dispensed') return { group: 'closed', label: t('Dispensed / completed', 'จ่ายยาแล้ว / เสร็จสิ้น') };
   if (disposition === 'completed_no_medication') return { group: 'closed', label: t('Completed without medication', 'เสร็จสิ้นโดยไม่สั่งยา') };
   if (disposition === 'pharmacy_review_recorded') return { group: 'closed', label: t('Pharmacy review recorded', 'บันทึกการทบทวนยาแล้ว') };
   return visit?.retired_at

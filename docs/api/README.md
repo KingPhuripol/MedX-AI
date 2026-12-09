@@ -116,6 +116,8 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 403 | `staff_only` | A service token on a staff endpoint |
 | 403 | `service_only` | A staff token on a service endpoint |
 | 403 | `wrong_reviewer` | The checkpoint belongs to another role, e.g. a doctor deciding the nurse checkpoint |
+| 422 | `checklist_incomplete` | A handover must list every double-check item (`DispenseCheck`) |
+| 422 | `receiver_name_required` | A handover to a relative needs the relative's name |
 | 403 | `not_prescribing_doctor` | Only the original prescriber may submit the linked replacement for a held order batch |
 | 404 | `not_found` | The patient, graph, checkpoint, file or voice session doesn't exist |
 | 404 | `graph_pending` | The graph id came from `ItemCreated` and its compile job hasn't finished; it appears with a `graph_compiled` event |
@@ -140,6 +142,10 @@ Every error has the contract's `Problem` shape: `{"detail": "<what went wrong>",
 | 409 | `review_blocked` | A required review has not become actionable or has a blocking condition |
 | 409 | `stale_checkpoint` | The checkpoint no longer targets the current managed review. Refresh the encounter workflow. |
 | 409 | `stale_work_item` | The work revision has changed or the work is no longer active |
+| 409 | `already_dispensed` | The medicine for this visit was already handed over |
+| 409 | `stale_prescription` | A newer prescription revision exists than the one the pharmacist signed. It needs a new pharmacy review. |
+| 409 | `newer_review_pending` | New evidence started a newer pharmacy review. Sign it before dispensing. |
+| 409 | `patient_not_called` | Record a call to the patient before handover |
 | 409 | `use_encounter_action` | Record a managed pharmacy review through `POST /encounters/{encounter_id}/actions` |
 | 409 | `livekit_not_allowlisted` | The voice session is `local_only` and the LiveKit URLs (`MEDX_LIVEKIT_URL` and the server API URL) are not on `MEDX_VOICE_LOCAL_ONLY_ALLOWLIST`: no session, dispatch or token |
 | 409 | `bad_transition` | The voice worker asked for a status change the lifecycle doesn't allow, or finalized a session that isn't `extracting` or with another item (internal) |
@@ -251,6 +257,20 @@ Every timestamp is ISO 8601 with a timezone; a timestamp without one gets 422. T
   checkpoint decision. An authorized caller can `retry_stage` against current failed work. A committed
   command returns its saved action when replayed. Encounter-opening requests and work actions use separate
   command ID namespaces. Refresh the workflow after a stale revision conflict.
+- Signing the pharmacy review (`record_pharmacy_review`) creates a `dispense` work item for pharmacists. The
+  same pharmacist or another one may take it. It has three commands, all pharmacist-only, listed in
+  `available_commands` while the work is open:
+  - `call_patient` with an optional `note` saves a `patient_called` action. Its `created_at` is the time of the
+    call. Send it again after each call that gets no answer.
+  - `hand_over` needs at least one earlier call. It carries `checklist` (every `DispenseCheck`: right patient,
+    right medicine, right strength and dose, right quantity, label and directions, counselling and allergies
+    re-confirmed), `received_by` (`patient` or `relative`), `receiver_name` (required for a relative) and an
+    optional `note`. It saves a `dispensed` action, completes the work item and takes it out of the queue.
+  - Both actions copy `reviewed_order_ids` and `snapshot_hash` from the signed review and point to it with
+    `related_action_id`. They are refused with 409 when no review is signed, when the active prescription batches
+    differ from the signed ones (`stale_prescription`), when new evidence started a newer review
+    (`newer_review_pending`) or after handover (`already_dispensed`). A `dispensed` action marks the visit
+    "Dispensed / completed".
 - After the first managed encounter is created for a patient, new staff evidence requests on
   `POST /patients/{patient_id}/items` must name an explicit managed `encounter_id`.
   Model-assisted referrals and clinical review use the checkpoint decision endpoint. A nurse's confirmed or

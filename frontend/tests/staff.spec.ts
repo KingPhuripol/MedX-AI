@@ -344,7 +344,34 @@ test('prescription hold, original prescriber revision and current pharmacy revie
     await expect(pharmacy.getByText(/^Returned to the doctor · /)).toBeVisible();
     await noHorizontalOverflow(pharmacy);
 
+    const dispense = pharmacy.getByRole('region', { name: 'Dispense and hand over' });
+    await expect(dispense).toBeVisible();
+    await expect(pharmacy.locator('.case-heading').getByText('Ready to dispense', { exact: true })).toBeVisible();
+    const callButton = dispense.getByRole('button', { name: 'Call the patient' });
+    await expect(callButton).toBeDisabled();
+    await expect(dispense.getByRole('checkbox')).toHaveCount(6);
+    for (const box of await dispense.getByRole('checkbox').all()) await box.check();
+    await expect(dispense.getByText('Checked 6 of 6', { exact: true })).toBeVisible();
+    await callButton.click();
+    await expect(dispense.getByText(/^Call 1 · /)).toBeVisible();
+    await expect(steps.getByText('Patient called · 1 call', { exact: true })).toBeVisible();
+    await dispense.getByRole('button', { name: 'Call again (no answer)' }).click();
+    await expect(dispense.getByText(/^Call 2 · /)).toBeVisible();
+    await dispense.getByRole('radio', { name: 'A relative' }).check();
+    const handOver = dispense.getByRole('button', { name: 'Hand over', exact: true });
+    await expect(handOver).toBeDisabled();
+    await dispense.getByRole('textbox', { name: "Relative's name" }).fill('Synthetic Relative');
+    await expect(handOver).toBeEnabled();
+    await handOver.click();
+    await expect(dispense.getByText('Dispensed / completed', { exact: true })).toBeVisible();
+    await expect(pharmacy.locator('.case-heading').getByText('Dispensed / completed', { exact: true })).toBeVisible();
+    await expect(steps.getByText('Handed over', { exact: true })).toBeVisible();
+    await pharmacy.reload();
+    await expect(dispense.getByText('Relative · Synthetic Relative', { exact: true })).toBeVisible();
+    await noHorizontalOverflow(pharmacy);
+
     await caseNav(pharmacy).getByRole('link', { name: 'Visit history' }).click();
+    await expect(pharmacy.getByRole('heading', { name: 'Medicine handed over', exact: true })).toBeVisible();
     await expect(pharmacy.getByRole('heading', { name: 'Prescription revised', exact: true })).toBeVisible();
     await expect(pharmacy.getByRole('heading', { name: 'Pharmacy review recorded', exact: true })).toBeVisible();
     await caseNav(pharmacy).getByRole('link', { name: 'Clinical evidence' }).click();

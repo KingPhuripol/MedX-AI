@@ -276,7 +276,8 @@ class WorkItem(Base):
     __table_args__ = (
         ForeignKeyConstraint(["graph_id", "checkpoint_node_id"], ["node_runs.graph_id", "node_runs.node_id"]),
         CheckConstraint(
-            "kind IN ('intake','t1_review','doctor_consult','t2_review','pharmacy_review','order_revision')",
+            "kind IN ('intake','t1_review','doctor_consult','t2_review','pharmacy_review','order_revision',"
+            "'dispense')",
             name="known_kind",
         ),
         CheckConstraint("owner_role IN ('nurse','doctor','pharmacist','admin')", name="known_role"),
