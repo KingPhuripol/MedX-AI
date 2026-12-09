@@ -155,15 +155,15 @@ test('pharmacy editing keeps frozen screening evidence distinct and carries forw
     await doctor.getByText('Update live medication evidence', { exact: true }).click();
     const doctorEditor = doctor.getByRole('region', { name: 'Medication allergies', exact: true });
     await doctorEditor.getByRole('combobox', { name: 'Allergy assessment' }).selectOption('present');
-    await doctorEditor.getByRole('textbox', { name: /Allergen names/ }).fill('Synthetic doctor draft');
+    await doctorEditor.getByRole('textbox', { name: /^Allergen name$/ }).fill('Synthetic doctor draft');
     await pharmacy.getByText('Update live medication evidence', { exact: true }).click();
     const editor = pharmacy.getByRole('region', { name: 'Medication allergies', exact: true });
     await editor.getByRole('combobox', { name: 'Allergy assessment' }).selectOption('present');
-    await editor.getByRole('textbox', { name: /Allergen names/ }).fill('Synthetic newly documented allergen');
+    await editor.getByRole('textbox', { name: /^Allergen name$/ }).fill('Synthetic newly documented allergen');
     await editor.getByRole('button', { name: 'Save allergy history' }).click();
     await expect(editor.getByText('Allergy history saved.')).toBeVisible();
     await expect(doctorEditor.getByRole('button', { name: 'Load latest assessment' })).toBeVisible();
-    await expect(doctorEditor.getByRole('textbox', { name: /Allergen names/ })).toHaveValue('Synthetic doctor draft');
+    await expect(doctorEditor.getByRole('textbox', { name: /^Allergen name$/ })).toHaveValue('Synthetic doctor draft');
     await expect(doctorEditor.getByRole('button', { name: 'Save allergy history' })).toBeDisabled();
     await expect(snapshot.getByText(/Synthetic newly documented allergen/).first()).toBeVisible();
     const original = await pharmacy.request.get(`/api/medx/graphs/${order.graph_id}/snapshot`);

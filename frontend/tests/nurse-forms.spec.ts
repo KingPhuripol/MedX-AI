@@ -86,7 +86,7 @@ for (const width of [1440, 390]) {
     await expect(oxygenCard).not.toHaveAttribute('data-severity', /./);
 
     const allergies = page.getByRole('region', { name: 'Medication allergies', exact: true });
-    const allergen = allergies.getByRole('textbox', { name: /Allergen names/ });
+    const allergen = allergies.getByRole('textbox', { name: /^Allergen name$/ });
     await allergies.getByRole('combobox', { name: 'Allergy assessment' }).selectOption('present');
     await allergen.fill('Synthetic fixture allergen');
     await allergies.getByRole('button', { name: 'Save allergy history' }).click();
