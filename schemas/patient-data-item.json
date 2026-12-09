@@ -189,6 +189,52 @@
       "title": "Alerts",
       "type": "object"
     },
+    "AllergyDetail": {
+      "additionalProperties": false,
+      "description": "Optional reaction and severity for one allergen named in the same AllergyHistory.",
+      "properties": {
+        "allergen": {
+          "description": "Must match one entry in AllergyHistory.allergens.",
+          "minLength": 1,
+          "title": "Allergen",
+          "type": "string"
+        },
+        "reaction": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "examples": [
+            "rash",
+            "anaphylaxis"
+          ],
+          "title": "Reaction"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AllergySeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "allergen"
+      ],
+      "title": "AllergyDetail",
+      "type": "object"
+    },
     "AllergyHistory": {
       "additionalProperties": false,
       "description": "Staff's full assessed medication allergy list. event_time dates a retrospective assessment.",
@@ -266,6 +312,14 @@
           },
           "title": "Allergens",
           "type": "array"
+        },
+        "allergy_details": {
+          "description": "Optional reaction and severity, one entry per allergen that has them.",
+          "items": {
+            "$ref": "#/$defs/AllergyDetail"
+          },
+          "title": "Allergy Details",
+          "type": "array"
         }
       },
       "required": [
@@ -278,6 +332,17 @@
       ],
       "title": "AllergyHistory",
       "type": "object"
+    },
+    "AllergySeverity": {
+      "enum": [
+        "mild",
+        "moderate",
+        "severe",
+        "life_threatening",
+        "unknown"
+      ],
+      "title": "AllergySeverity",
+      "type": "string"
     },
     "AllergyStatus": {
       "enum": [

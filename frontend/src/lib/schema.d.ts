@@ -577,6 +577,24 @@ export interface components {
             early_warning?: components["schemas"]["EarlyWarningScore"] | null;
         };
         /**
+         * AllergyDetail
+         * @description Optional reaction and severity for one allergen named in the same AllergyHistory.
+         */
+        AllergyDetail: {
+            /**
+             * Allergen
+             * @description Must match one entry in AllergyHistory.allergens.
+             */
+            allergen: string;
+            /**
+             * Reaction
+             * @example rash
+             * @example anaphylaxis
+             */
+            reaction?: string | null;
+            severity?: components["schemas"]["AllergySeverity"] | null;
+        };
+        /**
          * AllergyHistory
          * @description Staff's full assessed medication allergy list. event_time dates a retrospective assessment.
          */
@@ -612,7 +630,17 @@ export interface components {
              * @description One recorded product or ingredient name per entry.
              */
             allergens?: string[];
+            /**
+             * Allergy Details
+             * @description Optional reaction and severity, one entry per allergen that has them.
+             */
+            allergy_details?: components["schemas"]["AllergyDetail"][];
         };
+        /**
+         * AllergySeverity
+         * @enum {string}
+         */
+        AllergySeverity: "mild" | "moderate" | "severe" | "life_threatening" | "unknown";
         /**
          * AllergyStatus
          * @enum {string}

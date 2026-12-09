@@ -2831,6 +2831,50 @@
         "title": "Alerts",
         "description": "Red-flag Node output. An empty list means 'no rule fired', which is still recorded."
       },
+      "AllergyDetail": {
+        "properties": {
+          "allergen": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Allergen",
+            "description": "Must match one entry in AllergyHistory.allergens."
+          },
+          "reaction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reaction",
+            "examples": [
+              "rash",
+              "anaphylaxis"
+            ]
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AllergySeverity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "allergen"
+        ],
+        "title": "AllergyDetail",
+        "description": "Optional reaction and severity for one allergen named in the same AllergyHistory."
+      },
       "AllergyHistory": {
         "properties": {
           "item_id": {
@@ -2903,6 +2947,14 @@
             "type": "array",
             "title": "Allergens",
             "description": "One recorded product or ingredient name per entry."
+          },
+          "allergy_details": {
+            "items": {
+              "$ref": "#/components/schemas/AllergyDetail"
+            },
+            "type": "array",
+            "title": "Allergy Details",
+            "description": "Optional reaction and severity, one entry per allergen that has them."
           }
         },
         "additionalProperties": false,
@@ -2917,6 +2969,17 @@
         ],
         "title": "AllergyHistory",
         "description": "Staff's full assessed medication allergy list. event_time dates a retrospective assessment."
+      },
+      "AllergySeverity": {
+        "type": "string",
+        "enum": [
+          "mild",
+          "moderate",
+          "severe",
+          "life_threatening",
+          "unknown"
+        ],
+        "title": "AllergySeverity"
       },
       "AllergyStatus": {
         "type": "string",

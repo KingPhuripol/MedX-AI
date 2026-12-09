@@ -11,7 +11,9 @@ from .common import (
     TypeName,
 )
 from .data import (
+    AllergyDetail,
     AllergyHistory,
+    AllergySeverity,
     AllergyStatus,
     AsrCorrection,
     ClinicalText,

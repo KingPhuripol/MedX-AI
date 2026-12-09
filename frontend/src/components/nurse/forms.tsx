@@ -8,7 +8,8 @@ import { MedicationLookup } from "@/components/medication-lookup";
 import { latestEarlyWarning, News2Score } from "@/components/news2";
 import { api, ApiError, errorMessage, key, type Schema, type Timeline, type Translate } from "@/lib/api";
 import {
-  allergyEvidence, allergyEvidenceLabel, allergyStatusLabel, homeMedicationUseLabel, latestVisitMedicationEvidence, type MedicationEvidence,
+  allergenDetail, allergyEvidence, allergyEvidenceLabel, allergySeverityLabel, allergyStatusLabel, homeMedicationUseLabel,
+  latestVisitMedicationEvidence, type MedicationEvidence,
 } from "@/lib/medication-evidence";
 import styles from "./nurse.module.css";
 
@@ -440,6 +441,19 @@ function MedicationConflict({ reloading, reload }: { reloading: boolean; reload:
   </div>;
 }
 
+type AllergenRow = { id: number; name: string; reaction: string; severity: Schema<"AllergySeverity"> | "" };
+
+const ALLERGY_SEVERITIES = ["mild", "moderate", "severe", "life_threatening", "unknown"] as const satisfies readonly Schema<"AllergySeverity">[];
+const newAllergenRow = (id: number): AllergenRow => ({ id, name: "", reaction: "", severity: "" });
+
+function loadAllergenRows(record?: Schema<"AllergyHistory">, startId = 0): AllergenRow[] {
+  if (!record?.allergens?.length) return [newAllergenRow(startId)];
+  return record.allergens.map((name, index) => {
+    const detail = allergenDetail(record, name);
+    return { id: startId + index, name, reaction: detail?.reaction ?? "", severity: detail?.severity ?? "" };
+  });
+}
+
 type MedicationFormProps = { editable: boolean; insideEditor?: boolean };
 
 export function AllergiesForm({ editable, insideEditor }: MedicationFormProps) {
@@ -451,21 +465,34 @@ export function AllergiesForm({ editable, insideEditor }: MedicationFormProps) {
   const showForm = editable && panel.open;
   const longitudinal = allergyEvidence(timeline);
   const extraAssessments = [...longitudinal.latest, ...longitudinal.carried].filter((record) => record.item_id !== latest?.item_id);
+  const rowSequence = useRef(Math.max(latest?.allergens?.length ?? 0, 1));
   const [assessment, setAssessment] = useState<Schema<"AllergyStatus">>(latest?.status ?? "unknown");
-  const [names, setNames] = useState(latest?.allergens?.join("\n") ?? "");
+  const [rows, setRows] = useState<AllergenRow[]>(() => loadAllergenRows(latest));
   const write = useMedicationDraft("AllergyHistory", latest, (record) => {
+    const restored = loadAllergenRows(record, rowSequence.current);
+    rowSequence.current += restored.length;
     setAssessment(record?.status ?? "unknown");
-    setNames(record?.allergens?.join("\n") ?? "");
+    setRows(restored);
   });
+
+  function update(id: number, change: Partial<Omit<AllergenRow, "id">>) {
+    write.clearSuccess();
+    setRows((old) => old.map((row) => row.id === id ? { ...row, ...change } : row));
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const allergens = assessment === "present" ? [...new Set(names.split("\n").map((name) => name.trim()).filter(Boolean))] : [];
-    if (assessment === "present" && allergens.length === 0) {
+    const named = assessment === "present" ? rows.map((row) => ({ ...row, name: row.name.trim() })).filter((row) => row.name) : [];
+    const unique = named.filter((row, index) => named.findIndex((other) => other.name === row.name) === index);
+    if (assessment === "present" && unique.length === 0) {
       write.fail(t("Enter at least one reported allergen.", "ระบุชื่อยาที่แพ้อย่างน้อยหนึ่งรายการ"));
       return;
     }
-    write.save({ data_type: "AllergyHistory", status: assessment, allergens },
+    const allergy_details = unique.flatMap(({ name, reaction, severity }) => {
+      const detail = { allergen: name, reaction: reaction.trim() || null, severity: severity || null };
+      return detail.reaction || detail.severity ? [detail] : [];
+    });
+    write.save({ data_type: "AllergyHistory", status: assessment, allergens: unique.map((row) => row.name), allergy_details },
       t("Allergy history saved.", "บันทึกประวัติแพ้ยาแล้ว"), panel.hide);
   }
 
@@ -493,9 +520,34 @@ export function AllergiesForm({ editable, insideEditor }: MedicationFormProps) {
             </select>
           </label>
           {assessment === "present" ? (
-            <label className="field"><span>{t("Allergen names (one per line)", "ชื่อยาที่แพ้ (หนึ่งรายการต่อบรรทัด)")}</span>
-              <textarea value={names} onChange={(event) => setNames(event.target.value)} rows={3} required />
-            </label>
+            <>
+              {rows.map(({ id, name, reaction, severity }) => (
+                <div key={id} className={`${styles.formRow} form-grid`}>
+                  <label className="field"><span>{t("Allergen name", "ชื่อยาที่แพ้")}</span>
+                    <input value={name} required onChange={(event) => update(id, { name: event.target.value })} />
+                  </label>
+                  <label className="field"><span>{t("Reaction (optional)", "อาการที่เกิด (ไม่บังคับ)")}</span>
+                    <input value={reaction} maxLength={500} placeholder={t("for example rash", "เช่น ผื่น")} onChange={(event) => update(id, { reaction: event.target.value })} />
+                  </label>
+                  <label className="field"><span>{t("Severity (optional)", "ความรุนแรง (ไม่บังคับ)")}</span>
+                    <select value={severity} onChange={(event) => update(id, { severity: event.target.value as AllergenRow["severity"] })}>
+                      <option value="">{t("Not recorded", "ไม่ได้บันทึก")}</option>
+                      {ALLERGY_SEVERITIES.map((value) => <option value={value} key={value}>{allergySeverityLabel(t, value)}</option>)}
+                    </select>
+                  </label>
+                  {rows.length > 1 && <button type="button" className="btn btn-secondary"
+                    onClick={() => { write.clearSuccess(); setRows((old) => old.filter((row) => row.id !== id)); }}>
+                    <Trash2 size={15} aria-hidden="true" />{t("Remove allergen", "ลบรายการนี้")}
+                  </button>}
+                </div>
+              ))}
+              <div>
+                <button type="button" className="btn btn-secondary"
+                  onClick={() => { write.clearSuccess(); setRows((old) => [...old, newAllergenRow(rowSequence.current++)]); }}>
+                  <Plus size={15} aria-hidden="true" />{t("Add allergen", "เพิ่มรายการแพ้ยา")}
+                </button>
+              </div>
+            </>
           ) : null}
           {write.conflict && <MedicationConflict reloading={write.reloading} reload={() => void write.reload()} />}
           <Feedback status={write.conflict && write.status?.kind === "success" ? undefined : write.status} />

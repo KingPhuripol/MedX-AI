@@ -426,6 +426,26 @@ def test_clinical_staff_records_allergy_snapshot(client):
     assert saved["allergens"] == ["amoxicillin"] and recent(saved["available_at"])
 
 
+def test_allergy_reaction_and_severity_round_trip(client):
+    nurse = login(client, "nurse-demo")
+    item = {
+        "data_type": "AllergyHistory", "item_id": "it-allergy-reaction", "patient_id": PATIENT,
+        "source": {"kind": "staff_entry"}, "data_policy": "local_only", "available_at": T0.isoformat(),
+        "status": "present", "allergens": ["amoxicillin", "ibuprofen"],
+        "allergy_details": [{"allergen": "amoxicillin", "reaction": "anaphylaxis", "severity": "life_threatening"},
+                            {"allergen": "ibuprofen", "reaction": "rash"}],
+    }
+    assert client.post(f"/patients/{PATIENT}/items", json=item, headers=nurse).status_code == 201
+    saved = next(i for i in client.get(f"/patients/{PATIENT}/timeline", headers=nurse).json()
+                 if i["item_id"] == item["item_id"])
+    assert saved["allergy_details"] == [
+        {"allergen": "amoxicillin", "reaction": "anaphylaxis", "severity": "life_threatening"},
+        {"allergen": "ibuprofen", "reaction": "rash", "severity": None},
+    ]
+    stray = item | {"item_id": "it-allergy-stray", "allergy_details": [{"allergen": "aspirin", "reaction": "rash"}]}
+    assert client.post(f"/patients/{PATIENT}/items", json=stray, headers=nurse).status_code == 422
+
+
 def test_a_staff_edit_keeps_the_computed_news2_score():
     from datetime import UTC, datetime
 

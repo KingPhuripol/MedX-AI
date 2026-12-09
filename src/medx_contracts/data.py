@@ -263,12 +263,30 @@ class AllergyStatus(StrEnum):
     UNKNOWN = "unknown"
 
 
+class AllergySeverity(StrEnum):
+    MILD = "mild"
+    MODERATE = "moderate"
+    SEVERE = "severe"
+    LIFE_THREATENING = "life_threatening"
+    UNKNOWN = "unknown"
+
+
+class AllergyDetail(Contract):
+    """Optional reaction and severity for one allergen named in the same AllergyHistory."""
+
+    allergen: str = Field(min_length=1, description="Must match one entry in AllergyHistory.allergens.")
+    reaction: str | None = Field(default=None, min_length=1, max_length=500, examples=["rash", "anaphylaxis"])
+    severity: AllergySeverity | None = None
+
+
 class AllergyHistory(DataItemBase):
     """Staff's full assessed medication allergy list. event_time dates a retrospective assessment."""
 
     data_type: Literal[TypeName.ALLERGY_HISTORY] = TypeName.ALLERGY_HISTORY
     status: AllergyStatus
     allergens: list[str] = Field(default_factory=list, description="One recorded product or ingredient name per entry.")
+    allergy_details: list[AllergyDetail] = Field(
+        default_factory=list, description="Optional reaction and severity, one entry per allergen that has them.")
 
     @model_validator(mode="after")
     def _check_history(self) -> AllergyHistory:
@@ -278,6 +296,12 @@ class AllergyHistory(DataItemBase):
             not name.strip() for name in self.allergens
         ):
             raise ValueError("present history requires named allergens; confirmed_none and unknown take no allergens")
+        named = set(self.allergens)
+        seen: set[str] = set()
+        for detail in self.allergy_details:
+            if detail.allergen not in named or detail.allergen in seen:
+                raise ValueError("allergy details must name each allergen once, and only allergens in this history")
+            seen.add(detail.allergen)
         return self
 
 
