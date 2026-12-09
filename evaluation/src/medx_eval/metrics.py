@@ -49,8 +49,8 @@ def patient_stats(case: EvalCase, out: PatientOutcome) -> dict[str, float]:
             s["abs.answerable"] += 1
             s["abs.answerable_abstained"] += out.abstained
             s["dept.labelled"] += 1
+            main = g.departments[0]
             if answered:
-                main = g.departments[0]
                 right = out.department in g.departments
                 s["dept.answered"] += 1
                 s["dept.correct"] += right
@@ -59,6 +59,10 @@ def patient_stats(case: EvalCase, out: PatientOutcome) -> dict[str, float]:
                 else:
                     s[f"dept.fp.{out.department}"] += 1
                     s[f"dept.fn.{main}"] += 1
+            else:
+                # An abstained or failed gold patient is a miss for its department, so macro-F1 can't
+                # improve by abstaining.
+                s[f"dept.fn.{main}"] += 1
 
     if g.red_flags is not None:
         gold, got = set(g.red_flags), set(out.red_flags or [])

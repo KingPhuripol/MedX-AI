@@ -950,6 +950,8 @@ def test_allergy_reaction_and_severity_are_optional_per_allergen():
     old = TypeAdapter(NewDataItem).validate_python(base_body | {"allergens": ["penicillin"]})
     assert old.allergy_details == []
     assert "allergy_details" not in old.model_dump(mode="json", exclude_defaults=True)
+    # Left out of the plain dump too, so AllergyHistory items saved before 1.14.0 keep their hashes.
+    assert "allergy_details" not in old.model_dump(mode="json")
 
     body = base_body | {"allergens": ["penicillin", "sulfa"], "allergy_details": [
         {"allergen": "penicillin", "reaction": "anaphylaxis", "severity": "life_threatening"},

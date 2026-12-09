@@ -286,7 +286,7 @@ class AllergyHistory(DataItemBase):
     status: AllergyStatus
     allergens: list[str] = Field(default_factory=list, description="One recorded product or ingredient name per entry.")
     allergy_details: list[AllergyDetail] = Field(
-        default_factory=list, description="Optional reaction and severity, one entry per allergen that has them.")
+        default_factory=list, exclude_if=lambda value: not value, description="Optional reaction and severity, one entry per allergen that has them.")
 
     @model_validator(mode="after")
     def _check_history(self) -> AllergyHistory:

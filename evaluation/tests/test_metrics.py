@@ -47,16 +47,27 @@ def test_department_accuracy_macro_f1_and_abstention():
     m = score(pairs)
     assert m["department.accuracy"] == pytest.approx(4 / 5)  # right: 1, 3, 4, 5 of the 5 answered gold cases
     assert m["department.accuracy_incl_abstain"] == pytest.approx(4 / 6)  # case 8 has a gold department: wrong
-    # classes: a tp=1 fp=0 fn=1 -> 2/3; b tp=2 fp=1 fn=0 -> 4/5; c tp=1 -> 1.0 (the main label of case 5)
-    assert m["department.f1.a"] == pytest.approx(2 / 3)
+    # classes: a tp=1 fp=0 fn=2 (case 2 wrong, case 8 abstained) -> 1/2; b tp=2 fp=1 fn=0 -> 4/5;
+    # c tp=1 -> 1.0 (the main label of case 5)
+    assert m["department.f1.a"] == pytest.approx(1 / 2)
     assert m["department.f1.b"] == pytest.approx(0.8)
     assert m["department.f1.c"] == pytest.approx(1.0)
-    assert m["department.macro_f1"] == pytest.approx((2 / 3 + 0.8 + 1.0) / 3)
+    assert m["department.macro_f1"] == pytest.approx((1 / 2 + 0.8 + 1.0) / 3)
     # answered: 1, 2, 3, 4, 5, 7 of 8 T1 cases; right among them: 1, 3, 4, 5
     assert m["abstention.coverage"] == pytest.approx(6 / 8)
     assert m["abstention.accuracy_on_answered"] == pytest.approx(4 / 6)
     assert m["abstention.recall"] == pytest.approx(1 / 2)
     assert m["abstention.false_abstention_rate"] == pytest.approx(1 / 6)
+
+
+def test_a_department_whose_patients_all_abstained_still_counts_in_macro_f1():
+    pairs = [
+        (case("1", departments=["cardiology"]), PatientOutcome("1", department="cardiology")),
+        (case("2", departments=["neurology"]), PatientOutcome("2", abstained=True)),
+    ]
+    m = score(pairs)
+    assert m["department.f1.neurology"] == pytest.approx(0.0)
+    assert m["department.macro_f1"] == pytest.approx(0.5)
 
 
 def test_accuracy_including_abstention_counts_an_abstention_as_wrong():
