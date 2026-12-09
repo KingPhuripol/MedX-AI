@@ -971,6 +971,7 @@ def test_managed_workflow_command_and_voice_contract():
     assert isinstance(commands.validate_python(referral), ReferToDepartment)
     assert set(commands.json_schema()["discriminator"]["mapping"]) == {
         "complete_no_medication", "refer_to_department", "hold_prescription", "record_pharmacy_review", "retry_stage",
+        "call_patient", "hand_over",
     }
     with pytest.raises(ValidationError):
         commands.validate_python({**body, "reason": " "})
@@ -993,6 +994,43 @@ def test_managed_workflow_command_and_voice_contract():
         "actions": [],
     })
     assert workflow.active_order_ids == workflow.reviews == workflow.available_commands == []
+
+
+def test_dispense_commands_are_optional_additions():
+    from pydantic import TypeAdapter, ValidationError
+
+    from medx_contracts.api import build_app
+    from medx_contracts.workflow import (
+        DISPENSE_CHECKLIST,
+        CallPatient,
+        EncounterActionView,
+        HandOver,
+        WorkflowCommand,
+        WorkKind,
+    )
+
+    assert WorkKind.DISPENSE == "dispense"
+    assert [check.value for check in DISPENSE_CHECKLIST] == [
+        "right_patient", "right_medicine", "right_strength_dose", "right_quantity", "label_directions",
+        "counselling_allergies",
+    ]
+    commands = TypeAdapter(WorkflowCommand)
+    common = {"command_id": "c-1", "work_item_id": "w-1", "expected_revision": 1}
+    assert isinstance(commands.validate_python({**common, "kind": "call_patient"}), CallPatient)
+    handover = {**common, "kind": "hand_over", "checklist": [c.value for c in DISPENSE_CHECKLIST],
+                "received_by": "relative", "receiver_name": "Synthetic Relative"}
+    assert isinstance(commands.validate_python(handover), HandOver)
+    for bad in ({"received_by": "neighbour"}, {"checklist": ["made_up"]}, {"checklist": None}):
+        with pytest.raises(ValidationError):
+            commands.validate_python({**handover, **bad})
+    # Earlier clients still parse: the three new action fields are optional.
+    action = {"action_id": "a-1", "encounter_id": "e-1", "kind": "patient_called", "actor_id": "u-1",
+              "created_at": "2026-12-09T10:00:00Z"}
+    view = EncounterActionView.model_validate(action)
+    assert (view.received_by, view.receiver_name, view.checklist) == (None, None, [])
+    schemas = build_app().openapi()["components"]["schemas"]
+    assert {"CallPatient", "HandOver", "DispenseCheck", "Recipient"} <= set(schemas)
+    assert not {"received_by", "receiver_name", "checklist"} & set(schemas["EncounterActionView"].get("required", []))
 
 
 def test_contract_1_10_0_lists_staff():

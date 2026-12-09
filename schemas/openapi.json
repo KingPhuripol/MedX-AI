@@ -688,7 +688,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         }
       },
@@ -877,6 +877,12 @@
                   },
                   {
                     "$ref": "#/components/schemas/RetryStage"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CallPatient"
+                  },
+                  {
+                    "$ref": "#/components/schemas/HandOver"
                   }
                 ],
                 "discriminator": {
@@ -886,7 +892,9 @@
                     "refer_to_department": "#/components/schemas/ReferToDepartment",
                     "hold_prescription": "#/components/schemas/HoldPrescription",
                     "record_pharmacy_review": "#/components/schemas/RecordPharmacyReview",
-                    "retry_stage": "#/components/schemas/RetryStage"
+                    "retry_stage": "#/components/schemas/RetryStage",
+                    "call_patient": "#/components/schemas/CallPatient",
+                    "hand_over": "#/components/schemas/HandOver"
                   }
                 },
                 "title": "Body"
@@ -953,7 +961,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         }
       }
@@ -1424,7 +1432,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         }
       }
@@ -2444,7 +2452,7 @@
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Unprocessable Content"
           }
         }
       }
@@ -3225,6 +3233,54 @@
           "OTHER"
         ],
         "title": "CXRView"
+      },
+      "CallPatient": {
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Command Id"
+          },
+          "work_item_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Work Item Id"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "call_patient",
+            "title": "Kind"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "command_id",
+          "work_item_id",
+          "expected_revision",
+          "kind"
+        ],
+        "title": "CallPatient",
+        "description": "Records a call (its time is the action's `created_at`). Send it again if there was no answer."
       },
       "CareSuggestion": {
         "properties": {
@@ -4145,6 +4201,19 @@
         ],
         "title": "DiagnosisEntry"
       },
+      "DispenseCheck": {
+        "type": "string",
+        "enum": [
+          "right_patient",
+          "right_medicine",
+          "right_strength_dose",
+          "right_quantity",
+          "label_directions",
+          "counselling_allergies"
+        ],
+        "title": "DispenseCheck",
+        "description": "The double-check items a pharmacist ticks before handover. This enum is the one list: add, remove or\nreorder items here and in the frontend labels. A handover must carry every item in it."
+      },
       "EarlyWarningPart": {
         "properties": {
           "parameter": {
@@ -4432,6 +4501,37 @@
             ],
             "title": "Handoff Basis Graph Id",
             "description": "T1 attempt at a manual handoff, including a graph ID reserved for compilation."
+          },
+          "received_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Recipient"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who took the medicine, on a `dispensed` action."
+          },
+          "receiver_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receiver Name",
+            "description": "The relative's name, when `received_by` is relative."
+          },
+          "checklist": {
+            "items": {
+              "$ref": "#/components/schemas/DispenseCheck"
+            },
+            "type": "array",
+            "title": "Checklist",
+            "description": "Double-check items ticked, on a `dispensed` action."
           }
         },
         "additionalProperties": false,
@@ -5507,6 +5607,78 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HandOver": {
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Command Id"
+          },
+          "work_item_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Work Item Id"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Revision"
+          },
+          "kind": {
+            "type": "string",
+            "const": "hand_over",
+            "title": "Kind"
+          },
+          "checklist": {
+            "items": {
+              "$ref": "#/components/schemas/DispenseCheck"
+            },
+            "type": "array",
+            "title": "Checklist"
+          },
+          "received_by": {
+            "$ref": "#/components/schemas/Recipient"
+          },
+          "receiver_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receiver Name"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "command_id",
+          "work_item_id",
+          "expected_revision",
+          "kind",
+          "checklist",
+          "received_by"
+        ],
+        "title": "HandOver",
+        "description": "Records the handover. `checklist` must list every `DispenseCheck`. `receiver_name` is required when\na relative takes the medicine. The patient must have been called first."
       },
       "HoldPrescription": {
         "properties": {
@@ -7102,6 +7274,14 @@
         ],
         "title": "ReasoningTask"
       },
+      "Recipient": {
+        "type": "string",
+        "enum": [
+          "patient",
+          "relative"
+        ],
+        "title": "Recipient"
+      },
       "RecordPharmacyReview": {
         "properties": {
           "command_id": {
@@ -8379,7 +8559,8 @@
           "doctor_consult",
           "t2_review",
           "pharmacy_review",
-          "order_revision"
+          "order_revision",
+          "dispense"
         ],
         "title": "WorkKind"
       },

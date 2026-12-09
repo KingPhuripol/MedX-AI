@@ -37,6 +37,8 @@ class WorkKind(StrEnum):
     T2_REVIEW = "t2_review"
     PHARMACY_REVIEW = "pharmacy_review"
     ORDER_REVISION = "order_revision"
+    DISPENSE = "dispense"
+    """After the pharmacy review is signed: double-check, call the patient, hand over."""
 
 
 class WorkStatus(StrEnum):
@@ -44,6 +46,29 @@ class WorkStatus(StrEnum):
     BLOCKED = "blocked"
     COMPLETED = "completed"
     SUPERSEDED = "superseded"
+
+
+class DispenseCheck(StrEnum):
+    """The double-check items a pharmacist ticks before handover. This enum is the one list: add, remove or
+    reorder items here and in the frontend labels. A handover must carry every item in it."""
+
+    RIGHT_PATIENT = "right_patient"
+    """Right patient, checked with two identifiers."""
+    RIGHT_MEDICINE = "right_medicine"
+    RIGHT_STRENGTH_DOSE = "right_strength_dose"
+    RIGHT_QUANTITY = "right_quantity"
+    LABEL_DIRECTIONS = "label_directions"
+    """Label and directions are correct."""
+    COUNSELLING_ALLERGIES = "counselling_allergies"
+    """Counselling given and allergies re-confirmed."""
+
+
+DISPENSE_CHECKLIST: tuple[DispenseCheck, ...] = tuple(DispenseCheck)
+
+
+class Recipient(StrEnum):
+    PATIENT = "patient"
+    RELATIVE = "relative"
 
 
 class ReferralDepartment(StrEnum):
@@ -98,6 +123,11 @@ class EncounterActionView(Contract):
     handoff_source: Literal["manual", "checkpoint"] | None = None
     handoff_basis_graph_id: str | None = Field(
         default=None, description="T1 attempt at a manual handoff, including a graph ID reserved for compilation."
+    )
+    received_by: Recipient | None = Field(default=None, description="Who took the medicine, on a `dispensed` action.")
+    receiver_name: str | None = Field(default=None, description="The relative's name, when `received_by` is relative.")
+    checklist: list[DispenseCheck] = Field(
+        default_factory=list, description="Double-check items ticked, on a `dispensed` action."
     )
 
 
@@ -165,8 +195,27 @@ class RetryStage(_WorkCommand):
     kind: Literal["retry_stage"]
 
 
+class CallPatient(_WorkCommand):
+    """Records a call (its time is the action's `created_at`). Send it again if there was no answer."""
+
+    kind: Literal["call_patient"]
+    note: str | None = Field(default=None, max_length=4000)
+
+
+class HandOver(_WorkCommand):
+    """Records the handover. `checklist` must list every `DispenseCheck`. `receiver_name` is required when
+    a relative takes the medicine. The patient must have been called first."""
+
+    kind: Literal["hand_over"]
+    checklist: list[DispenseCheck]
+    received_by: Recipient
+    receiver_name: str | None = Field(default=None, max_length=200)
+    note: str | None = Field(default=None, max_length=4000)
+
+
 WorkflowCommand = Annotated[
-    CompleteNoMedication | ReferToDepartment | HoldPrescription | RecordPharmacyReview | RetryStage,
+    CompleteNoMedication | ReferToDepartment | HoldPrescription | RecordPharmacyReview | RetryStage
+    | CallPatient | HandOver,
     Field(discriminator="kind"),
 ]
 
